@@ -107,6 +107,12 @@ namespace impactx {
             {
                 decltype(m_hook)().swap(m_hook);
             }
+
+            // The same holds for a user-provided CSR kick model.
+            while (m_csr_kick_model)
+            {
+                decltype(m_csr_kick_model)().swap(m_csr_kick_model);
+            }
         }
 
         if (m_grids_initialized)

@@ -10,9 +10,12 @@
 #ifndef HANDLE_WAKEFIELD_H
 #define HANDLE_WAKEFIELD_H
 
+#include "elements/helper/Accessors.H"
 #include "particles/ImpactXParticleContainer.H"
+#include "tracking/KickPosition.H"
 #include "ChargeBinning.H"
 #include "BendRadius.H"
+#include "CSRKickModel.H"
 #include "ShortRangeWakeElement.H"
 #include "WakeConvolution.H"
 #include "WakePush.H"
@@ -20,23 +23,30 @@
 #include <AMReX_GpuContainers.H>
 #include <AMReX_GpuDevice.H>
 #include <AMReX_GpuParallelReduce.H>
+#include <AMReX_ParallelDescriptor.H>
 
 #include <cmath>
+#include <exception>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 
 namespace impactx::particles::wakefields
 {
     /** Function to handle wakefield calculations, including charge deposition,
-     * wakefield generation, and convolution.
+     * wakefield generation (built-in models or a user-provided CSR kick model),
+     * and the momentum kick.
      *
      * Returns immediately if slice_ds is zero.
      *
      * @param[in] particle_container the particle species container
      * @param[in] element_variant variant type of the lattice element
-     * @param[in] slice_ds slice spacing along s
+     * @param[in] slice_ds length along s over which the kick is applied
+     * @param[in] kick_position where in the element the kick is applied
+     * @param[in] csr_kick_model optional user-provided CSR kick model;
+     *            empty selects the built-in analytic CSR model
      * @param[in] print_wakefield for debugging: print the wakefield to convolved_wakefield.txt
      */
     template <typename T_Element>
@@ -44,6 +54,8 @@ namespace impactx::particles::wakefields
         impactx::ImpactXParticleContainer& particle_container,
         T_Element const& element_variant,
         amrex::Real slice_ds,
+        KickPosition const & kick_position,
+        CSRKickModel const & csr_kick_model = {},
         bool print_wakefield = false
     )
     {
@@ -62,7 +74,8 @@ namespace impactx::particles::wakefields
         pp_algo.queryAdd("short_range_wakefields", short_range_wakefields);
 
         // CSR is applied only in elements that bend the reference orbit
-        auto const rc = impactx::particles::wakefields::bend_radius(element_variant, particle_container.GetRefParticle());
+        auto const signed_rc = impactx::particles::wakefields::signed_bend_radius(
+            element_variant, particle_container.GetRefParticle());
 
         // Short-range structure wakes are applied only in elements that carry one. Requesting the
         // view uploads the data to the device, so this only happens if the effect is turned on.
@@ -70,17 +83,26 @@ namespace impactx::particles::wakefields
             impactx::particles::wakefields::ShortRangeWakeElement(element_variant) : std::nullopt;
 
         // Which effect applies to this very element?
-        bool const apply_csr = csr && rc.has_value();
+        bool const apply_csr = csr && signed_rc.has_value();
         bool const apply_short_range_wake = short_range_wake.has_value();
+
+        // A user-provided CSR kick model replaces the built-in analytic CSR model
+        bool const use_csr_kick_model = apply_csr && static_cast<bool>(csr_kick_model);
 
         // Enter loop if wakefields are turned on
         if (apply_csr || apply_short_range_wake)
         {
 #ifndef ImpactX_USE_FFT
-            throw std::runtime_error(
-                std::string(apply_csr ? "algo.csr" : "algo.short_range_wakefields") +
-                " was requested but ImpactX was not compiled with FFT support. Recompile with ImpactX_FFT=ON."
-            );
+            // the built-in models convolve with FFTs, a user-provided CSR kick model does not
+            bool const builtin_csr = apply_csr && !use_csr_kick_model;
+            if (builtin_csr || apply_short_range_wake)
+            {
+                throw std::runtime_error(
+                    std::string(builtin_csr ? "algo.csr" : "algo.short_range_wakefields") +
+                    " was requested but ImpactX was not compiled with FFT support. Recompile with ImpactX_FFT=ON" +
+                    (builtin_csr ? " or provide a user-defined CSR kick model (csr_kick_model)." : ".")
+                );
+            }
 #endif
 
             int csr_bins = 150;
@@ -157,11 +179,136 @@ namespace impactx::particles::wakefields
             int const num_edges = num_bins + 1;
 
             // Pre-size on every rank to the (global) wake length.  On the IO
-            // processor this is overwritten by the convolution result of the
-            // same length.
+            // processor this is overwritten by the convolution result or the
+            // CSR kick model result of the same length.
             amrex::Gpu::DeviceVector<amrex::Real> convolved_wakefield(num_edges, 0.0);
+
+            // Transverse forces at the bin edges: only a user-provided CSR kick model returns
+            // them, and they are only allocated then. Empty means no transverse kick.
+            amrex::Gpu::DeviceVector<amrex::Real> wake_px;
+            amrex::Gpu::DeviceVector<amrex::Real> wake_py;
+
+            if (use_csr_kick_model)
+            {
+                // Mean transverse positions per bin, for the beam profile passed to the model.
+                // Collective: all MPI ranks call it and get the means of all particles.
+                amrex::Gpu::DeviceVector<amrex::Real> mean_x(num_bins + 1, 0.0);
+                amrex::Gpu::DeviceVector<amrex::Real> mean_y(num_bins + 1, 0.0);
+                impactx::particles::wakefields::MeanTransversePosition(
+                    particle_container, mean_x, mean_y, bin_min, bin_size,
+                    is_unity_particle_weight);
+
+                int const io_rank = amrex::ParallelDescriptor::IOProcessorNumber();
+                bool const serial = amrex::ParallelDescriptor::NProcs() == 1;
+                int has_transverse = 0;  // bit 0: px is present, bit 1: py is present
+                int model_succeeded = 1;
+                std::string model_error;
+
+                if (amrex::ParallelDescriptor::IOProcessor())
+                {
+                    auto invoke_model = [&] ()
+                    {
+                        // Assemble the binned beam profile (global charge on the IO processor)
+                        CSRProfile profile;
+                        profile.charge = charge_distribution;  // copy: a model may modify it
+                        profile.mean_x = std::move(mean_x);
+                        profile.mean_y = std::move(mean_y);
+                        profile.bin_min = bin_min;
+                        profile.bin_size = bin_size;
+                        profile.num_bins = num_bins;
+
+                        // Assemble the element context: lengths are positive in both tracking
+                        // directions, positions are counted from the element entrance
+                        CSRElementContext context;
+                        context.element_name = elements::name(element_variant);
+                        context.element_type = elements::type(element_variant);
+                        context.rc = std::abs(*signed_rc);
+                        context.signed_rc = *signed_rc;
+                        context.ds = std::abs(elements::ds(element_variant));
+                        context.nslice = kick_position.nslice;
+                        context.slice = kick_position.slice;
+                        context.s = kick_position.s;
+                        context.slice_ds = context.ds / static_cast<amrex::ParticleReal>(kick_position.nslice);
+                        context.ref = particle_container.GetRefParticle();
+
+                        // Ensure all deposition results are visible to the model
+                        amrex::Gpu::streamSynchronize();
+
+                        // Call the user-provided kick model
+                        CSRKick kick = csr_kick_model(profile, context);
+
+                        if (static_cast<int>(kick.pt.size()) != num_edges ||
+                            !(kick.px.empty() || static_cast<int>(kick.px.size()) == num_edges) ||
+                            !(kick.py.empty() || static_cast<int>(kick.py.size()) == num_edges))
+                        {
+                            throw std::runtime_error(
+                                "HandleWakefield: the user-provided CSR kick model returned "
+                                "arrays of wrong length for element type '" +
+                                context.element_type + "' (name: '" + context.element_name +
+                                "', slice " + std::to_string(context.slice) + "): expected " +
+                                std::to_string(num_edges) + " values per component."
+                            );
+                        }
+
+                        convolved_wakefield = std::move(kick.pt);
+                        wake_px = std::move(kick.px);
+                        wake_py = std::move(kick.py);
+                        has_transverse = (wake_px.empty() ? 0 : 1) | (wake_py.empty() ? 0 : 2);
+                    };
+
+                    if (serial)
+                    {
+                        // Preserve the original (e.g., Python) exception type and traceback.
+                        invoke_model();
+                    }
+                    else
+                    {
+                        // Do not leave the other ranks waiting in the broadcasts below.
+                        try
+                        {
+                            invoke_model();
+                        }
+                        catch (std::exception const & error)
+                        {
+                            model_succeeded = 0;
+                            model_error = error.what();
+                        }
+                        catch (...)
+                        {
+                            model_succeeded = 0;
+                            model_error = "The CSR kick model raised an unknown exception.";
+                        }
+                    }
+                }
+
+                if (!serial)
+                {
+                    // Raise a model failure on the IO processor on every rank.
+                    amrex::ParallelDescriptor::Bcast(&model_succeeded, 1, io_rank);
+                    if (!model_succeeded)
+                    {
+                        int error_size = static_cast<int>(model_error.size());
+                        amrex::ParallelDescriptor::Bcast(&error_size, 1, io_rank);
+                        model_error.resize(error_size);
+                        if (error_size > 0) {
+                            amrex::ParallelDescriptor::Bcast(model_error.data(), error_size, io_rank);
+                        }
+                        throw std::runtime_error(model_error);
+                    }
+
+                    // Which transverse forces are present: pre-size the receiving ranks for the
+                    // broadcasts below.
+                    amrex::ParallelDescriptor::Bcast(&has_transverse, 1, io_rank);
+                    if (!amrex::ParallelDescriptor::IOProcessor())
+                    {
+                        if (has_transverse & 1) { wake_px.resize(num_edges, 0.0); }
+                        if (has_transverse & 2) { wake_py.resize(num_edges, 0.0); }
+                    }
+                }
+            }
+
             if (amrex::ParallelDescriptor::IOProcessor()) {
-                if (apply_csr){
+                if (apply_csr && !use_csr_kick_model){
                     // Slopes of the charge density at the bin edges, with zero charge density below
                     // bin_min: edge k lies between bin k-1 and bin k, edge 0 is the rising edge of bin 0
                     // The CSR wake function is the one between two elementary charges: the force
@@ -184,7 +331,7 @@ namespace impactx::particles::wakefields
                     // Construct CSR wake function on 2N support
                     amrex::Gpu::DeviceVector<amrex::Real> wake_function(num_edges*2, 0.0);
                     amrex::Real *const dptr_wake_function = wake_function.data();
-                    auto const dR = *rc;  // for NVCC capture; set, since CSR applies
+                    auto const dR = std::abs(*signed_rc);  // for NVCC capture; set, since CSR applies
                     amrex::ParallelFor(num_edges*2, [=] AMREX_GPU_DEVICE(int i) {
                         if (i < num_edges) {
                             amrex::Real const s = static_cast<amrex::Real>(i) * bin_size;
@@ -242,6 +389,22 @@ namespace impactx::particles::wakefields
                 amrex::ParallelDescriptor::IOProcessorNumber(),
                 amrex::ParallelDescriptor::Communicator()
             );
+            if (!wake_px.empty())
+            {
+                amrex::ParallelDescriptor::Bcast(
+                    wake_px,
+                    amrex::ParallelDescriptor::IOProcessorNumber(),
+                    amrex::ParallelDescriptor::Communicator()
+                );
+            }
+            if (!wake_py.empty())
+            {
+                amrex::ParallelDescriptor::Bcast(
+                    wake_py,
+                    amrex::ParallelDescriptor::IOProcessorNumber(),
+                    amrex::ParallelDescriptor::Communicator()
+                );
+            }
 
             // Check convolution output
             if (print_wakefield && amrex::ParallelDescriptor::IOProcessor())
@@ -266,7 +429,8 @@ namespace impactx::particles::wakefields
             }
 
             // Call function to kick particles with wake
-            impactx::particles::wakefields::WakePush(particle_container, convolved_wakefield, slice_ds, bin_size, t_min);
+            impactx::particles::wakefields::WakePush(
+                particle_container, convolved_wakefield, wake_px, wake_py, slice_ds, bin_size, t_min);
         }
     }
 

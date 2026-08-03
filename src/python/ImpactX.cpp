@@ -295,6 +295,19 @@ void init_ImpactX (py::module& m)
             },
             "Number of longitudinal bins used for CSR calculations, at least 2 (default: 150)."
         )
+        .def("_set_csr_kick_model",
+            [](ImpactX & ix, py::object callable) {
+                if (callable.is_none()) {
+                    ix.m_csr_kick_model = nullptr;
+                    return;
+                }
+                ix.m_csr_kick_model = make_csr_kick_model(callable);
+            },
+            py::arg("callable"),
+            "Internal: install a wrapped CSR kick model or None. Use the "
+            "csr_kick_model property instead, which validates user models "
+            "and converts their results via pyAMReX."
+        )
 
         .def_property("short_range_wakefields",
             [](ImpactX & /* ix */) {

@@ -14,6 +14,7 @@
 #include "Lattice.H"
 #include "elements/helper/Accessors.H"
 #include "particles/ReferenceParticle.H"
+#include "tracking/KickPosition.H"
 #include "tracking/TrackingDirection.H"
 #include "tracking/TrackingState.H"
 
@@ -22,6 +23,7 @@
 #include <AMReX_Print.H>
 #include <AMReX_REAL.H>
 
+#include <cmath>
 #include <list>
 #include <stdexcept>
 #include <string>
@@ -90,8 +92,10 @@ namespace impactx
      *
      *  @tparam HookFn callable ``void (std::string const & name)`` invoking a named hook
      *  @tparam CollectiveKicks callable
-     *    ``void (elements::ElementHandle & element, amrex::ParticleReal slice_ds)``
-     *    applying the collective-effect kick over the length @p slice_ds
+     *    ``void (elements::ElementHandle & element, amrex::ParticleReal slice_ds,
+     *            KickPosition const & kick_position)``
+     *    applying the collective-effect kick over the length @p slice_ds at the position
+     *    @p kick_position in the element
      *  @tparam ElementPush callable
      *    ``void (elements::ElementHandle & element, int step, int period)``
      *    applying one slice of the element's external-field transport map (no book-keeping)
@@ -188,6 +192,9 @@ namespace impactx
             int const nslice = elements::nslice(element_variant);
             amrex::ParticleReal const slice_ds = elements::slice_ds(element_variant); // in meters
 
+            // length of a slice, also in backward tracking (negative slice_ds)
+            amrex::ParticleReal const slice_length = std::abs(slice_ds);
+
             // zero-length elements receive no kick: it would leave the momenta unchanged
             bool const finite_length = slice_ds != amrex::ParticleReal(0);
             // elements that model collective effects in their own push receive no kick either
@@ -210,6 +217,15 @@ namespace impactx
                 BL_PROFILE("ImpactX::evolve::slice_step");
                 int const slice_step = forward ? s : (nslice - 1 - s);
 
+                // where a kick can be applied in this slice, counted from the element entrance
+                auto const kick_at = [slice_step, nslice, slice_length] (amrex::ParticleReal slices) {
+                    return KickPosition{slice_step, nslice, slices * slice_length};
+                };
+                auto const slice_begin = static_cast<amrex::ParticleReal>(slice_step);
+                KickPosition const at_entrance = kick_at(slice_begin);
+                KickPosition const at_midpoint = kick_at(slice_begin + amrex::ParticleReal(0.5));
+                KickPosition const at_exit = kick_at(slice_begin + amrex::ParticleReal(1));
+
                 if (forward)
                 {
                     step++;
@@ -227,30 +243,33 @@ namespace impactx
                     // M(ds/2) K(ds) M(ds/2): the doubled slice count halves each transport
                     elements::ScopedNslice const half_slices(element_variant, 2 * nslice);
                     element_push(element_variant, step, period);
-                    collective_kicks(element_variant, slice_ds);
+                    collective_kicks(element_variant, slice_ds, at_midpoint);
                     element_push(element_variant, step, period);
                 }
                 else if (split_kick)
                 {
                     // K(ds/2) M(ds) K(ds/2): the kick is linear in the slice length, so
                     // halving it needs no subdivision of the element
+                    //   The beam enters a slice at its entrance going forward, at its exit
+                    //   going backward.
                     amrex::ParticleReal const half_ds = amrex::ParticleReal(0.5) * slice_ds;
-                    collective_kicks(element_variant, half_ds);
+                    collective_kicks(element_variant, half_ds, forward ? at_entrance : at_exit);
                     element_push(element_variant, step, period);
-                    collective_kicks(element_variant, half_ds);
+                    collective_kicks(element_variant, half_ds, forward ? at_exit : at_entrance);
                 }
                 else if (kick)
                 {
                     // the split is turned off: first-order composition
+                    //   The kick is at the slice entrance in both directions.
                     if (forward)
                     {
-                        collective_kicks(element_variant, slice_ds);
+                        collective_kicks(element_variant, slice_ds, at_entrance);
                         element_push(element_variant, step, period);
                     }
                     else
                     {
                         element_push(element_variant, step, period);
-                        collective_kicks(element_variant, slice_ds);
+                        collective_kicks(element_variant, slice_ds, at_entrance);
                     }
                 }
                 else

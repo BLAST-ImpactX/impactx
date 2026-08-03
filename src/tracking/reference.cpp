@@ -151,7 +151,7 @@ namespace impactx
             false, // no collective effects
             false, // nothing to Strang-split
             [this](std::string const & name) { call_hook(name); },
-            [](elements::ElementHandle &, amrex::ParticleReal) {}, // never called
+            [](elements::ElementHandle &, amrex::ParticleReal, KickPosition const &) {}, // never called
             element_push,
             slice_diagnostics
         );

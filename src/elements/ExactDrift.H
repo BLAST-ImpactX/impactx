@@ -12,6 +12,7 @@
 
 #include "particles/ImpactXParticleContainer.H"
 #include "mixin/gpuelement.H"
+#include "mixin/adjoint.H"
 #include "mixin/alignment.H"
 #include "mixin/pipeaperture.H"
 #include "mixin/beamoptic.H"
@@ -26,6 +27,7 @@
 #include <AMReX_REAL.H>
 #include <AMReX_SIMD.H>
 
+#include <array>
 #include <cmath>
 #include <stdexcept>
 
@@ -39,6 +41,9 @@ namespace impactx::elements
       public mixin::PipeAperture,
       public mixin::SpinTransport,
       public mixin::NoFinalize,
+#ifdef ImpactX_ADJOINT
+      public mixin::Adjoint<ExactDriftGPU>,
+#endif
       public amrex::simd::Vectorized<amrex::simd::native_simd_size_particlereal>
     {
         static constexpr auto type = "ExactDrift";
@@ -257,6 +262,12 @@ namespace impactx::elements
             return rotate_aligned_map(R);
         }
 
+#ifdef ImpactX_ADJOINT
+        /** Differentiable float parameters, in grad_* order (autograd glue). */
+        static constexpr std::array<char const *, 1> adjoint_param_names = {"ds"};
+        IMPACTX_DECLARE_ADJOINT_MEMBERS()
+#endif // ImpactX_ADJOINT
+
       private:
         // constants that are independent of the individually tracked particle,
         // see: compute_constants() to refresh
@@ -268,6 +279,9 @@ namespace impactx::elements
     using ExactDrift = Element<ExactDriftGPU>;
 
 } // namespace impactx
+
+// auto-generated per-element VJP definitions (guarded by ImpactX_ADJOINT inside)
+#include "ExactDrift_adjoint.H"
 
 IMPACTX_PUSH_EXTERN_TEMPLATE(impactx::elements::ExactDriftGPU)
 

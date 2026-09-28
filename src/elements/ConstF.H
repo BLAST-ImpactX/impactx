@@ -12,6 +12,7 @@
 
 #include "particles/ImpactXParticleContainer.H"
 #include "mixin/gpuelement.H"
+#include "mixin/adjoint.H"
 #include "mixin/alignment.H"
 #include "mixin/pipeaperture.H"
 #include "mixin/beamoptic.H"
@@ -25,6 +26,7 @@
 #include <AMReX_REAL.H>
 #include <AMReX_SIMD.H>
 
+#include <array>
 #include <cmath>
 #include <stdexcept>
 
@@ -38,6 +40,9 @@ namespace impactx::elements
       public mixin::PipeAperture,
       public mixin::SpinTransport,
       public mixin::NoFinalize,
+#ifdef ImpactX_ADJOINT
+      public mixin::Adjoint<ConstFGPU>,
+#endif
       public amrex::simd::Vectorized<amrex::simd::native_simd_size_particlereal>
     {
         static constexpr auto type = "ConstF";
@@ -387,6 +392,12 @@ namespace impactx::elements
         amrex::ParticleReal m_ky; //! focusing y strength in 1/m
         amrex::ParticleReal m_kt; //! focusing t strength in 1/m
 
+#ifdef ImpactX_ADJOINT
+        /** Differentiable float parameters, in grad_* order (autograd glue). */
+        static constexpr std::array<char const *, 4> adjoint_param_names = {"ds", "kx", "ky", "kt"};
+        IMPACTX_DECLARE_ADJOINT_MEMBERS()
+#endif // ImpactX_ADJOINT
+
       private:
         // constants that are independent of the individually tracked particle,
         // see: compute_constants() to refresh
@@ -399,6 +410,9 @@ namespace impactx::elements
     using ConstF = Element<ConstFGPU>;
 
 } // namespace impactx
+
+// auto-generated per-element VJP definitions (guarded by ImpactX_ADJOINT inside)
+#include "ConstF_adjoint.H"
 
 IMPACTX_PUSH_EXTERN_TEMPLATE(impactx::elements::ConstFGPU)
 

@@ -59,6 +59,11 @@ option(ImpactX_OPENPMD       "openPMD I/O (HDF5, ADIOS)"                    ON)
 option(ImpactX_PYTHON        "Python bindings"                              OFF)
 option(ImpactX_SYNMADX       "Standalone MAD-X lattice parser (needs Boost)" OFF)
 
+# Reverse-mode automatic differentiation (per-element vector-Jacobian products /
+# adjoints) for differentiable beam dynamics. Compiles the per-element *_adjoint.H
+# kernels, the adjoint tracking loop and (with ImpactX_PYTHON) the PyTorch glue.
+option(ImpactX_ADJOINT       "Reverse-mode AD (per-element VJP) infrastructure" ON)
+
 # Specialize the particle push into branch-free paths for aligned vs. misaligned
 # elements (selected at runtime). This doubles the compile time of the element
 # pushes. Set to OFF to compile a single, always-on shift/rotate path instead.
@@ -373,6 +378,12 @@ if(ImpactX_OPENPMD)
 endif()
 if(ImpactX_OPTIMIZE_ALIGNMENT)
     target_compile_definitions(lib PUBLIC ImpactX_OPTIMIZE_ALIGNMENT)
+endif()
+if(ImpactX_ADJOINT)
+    # PUBLIC so the macro reaches pyImpactX and downstream consumers; gates the
+    # per-element *_adjoint.H bodies, the adjoint instantiation macros, the
+    # adjoint tracking entry points and the PyTorch glue.
+    target_compile_definitions(lib PUBLIC ImpactX_ADJOINT)
 endif()
 if(ImpactX_PYTHON)
     # for module __version__

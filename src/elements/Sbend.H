@@ -12,6 +12,7 @@
 
 #include "particles/ImpactXParticleContainer.H"
 #include "mixin/gpuelement.H"
+#include "mixin/adjoint.H"
 #include "mixin/alignment.H"
 #include "mixin/pipeaperture.H"
 #include "mixin/beamoptic.H"
@@ -26,6 +27,7 @@
 #include <AMReX_REAL.H>
 #include <AMReX_SIMD.H>
 
+#include <array>
 #include <cmath>
 
 namespace impactx::elements
@@ -39,6 +41,9 @@ namespace impactx::elements
       public mixin::SpinTransport,
       public mixin::SynchrotronRadiation,
       public mixin::NoFinalize
+#ifdef ImpactX_ADJOINT
+      , public mixin::Adjoint<SbendGPU>
+#endif
       // At least on Intel AVX512, there is a small overhead to vectorize this element in DP, and no benefit in SP, see
       // https://github.com/BLAST-ImpactX/impactx/pull/1002
       // public amrex::simd::Vectorized<amrex::simd::native_simd_size_particlereal>
@@ -397,6 +402,12 @@ namespace impactx::elements
 
         amrex::ParticleReal m_rc; //! bend radius in m
 
+#ifdef ImpactX_ADJOINT
+        /** Differentiable float parameters, in grad_* order (autograd glue). */
+        static constexpr std::array<char const *, 2> adjoint_param_names = {"ds", "rc"};
+        IMPACTX_DECLARE_ADJOINT_MEMBERS()
+#endif // ImpactX_ADJOINT
+
       private:
         // constants that are independent of the individually tracked particle,
         // see: compute_constants() to refresh
@@ -408,6 +419,9 @@ namespace impactx::elements
     using Sbend = Element<SbendGPU>;
 
 } // namespace impactx
+
+// auto-generated per-element VJP definitions (guarded by ImpactX_ADJOINT inside)
+#include "Sbend_adjoint.H"
 
 IMPACTX_PUSH_EXTERN_TEMPLATE(impactx::elements::SbendGPU)
 

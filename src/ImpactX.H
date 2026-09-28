@@ -15,6 +15,9 @@
 #include "initialization/AmrCoreData.H"
 #include "particles/distribution/All.H"
 #include "tracking/TrackingState.H"
+#ifdef ImpactX_ADJOINT
+#include "particles/AdjointState.H"
+#endif
 
 #include <AMReX_REAL.H>
 
@@ -22,6 +25,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 
 namespace impactx
@@ -122,6 +126,30 @@ namespace impactx
         /** Run the particle tracking simulation loop
          */
         void track_particles ();
+
+#ifdef ImpactX_ADJOINT
+        /** Run the reverse-mode (adjoint / VJP) tracking loop.
+         *
+         * Walks the lattice (and the reference particle) backward by the exact
+         * inverse maps, with no taped state. Expects the per-particle cotangent
+         * runtime components (see @see add_cotangent_components) to be seeded with
+         * the loss gradient w.r.t. the final beam state; on return they hold the
+         * gradient w.r.t. the initial beam state and the particle container holds
+         * the recovered initial primal.
+         *
+         * @param[in] adj the cotangent component indices
+         * @return per-element parameter gradients, in forward lattice order; entry
+         *         @c i has @c n_adjoint_params() values (empty for elements without
+         *         a VJP). An element that occupies several lattice positions reports
+         *         the same, summed gradient at each of them. Already reduced across
+         *         MPI ranks.
+         * @throws std::runtime_error if spin tracking or a collective effect is
+         *         active, or if a lattice element provides no VJP; the beam state is
+         *         then unchanged
+         */
+        std::vector<std::vector<amrex::ParticleReal>>
+        track_particles_adjoint (AdjointState const & adj);
+#endif
 
         /** Run the envelope tracking simulation loop
          *

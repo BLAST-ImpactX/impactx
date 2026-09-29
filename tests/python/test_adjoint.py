@@ -28,6 +28,27 @@ def _np(tensor):
     return tensor.detach().cpu().numpy()
 
 
+def _assert_ulp_close(actual, expected, max_ulp=4):
+    """Assert agreement within a few units in the last place (ULP), per component.
+
+    The backward pass recovers the primal with the same element code as plain
+    back-tracking, but that code is inlined into a different kernel (the fused
+    adjoint kernel). Compilers contract ``a*b + c`` into fused multiply-adds (FMA)
+    per inlining context (GCC by default with FMA-capable targets, e.g. -march=native
+    with SIMD; NVCC by default on GPU), so a few operations can round differently.
+    Agreement is therefore exact up to a few ULP, not bit for bit.
+    """
+    a = np.asarray(_np(actual) if torch.is_tensor(actual) else actual, dtype=float)
+    b = np.asarray(
+        _np(expected) if torch.is_tensor(expected) else expected, dtype=float
+    )
+    ulp = np.spacing(np.maximum(np.abs(a), np.abs(b)))
+    diff = np.abs(a - b)
+    assert np.all(diff <= max_ulp * ulp), (
+        f"max deviation {np.max(diff / ulp)} ULP exceeds {max_ulp} ULP"
+    )
+
+
 def _make_sim(lattice, *, npart=8, kin_energy_MeV=2.0e3):
     """A small, diagnostics-free simulation with a Waterbag beam and given lattice."""
     sim = ImpactX()
@@ -374,8 +395,8 @@ def _ref_values(ref):
 def test_backward_recovers_primal_like_back_tracking():
     """The backward pass recovers the beam with the elements' own inverse push.
 
-    So the recovered beam and reference particle are bit-identical to plain
-    back-tracking (reverse each element, push it) from the same final state.
+    So the recovered beam and reference particle agree with plain back-tracking
+    (reverse each element, push it) from the same final state, to a few ULP.
     """
     from impactx import autograd as ixad
 
@@ -406,8 +427,8 @@ def test_backward_recovers_primal_like_back_tracking():
             element.reverse()
 
         for a, b in zip(recovered, ixad.beam_state(sim)):
-            assert torch.equal(a, b)
-        np.testing.assert_array_equal(ref_recovered, _ref_values(sim.beam.ref))
+            _assert_ulp_close(a, b)
+        _assert_ulp_close(ref_recovered, _ref_values(sim.beam.ref))
     finally:
         sim.finalize()
 
@@ -644,7 +665,7 @@ def test_many_particles_gradients(case):
         ref_exit = sim.beam.ref.copy()
         loss_of(out).backward()
 
-        # primal recovery: bit-identical to plain back-tracking
+        # primal recovery: agrees with plain back-tracking, to a few ULP
         recovered = ixad.beam_state(sim)
         ixad.set_beam_state(sim, *out)
         sim.beam.set_ref_particle(ref_exit)
@@ -654,7 +675,7 @@ def test_many_particles_gradients(case):
             element.push(sim.beam)
         element.reverse()
         for a, b in zip(recovered, ixad.beam_state(sim)):
-            assert torch.equal(a, b)
+            _assert_ulp_close(a, b)
 
         # parameter gradients vs. central finite differences
         values = [(n, float(params[(0, n)])) for n in names]

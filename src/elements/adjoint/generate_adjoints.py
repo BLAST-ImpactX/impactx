@@ -3,15 +3,16 @@
 
 For each registered element (``forward_maps.py``) this derives, with SymPy:
 
-* the **inverse map** (forward with slice length ``ds -> -ds``) for no-tape primal
-  recovery of the particle state,
 * the **state cotangent** ``g_in = J^T g_out`` (J of the forward map), and
 * the **parameter gradients** ``grad_p = sum_j g_out_j d(out_j)/d(p)`` for every
   differentiable float member ``p``,
 
-CSE-reduces them, and emits the out-of-line definitions of the element's
-templated ``phasespace_adjoint`` (and a trivial identity-spin
-``spin_and_phasespace_adjoint`` where applicable) into
+both evaluated at the element INPUT primal. The primal itself is recovered with the
+element's own C++ inverse push (``reverse()`` + ``push``), so no inverse is generated.
+
+It CSE-reduces them and emits the out-of-line definitions of the element's
+templated ``phasespace_adjoint`` (and a trivial identity-spin ``spin_and_phasespace_adjoint``
+where applicable) into
 ``src/elements/<Name>_adjoint.H``. The file is guarded by ``#ifdef ImpactX_ADJOINT``
 and included unconditionally at the bottom of the element header.
 
@@ -76,17 +77,13 @@ def _emit_cse_block(pairs, printer, counter, indent="    "):
 
 
 def _build(el: ElementMap):
-    """Return (inverse_pairs, cotangent_grad_pairs) of (lhs, expr) for emission."""
+    """Return (cotangent_grad_pairs, used_phase_names) for emission.
+
+    The VJP is evaluated at the element INPUT primal, which the caller recovers
+    beforehand with the element's own inverse push (``reverse()`` + ``push``).
+    """
     fwd = el.forward()
     out_exprs = [fwd[k] for k in PHASE_NAMES]
-
-    # inverse map (primal recovery): an explicit one if provided (thin kicks), else
-    # the one-parameter flow inverted by negating the slice length (forward ds -> -ds)
-    if el.inverse is not None:
-        inv_map = el.inverse()
-        inv = [inv_map[k] for k in PHASE_NAMES]
-    else:
-        inv = [fwd[k].subs(el.length_sym, -el.length_sym) for k in PHASE_NAMES]
 
     # state cotangents g_in = J^T g_out (functions of the INPUT primal)
     g_in = [
@@ -107,19 +104,8 @@ def _build(el: ElementMap):
     def _sub_all(e):
         return _cxx_subs(e.xreplace(func_subs), el)
 
-    inv = [_sub_all(e) for e in inv]
     g_in = [_sub_all(e) for e in g_in]
     g_par = [(name, _sub_all(e)) for name, e in g_par]
-
-    # inverse assignments: skip components that do not change (expr == symbol)
-    inv_pairs = []
-    inv_tmp_assign = []
-    for i, e in enumerate(inv):
-        if e == PHASE[i]:
-            continue
-        tmp = sp.Symbol(f"_{PHASE_NAMES[i]}in", real=True)
-        inv_pairs.append((f"T_Real const {tmp} = ", e))
-        inv_tmp_assign.append(f"    {PHASE_NAMES[i]} = {tmp};")
 
     # cotangent + grad assignments: skip g_in components equal to their g_out
     cg_pairs = []
@@ -132,17 +118,24 @@ def _build(el: ElementMap):
             continue
         cg_pairs.append((f"grad_params[{idx}] += ", e))
 
-    return inv_pairs, inv_tmp_assign, cg_pairs
+    # which input phase-space components the VJP reads (the rest are unused)
+    free = set().union(*(e.free_symbols for _, e in cg_pairs)) if cg_pairs else set()
+    free_names = {sym.name for sym in free}
+    used_phase = {n for n in PHASE_NAMES if n in free_names}
+
+    return cg_pairs, used_phase
 
 
-def _signature(el: ElementMap, method: str, spin: bool) -> str:
+def _signature(el: ElementMap, method: str, spin: bool, used_phase) -> str:
+    C = "T_Real const & AMREX_RESTRICT"
     R = "T_Real & AMREX_RESTRICT"
-    args = [f"{R} {n}" for n in PHASE_NAMES]
+    unused = "[[maybe_unused]] "
+    args = [f"{'' if n in used_phase else unused}{C} {n}" for n in PHASE_NAMES]
     if spin:
-        args += [f"{R} sx", f"{R} sy", f"{R} sz"]
+        args += [f"{unused}{C} sx", f"{unused}{C} sy", f"{unused}{C} sz"]
     args += [f"{R} {n}" for n in COT_NAMES]
     if spin:
-        args += [f"{R} gsx", f"{R} gsy", f"{R} gsz"]
+        args += [f"{unused}{R} gsx", f"{unused}{R} gsy", f"{unused}{R} gsz"]
     if el.params:
         args.append("T_Real * AMREX_RESTRICT grad_params")
     args.append("[[maybe_unused]] T_IdCpu const & AMREX_RESTRICT idcpu")
@@ -159,7 +152,7 @@ def _signature(el: ElementMap, method: str, spin: bool) -> str:
 def generate_header(el: ElementMap) -> str:
     printer = CxxPrinter()
     counter = sp.numbered_symbols("cse_")
-    inv_pairs, inv_tmp_assign, cg_pairs = _build(el)
+    cg_pairs, used_phase = _build(el)
 
     out = []
     out.append(
@@ -197,19 +190,17 @@ def generate_header(el: ElementMap) -> str:
     out.append("    /** Per-particle VJP of " + el.name + ".")
     out.append("     *")
     out.append(
-        '     * In-place "walk-backward" contract: phase-space args enter as the element'
+        "     * The phase-space args are the element INPUT primal, recovered beforehand by"
     )
     out.append(
-        "     * OUTPUT primal and leave as the INPUT primal (recovered via the exact inverse"
+        "     * the element's own inverse push (no tape); the g* cotangents enter as the"
     )
     out.append(
-        "     * map, no tape); the g* cotangents enter as the OUTPUT adjoint and leave as the"
+        "     * OUTPUT adjoint and leave as the INPUT adjoint (J^T g); grad_params"
     )
-    out.append(
-        "     * INPUT adjoint; grad_* accumulate the per-particle parameter gradients (+=)."
-    )
+    out.append("     * accumulate the per-particle parameter gradients (+=).")
     out.append("     */")
-    out.append(_signature(el, "phasespace_adjoint", spin=False))
+    out.append(_signature(el, "phasespace_adjoint", spin=False, used_phase=used_phase))
     out.append("    {")
     out.append("        using namespace amrex::literals; // for _prt")
     out.append("        using namespace std; // unqualified math for SIMD ADL")
@@ -219,10 +210,6 @@ def generate_header(el: ElementMap) -> str:
     )
     for i, n in enumerate(COT_NAMES):
         out.append(f"        T_Real const {G_OUT[i]} = {n};")
-    out.append("")
-    out.append("        // recover the INPUT primal in place via the exact inverse map")
-    out.extend(_emit_cse_block(inv_pairs, printer, counter, indent="        "))
-    out.extend("    " + line for line in inv_tmp_assign)
     out.append("")
     out.append(
         "        // input-state cotangents J^T g_out, and parameter gradients (+=)"
@@ -238,7 +225,11 @@ def generate_header(el: ElementMap) -> str:
             + ": forward to the phase-space VJP,"
         )
         out.append("     *  leaving the spin cotangents (gsx,gsy,gsz) untouched. */")
-        out.append(_signature(el, "spin_and_phasespace_adjoint", spin=True))
+        out.append(
+            _signature(
+                el, "spin_and_phasespace_adjoint", spin=True, used_phase=used_phase
+            )
+        )
         out.append("    {")
         out.append("        // spin cotangents pass through unchanged")
         grad_args = "grad_params, " if el.params else ""
@@ -246,7 +237,6 @@ def generate_header(el: ElementMap) -> str:
         out.append("            " + ", ".join(PHASE_NAMES) + ",")
         out.append("            " + ", ".join(COT_NAMES) + ",")
         out.append(f"            {grad_args}idcpu, refpart);")
-        out.append("        amrex::ignore_unused(sx, sy, sz, gsx, gsy, gsz);")
         out.append("    }")
 
     out.append("")

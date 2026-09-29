@@ -20,20 +20,20 @@ namespace impactx::elements
 {
     /** Per-particle VJP of ExactDrift.
      *
-     * In-place "walk-backward" contract: phase-space args enter as the element
-     * OUTPUT primal and leave as the INPUT primal (recovered via the exact inverse
-     * map, no tape); the g* cotangents enter as the OUTPUT adjoint and leave as the
-     * INPUT adjoint; grad_* accumulate the per-particle parameter gradients (+=).
+     * The phase-space args are the element INPUT primal, recovered beforehand by
+     * the element's own inverse push (no tape); the g* cotangents enter as the
+     * OUTPUT adjoint and leave as the INPUT adjoint (J^T g); grad_params
+     * accumulate the per-particle parameter gradients (+=).
      */
     template<typename T_Real, typename T_IdCpu>
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     void ExactDriftGPU::phasespace_adjoint (
-        T_Real & AMREX_RESTRICT x,
-        T_Real & AMREX_RESTRICT y,
-        T_Real & AMREX_RESTRICT t,
-        T_Real & AMREX_RESTRICT px,
-        T_Real & AMREX_RESTRICT py,
-        T_Real & AMREX_RESTRICT pt,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT x,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT y,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT t,
+        T_Real const & AMREX_RESTRICT px,
+        T_Real const & AMREX_RESTRICT py,
+        T_Real const & AMREX_RESTRICT pt,
         T_Real & AMREX_RESTRICT gx,
         T_Real & AMREX_RESTRICT gy,
         T_Real & AMREX_RESTRICT gt,
@@ -56,40 +56,28 @@ namespace impactx::elements
         T_Real const gpy_out = gpy;
         T_Real const gpt_out = gpt;
 
-        // recover the INPUT primal in place via the exact inverse map
-        T_Real const cse_0 = m_ibeta - pt;
-        T_Real const cse_1 = 1.0/sqrt(((cse_0)*(cse_0)) - m_ibetagam2 - ((px)*(px)) - ((py)*(py)));
-        T_Real const cse_2 = m_ds/nslice();
-        T_Real const cse_3 = cse_1*cse_2;
-        T_Real const _xin = -cse_3*px + x;
-        T_Real const _yin = -cse_3*py + y;
-        T_Real const _tin = cse_2*(-cse_0*cse_1 + m_ibeta) + t;
-        x = _xin;
-        y = _yin;
-        t = _tin;
-
         // input-state cotangents J^T g_out, and parameter gradients (+=)
-        T_Real const cse_4 = ((px)*(px));
-        T_Real const cse_5 = ((py)*(py));
-        T_Real const cse_6 = m_ibeta - pt;
-        T_Real const cse_7 = -cse_4 - cse_5 + ((cse_6)*(cse_6)) - m_ibetagam2;
-        T_Real const cse_8 = 1.0/(cse_7);
-        T_Real const cse_9 = 1.0/sqrt(cse_7);
-        T_Real const cse_10 = cse_9*gx_out;
-        T_Real const cse_11 = 1.0/(nslice());
-        T_Real const cse_12 = cse_11*m_ds;
-        T_Real const cse_13 = 1.0/((cse_7)*sqrt(cse_7));
-        T_Real const cse_14 = cse_13*px;
-        T_Real const cse_15 = cse_12*gt_out;
-        T_Real const cse_16 = cse_15*cse_6;
-        T_Real const cse_17 = cse_12*cse_14;
-        T_Real const cse_18 = cse_17*py;
-        T_Real const cse_19 = cse_9*gy_out;
-        T_Real const cse_20 = cse_13*py;
-        gpx = cse_10*cse_12*(cse_4*cse_8 + 1) + cse_14*cse_16 + cse_18*gy_out + gpx_out;
-        gpy = cse_12*cse_19*(cse_5*cse_8 + 1) + cse_16*cse_20 + cse_18*gx_out + gpy_out;
-        gpt = cse_12*cse_20*cse_6*gy_out + cse_15*cse_9*(((cse_6)*(cse_6))*cse_8 - 1) + cse_17*cse_6*gx_out + gpt_out;
-        grad_params[0] += cse_11*(cse_10*px + cse_19*py - gt_out*(-cse_6*cse_9 + m_ibeta));
+        T_Real const cse_0 = ((px)*(px));
+        T_Real const cse_1 = ((py)*(py));
+        T_Real const cse_2 = m_ibeta - pt;
+        T_Real const cse_3 = -cse_0 - cse_1 + ((cse_2)*(cse_2)) - m_ibetagam2;
+        T_Real const cse_4 = 1.0/(cse_3);
+        T_Real const cse_5 = 1.0/sqrt(cse_3);
+        T_Real const cse_6 = cse_5*gx_out;
+        T_Real const cse_7 = 1.0/(nslice());
+        T_Real const cse_8 = cse_7*m_ds;
+        T_Real const cse_9 = 1.0/((cse_3)*sqrt(cse_3));
+        T_Real const cse_10 = cse_9*px;
+        T_Real const cse_11 = cse_8*gt_out;
+        T_Real const cse_12 = cse_11*cse_2;
+        T_Real const cse_13 = cse_10*cse_8;
+        T_Real const cse_14 = cse_13*py;
+        T_Real const cse_15 = cse_5*gy_out;
+        T_Real const cse_16 = cse_9*py;
+        gpx = cse_10*cse_12 + cse_14*gy_out + cse_6*cse_8*(cse_0*cse_4 + 1) + gpx_out;
+        gpy = cse_12*cse_16 + cse_14*gx_out + cse_15*cse_8*(cse_1*cse_4 + 1) + gpy_out;
+        gpt = cse_11*cse_5*(((cse_2)*(cse_2))*cse_4 - 1) + cse_13*cse_2*gx_out + cse_16*cse_2*cse_8*gy_out + gpt_out;
+        grad_params[0] += cse_7*(cse_15*py + cse_6*px - gt_out*(-cse_2*cse_5 + m_ibeta));
     }
 
     /** Spin is unaffected by ExactDrift: forward to the phase-space VJP,
@@ -97,24 +85,24 @@ namespace impactx::elements
     template<typename T_Real, typename T_IdCpu>
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     void ExactDriftGPU::spin_and_phasespace_adjoint (
-        T_Real & AMREX_RESTRICT x,
-        T_Real & AMREX_RESTRICT y,
-        T_Real & AMREX_RESTRICT t,
-        T_Real & AMREX_RESTRICT px,
-        T_Real & AMREX_RESTRICT py,
-        T_Real & AMREX_RESTRICT pt,
-        T_Real & AMREX_RESTRICT sx,
-        T_Real & AMREX_RESTRICT sy,
-        T_Real & AMREX_RESTRICT sz,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT x,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT y,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT t,
+        T_Real const & AMREX_RESTRICT px,
+        T_Real const & AMREX_RESTRICT py,
+        T_Real const & AMREX_RESTRICT pt,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT sx,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT sy,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT sz,
         T_Real & AMREX_RESTRICT gx,
         T_Real & AMREX_RESTRICT gy,
         T_Real & AMREX_RESTRICT gt,
         T_Real & AMREX_RESTRICT gpx,
         T_Real & AMREX_RESTRICT gpy,
         T_Real & AMREX_RESTRICT gpt,
-        T_Real & AMREX_RESTRICT gsx,
-        T_Real & AMREX_RESTRICT gsy,
-        T_Real & AMREX_RESTRICT gsz,
+        [[maybe_unused]] T_Real & AMREX_RESTRICT gsx,
+        [[maybe_unused]] T_Real & AMREX_RESTRICT gsy,
+        [[maybe_unused]] T_Real & AMREX_RESTRICT gsz,
         T_Real * AMREX_RESTRICT grad_params,
         [[maybe_unused]] T_IdCpu const & AMREX_RESTRICT idcpu,
         [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart
@@ -125,7 +113,6 @@ namespace impactx::elements
             x, y, t, px, py, pt,
             gx, gy, gt, gpx, gpy, gpt,
             grad_params, idcpu, refpart);
-        amrex::ignore_unused(sx, sy, sz, gsx, gsy, gsz);
     }
 
 } // namespace impactx::elements

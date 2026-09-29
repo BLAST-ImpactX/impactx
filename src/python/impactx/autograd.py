@@ -212,6 +212,8 @@ if torch is not None:
             ctx.sim = sim
             ctx.manifest = manifest
             ctx.n_params = len(param_values)
+            # each parameter gradient matches its tensor's dtype and device
+            ctx.param_meta = [(p.dtype, p.device) for p in param_values]
             ctx.dtype = x.dtype
             ctx.device = x.device
 
@@ -261,11 +263,11 @@ if torch is not None:
             )
             grad_params = tuple(
                 torch.tensor(
-                    float(param_grads[eidx][ordinal]),
-                    dtype=ctx.dtype,
-                    device=ctx.device,
+                    float(param_grads[eidx][ordinal]), dtype=dtype, device=device
                 )
-                for (eidx, _element, _name, ordinal) in ctx.manifest
+                for (eidx, _element, _name, ordinal), (dtype, device) in zip(
+                    ctx.manifest, ctx.param_meta
+                )
             )
             # grads for (sim, manifest) are None; then 6 state grads, then param grads
             return (None, None, *grad_state, *grad_params)

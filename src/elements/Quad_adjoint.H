@@ -22,20 +22,20 @@ namespace impactx::elements
 {
     /** Per-particle VJP of Quad.
      *
-     * In-place "walk-backward" contract: phase-space args enter as the element
-     * OUTPUT primal and leave as the INPUT primal (recovered via the exact inverse
-     * map, no tape); the g* cotangents enter as the OUTPUT adjoint and leave as the
-     * INPUT adjoint; grad_* accumulate the per-particle parameter gradients (+=).
+     * The phase-space args are the element INPUT primal, recovered beforehand by
+     * the element's own inverse push (no tape); the g* cotangents enter as the
+     * OUTPUT adjoint and leave as the INPUT adjoint (J^T g); grad_params
+     * accumulate the per-particle parameter gradients (+=).
      */
     template<typename T_Real, typename T_IdCpu>
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     void QuadGPU::phasespace_adjoint (
-        T_Real & AMREX_RESTRICT x,
-        T_Real & AMREX_RESTRICT y,
-        T_Real & AMREX_RESTRICT t,
-        T_Real & AMREX_RESTRICT px,
-        T_Real & AMREX_RESTRICT py,
-        T_Real & AMREX_RESTRICT pt,
+        T_Real const & AMREX_RESTRICT x,
+        T_Real const & AMREX_RESTRICT y,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT t,
+        T_Real const & AMREX_RESTRICT px,
+        T_Real const & AMREX_RESTRICT py,
+        T_Real const & AMREX_RESTRICT pt,
         T_Real & AMREX_RESTRICT gx,
         T_Real & AMREX_RESTRICT gy,
         T_Real & AMREX_RESTRICT gt,
@@ -58,58 +58,39 @@ namespace impactx::elements
         T_Real const gpy_out = gpy;
         T_Real const gpt_out = gpt;
 
-        // recover the INPUT primal in place via the exact inverse map
+        // input-state cotangents J^T g_out, and parameter gradients (+=)
         T_Real const cse_0 = ((m_ds)*(m_ds))*m_k/((nslice())*(nslice()));
         T_Real const cse_1 = quad_cosc(cse_0);
-        T_Real const cse_2 = m_ds/nslice();
-        T_Real const cse_3 = cse_2*quad_sinc(cse_0);
-        T_Real const cse_4 = -cse_0;
-        T_Real const cse_5 = quad_cosc(cse_4);
-        T_Real const cse_6 = cse_2*quad_sinc(cse_4);
-        T_Real const _xin = cse_1*x - cse_3*px;
-        T_Real const _yin = cse_5*y - cse_6*py;
-        T_Real const _tin = t - cse_2*pt/(refpart.pt*refpart.pt - 1.0_prt);
-        T_Real const _pxin = cse_1*px + cse_3*m_k*x;
-        T_Real const _pyin = cse_5*py - cse_6*m_k*y;
-        x = _xin;
-        y = _yin;
-        t = _tin;
-        px = _pxin;
-        py = _pyin;
-
-        // input-state cotangents J^T g_out, and parameter gradients (+=)
-        T_Real const cse_7 = ((m_ds)*(m_ds))*m_k/((nslice())*(nslice()));
-        T_Real const cse_8 = quad_cosc(cse_7);
-        T_Real const cse_9 = quad_sinc(cse_7);
-        T_Real const cse_10 = gpx_out*m_k;
-        T_Real const cse_11 = 1.0/(nslice());
-        T_Real const cse_12 = cse_11*m_ds;
-        T_Real const cse_13 = -cse_7;
-        T_Real const cse_14 = quad_cosc(cse_13);
-        T_Real const cse_15 = quad_sinc(cse_13);
-        T_Real const cse_16 = gpy_out*m_k;
-        T_Real const cse_17 = cse_12*gy_out;
-        T_Real const cse_18 = gt_out/(refpart.pt*refpart.pt - 1.0_prt);
-        T_Real const cse_19 = cse_9*px;
-        T_Real const cse_20 = cse_9*x;
-        T_Real const cse_21 = cse_12*m_k;
-        T_Real const cse_22 = quad_dsinc(cse_7);
-        T_Real const cse_23 = cse_22*px;
-        T_Real const cse_24 = 2*cse_7;
-        T_Real const cse_25 = cse_15*py;
-        T_Real const cse_26 = cse_15*y;
-        T_Real const cse_27 = quad_dsinc(cse_13);
-        T_Real const cse_28 = cse_27*py;
-        T_Real const cse_29 = cse_12*cse_25 - cse_24*cse_27*y;
-        T_Real const cse_30 = cse_12*cse_19 + cse_22*cse_24*x;
-        T_Real const cse_31 = 2*cse_12;
-        gx = -cse_10*cse_12*cse_9 + cse_8*gx_out;
-        gy = cse_12*cse_15*cse_16 + cse_14*gy_out;
-        gpx = cse_12*cse_9*gx_out + cse_8*gpx_out;
-        gpy = cse_14*gpy_out + cse_15*cse_17;
-        gpt = cse_12*cse_18 + gpt_out;
-        grad_params[0] += cse_11*(-cse_10*(cse_20 + cse_30) + cse_16*(cse_26 + cse_29) + cse_18*pt + gx_out*(cse_19 - cse_20*cse_21 + cse_23*cse_24) + gy_out*(cse_21*cse_26 - cse_24*cse_28 + cse_25));
-        grad_params[1] += (1.0/2.0)*cse_12*(cse_11*gx_out*m_ds*(-cse_20 + cse_23*cse_31) - cse_17*(-cse_26 + cse_28*cse_31) - gpx_out*(2*cse_20 + cse_30) + gpy_out*(2*cse_26 + cse_29));
+        T_Real const cse_2 = quad_sinc(cse_0);
+        T_Real const cse_3 = gpx_out*m_k;
+        T_Real const cse_4 = 1.0/(nslice());
+        T_Real const cse_5 = cse_4*m_ds;
+        T_Real const cse_6 = -cse_0;
+        T_Real const cse_7 = quad_cosc(cse_6);
+        T_Real const cse_8 = quad_sinc(cse_6);
+        T_Real const cse_9 = gpy_out*m_k;
+        T_Real const cse_10 = cse_5*gy_out;
+        T_Real const cse_11 = gt_out/(refpart.pt*refpart.pt - 1.0_prt);
+        T_Real const cse_12 = cse_2*px;
+        T_Real const cse_13 = cse_2*x;
+        T_Real const cse_14 = cse_5*m_k;
+        T_Real const cse_15 = quad_dsinc(cse_0);
+        T_Real const cse_16 = cse_15*px;
+        T_Real const cse_17 = 2*cse_0;
+        T_Real const cse_18 = cse_8*py;
+        T_Real const cse_19 = cse_8*y;
+        T_Real const cse_20 = quad_dsinc(cse_6);
+        T_Real const cse_21 = cse_20*py;
+        T_Real const cse_22 = -cse_17*cse_20*y + cse_18*cse_5;
+        T_Real const cse_23 = cse_12*cse_5 + cse_15*cse_17*x;
+        T_Real const cse_24 = 2*cse_5;
+        gx = cse_1*gx_out - cse_2*cse_3*cse_5;
+        gy = cse_5*cse_8*cse_9 + cse_7*gy_out;
+        gpx = cse_1*gpx_out + cse_2*cse_5*gx_out;
+        gpy = cse_10*cse_8 + cse_7*gpy_out;
+        gpt = cse_11*cse_5 + gpt_out;
+        grad_params[0] += cse_4*(cse_11*pt - cse_3*(cse_13 + cse_23) + cse_9*(cse_19 + cse_22) + gx_out*(cse_12 - cse_13*cse_14 + cse_16*cse_17) + gy_out*(cse_14*cse_19 - cse_17*cse_21 + cse_18));
+        grad_params[1] += (1.0/2.0)*cse_5*(-cse_10*(-cse_19 + cse_21*cse_24) + cse_4*gx_out*m_ds*(-cse_13 + cse_16*cse_24) - gpx_out*(2*cse_13 + cse_23) + gpy_out*(2*cse_19 + cse_22));
     }
 
 } // namespace impactx::elements

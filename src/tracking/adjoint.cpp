@@ -86,14 +86,12 @@ namespace impactx
         {
         };
 
-        // Per-slice element VJP. The shared driver traverses the lattice (and the
-        // reference particle) backward and inverts each element's map in place, so the
-        // element arrives here reversed (-ds). The fused adjoint kernel expects a
-        // forward element -- it inverse-pushes the primal and evaluates the forward
-        // Jacobian J^T itself -- so we flip the element back to forward around the
-        // kernel, then restore the reversed state for the driver's end-of-element
-        // restore. push_adjoint accumulates += into the element's gradients.
-        // No taped state: the primal is recovered in place by the inverse maps.
+        // Per-slice back-tracking with gradients. The shared driver traverses the
+        // lattice backward and reverses each element in place, exactly as for plain
+        // back-tracking, so push_adjoint takes the place of push: it recovers the
+        // primal with the reversed element's own push (no taped state) and applies
+        // the VJP of the forward element in the same pass. It accumulates += into the
+        // element's gradients.
         auto element_push_adjoint = [&] (
             elements::ElementHandle & element_variant,
             int step,
@@ -104,10 +102,7 @@ namespace impactx
             if (is_adjoint_identity(element_variant)) { return; }
 
             auto & grad = grads_by_element.at(elements::address(element_variant));
-
-            elements::reverse(element_variant);  // -> forward (+ds)
             push_adjoint(pc, adj, element_variant, grad.data(), step, period);
-            elements::reverse(element_variant);  // -> reversed (-ds)
         };
 
         // lost particles and diagnostics are forward-only book-keeping

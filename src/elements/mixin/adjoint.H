@@ -42,40 +42,38 @@ namespace impactx::elements::mixin
      *
      *  ## Adjoint interface contract (implemented in @c <ElementName>_adjoint.H)
      *
-     *  Every element that inherits @c Adjoint<E> defines, mirroring its forward
+     *  Every element that inherits @c Adjoint<E> defines, next to its forward
      *  @c operator() / @c spin_and_phasespace_push and templated on @c T_Real the
-     *  same way:
+     *  same way, the vector-Jacobian product of its forward map:
      *
      *  @code
      *  template<typename T_Real = amrex::ParticleReal, typename T_IdCpu = uint64_t>
      *  AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
      *  void phasespace_adjoint (
-     *      // in: element OUTPUT primal; out: element INPUT primal (transformed in place)
-     *      T_Real & x, T_Real & y, T_Real & t,
-     *      T_Real & px, T_Real & py, T_Real & pt,
-     *      // in: cotangent w.r.t. OUTPUT state; out: cotangent w.r.t. INPUT state (in place)
+     *      // element INPUT primal (read only)
+     *      T_Real const & x, T_Real const & y, T_Real const & t,
+     *      T_Real const & px, T_Real const & py, T_Real const & pt,
+     *      // in: cotangent w.r.t. OUTPUT state; out: cotangent w.r.t. INPUT state
      *      T_Real & gx, T_Real & gy, T_Real & gt,
      *      T_Real & gpx, T_Real & gpy, T_Real & gpt,
-     *      // parameter-gradient accumulators, one per differentiable float member (+=):
-     *      T_Real & grad_ds, ... ,
+     *      // parameter-gradient accumulators, one per differentiable float member (+=)
+     *      T_Real * grad_params,
      *      T_IdCpu const & idcpu,
      *      RefPart const & refpart) const;
      *  @endcode
      *
-     *  Contract ("walk backward, never tape"): on entry the phase-space arguments
-     *  hold the element OUTPUT primal (where the forward pass left the particle) and
-     *  the @c g* hold the cotangent of the OUTPUT state. The method recovers the
-     *  INPUT primal in place by running the element's exact inverse map (reusing
-     *  @c reverse() for closed-form elements, or the adjoint integrator for
-     *  Hamiltonian-split elements), overwrites @c g* with the INPUT-state cotangent
-     *  (J^T applied to the incoming cotangent), and accumulates the per-particle
-     *  parameter gradients via @c += . No intermediate state is stored.
+     *  Contract ("back-track, never tape"): the element provides only J^T. The input
+     *  primal is recovered by the element's own inverse push: @c reverse() is a pure
+     *  data change of a symplectic element, and its ordinary particle push then
+     *  applies the inverse map. The backward pass fuses both per particle, in one
+     *  pass over the particle data (@see impactx::push_all_adjoint): the inverse push
+     *  of the reversed element, then this VJP of the forward element at the recovered
+     *  input primal. The VJP overwrites @c g* with the INPUT-state cotangent (J^T
+     *  applied to the incoming cotangent) and accumulates the per-particle parameter
+     *  gradients via @c += . No intermediate state is stored.
      *
-     *  Spin-capable elements additionally define @c spin_and_phasespace_adjoint with
-     *  the spin cotangents @c gsx,gsy,gsz interleaved (mirroring the forward spin
-     *  push). Hamiltonian-split elements additionally define the closed-form sub-map
-     *  adjoints @c map1_adjoint / @c map2_adjoint (and later @c map3_adjoint), which
-     *  the adjoint integrator composes.
+     *  Spin-capable elements additionally define @c spin_and_phasespace_adjoint with the
+     *  spin cotangents @c gsx,gsy,gsz interleaved (mirroring the forward spin push).
      *
      *  Each element also exposes a @c static @c constexpr name<->ordinal table of its
      *  differentiable float parameters (e.g. @c adjoint_param_names = {"ds","k"}) so
@@ -119,34 +117,39 @@ namespace adjoint_detail
  *  list in each element's @c adjoint_param_names). Use inside the struct body,
  *  guarded by @c ImpactX_ADJOINT, right after the @c adjoint_param_names table.
  */
-#define IMPACTX_DECLARE_ADJOINT_MEMBERS()                                                  \
-    /** Per-particle phase-space VJP (reverse-mode AD); see mixin::Adjoint.                \
-     *  Definition is auto-generated in <Element>_adjoint.H. */                            \
-    template<typename T_Real = amrex::ParticleReal, typename T_IdCpu = uint64_t>           \
-    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE                                               \
-    void phasespace_adjoint (                                                              \
-        T_Real & AMREX_RESTRICT x, T_Real & AMREX_RESTRICT y, T_Real & AMREX_RESTRICT t,   \
-        T_Real & AMREX_RESTRICT px, T_Real & AMREX_RESTRICT py, T_Real & AMREX_RESTRICT pt,\
-        T_Real & AMREX_RESTRICT gx, T_Real & AMREX_RESTRICT gy, T_Real & AMREX_RESTRICT gt,\
-        T_Real & AMREX_RESTRICT gpx, T_Real & AMREX_RESTRICT gpy,                          \
-        T_Real & AMREX_RESTRICT gpt,                                                       \
-        T_Real * AMREX_RESTRICT grad_params,                                               \
-        T_IdCpu const & AMREX_RESTRICT idcpu, RefPart const & AMREX_RESTRICT refpart)      \
-        const;                                                                            \
-    /** Spin + phase-space VJP; definition is auto-generated in <Element>_adjoint.H. */    \
-    template<typename T_Real = amrex::ParticleReal, typename T_IdCpu = uint64_t>           \
-    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE                                               \
-    void spin_and_phasespace_adjoint (                                                     \
-        T_Real & AMREX_RESTRICT x, T_Real & AMREX_RESTRICT y, T_Real & AMREX_RESTRICT t,   \
-        T_Real & AMREX_RESTRICT px, T_Real & AMREX_RESTRICT py, T_Real & AMREX_RESTRICT pt,\
-        T_Real & AMREX_RESTRICT sx, T_Real & AMREX_RESTRICT sy, T_Real & AMREX_RESTRICT sz,\
-        T_Real & AMREX_RESTRICT gx, T_Real & AMREX_RESTRICT gy, T_Real & AMREX_RESTRICT gt,\
-        T_Real & AMREX_RESTRICT gpx, T_Real & AMREX_RESTRICT gpy,                          \
-        T_Real & AMREX_RESTRICT gpt,                                                       \
-        T_Real & AMREX_RESTRICT gsx, T_Real & AMREX_RESTRICT gsy,                          \
-        T_Real & AMREX_RESTRICT gsz,                                                       \
-        T_Real * AMREX_RESTRICT grad_params,                                               \
-        T_IdCpu const & AMREX_RESTRICT idcpu, RefPart const & AMREX_RESTRICT refpart)      \
+#define IMPACTX_DECLARE_ADJOINT_MEMBERS()                                                   \
+    /** Per-particle phase-space VJP (reverse-mode AD); see mixin::Adjoint.                 \
+     *  Definition is auto-generated in <Element>_adjoint.H. */                             \
+    template<typename T_Real = amrex::ParticleReal, typename T_IdCpu = uint64_t>            \
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE                                                \
+    void phasespace_adjoint (                                                                   \
+        T_Real const & AMREX_RESTRICT x, T_Real const & AMREX_RESTRICT y,                   \
+        T_Real const & AMREX_RESTRICT t,                                                    \
+        T_Real const & AMREX_RESTRICT px, T_Real const & AMREX_RESTRICT py,                 \
+        T_Real const & AMREX_RESTRICT pt,                                                   \
+        T_Real & AMREX_RESTRICT gx, T_Real & AMREX_RESTRICT gy, T_Real & AMREX_RESTRICT gt, \
+        T_Real & AMREX_RESTRICT gpx, T_Real & AMREX_RESTRICT gpy,                           \
+        T_Real & AMREX_RESTRICT gpt,                                                        \
+        T_Real * AMREX_RESTRICT grad_params,                                                \
+        T_IdCpu const & AMREX_RESTRICT idcpu, RefPart const & AMREX_RESTRICT refpart)       \
+        const;                                                                              \
+    /** Spin + phase-space VJP; definition is auto-generated in <Element>_adjoint.H. */     \
+    template<typename T_Real = amrex::ParticleReal, typename T_IdCpu = uint64_t>            \
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE                                                \
+    void spin_and_phasespace_adjoint (                                                          \
+        T_Real const & AMREX_RESTRICT x, T_Real const & AMREX_RESTRICT y,                   \
+        T_Real const & AMREX_RESTRICT t,                                                    \
+        T_Real const & AMREX_RESTRICT px, T_Real const & AMREX_RESTRICT py,                 \
+        T_Real const & AMREX_RESTRICT pt,                                                   \
+        T_Real const & AMREX_RESTRICT sx, T_Real const & AMREX_RESTRICT sy,                 \
+        T_Real const & AMREX_RESTRICT sz,                                                   \
+        T_Real & AMREX_RESTRICT gx, T_Real & AMREX_RESTRICT gy, T_Real & AMREX_RESTRICT gt, \
+        T_Real & AMREX_RESTRICT gpx, T_Real & AMREX_RESTRICT gpy,                           \
+        T_Real & AMREX_RESTRICT gpt,                                                        \
+        T_Real & AMREX_RESTRICT gsx, T_Real & AMREX_RESTRICT gsy,                           \
+        T_Real & AMREX_RESTRICT gsz,                                                        \
+        T_Real * AMREX_RESTRICT grad_params,                                                \
+        T_IdCpu const & AMREX_RESTRICT idcpu, RefPart const & AMREX_RESTRICT refpart)       \
         const;
 #else
 #define IMPACTX_DECLARE_ADJOINT_MEMBERS()

@@ -20,20 +20,20 @@ namespace impactx::elements
 {
     /** Per-particle VJP of Sbend.
      *
-     * In-place "walk-backward" contract: phase-space args enter as the element
-     * OUTPUT primal and leave as the INPUT primal (recovered via the exact inverse
-     * map, no tape); the g* cotangents enter as the OUTPUT adjoint and leave as the
-     * INPUT adjoint; grad_* accumulate the per-particle parameter gradients (+=).
+     * The phase-space args are the element INPUT primal, recovered beforehand by
+     * the element's own inverse push (no tape); the g* cotangents enter as the
+     * OUTPUT adjoint and leave as the INPUT adjoint (J^T g); grad_params
+     * accumulate the per-particle parameter gradients (+=).
      */
     template<typename T_Real, typename T_IdCpu>
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     void SbendGPU::phasespace_adjoint (
-        T_Real & AMREX_RESTRICT x,
-        T_Real & AMREX_RESTRICT y,
-        T_Real & AMREX_RESTRICT t,
-        T_Real & AMREX_RESTRICT px,
-        T_Real & AMREX_RESTRICT py,
-        T_Real & AMREX_RESTRICT pt,
+        T_Real const & AMREX_RESTRICT x,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT y,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT t,
+        T_Real const & AMREX_RESTRICT px,
+        T_Real const & AMREX_RESTRICT py,
+        T_Real const & AMREX_RESTRICT pt,
         T_Real & AMREX_RESTRICT gx,
         T_Real & AMREX_RESTRICT gy,
         T_Real & AMREX_RESTRICT gt,
@@ -56,54 +56,36 @@ namespace impactx::elements
         T_Real const gpy_out = gpy;
         T_Real const gpt_out = gpt;
 
-        // recover the INPUT primal in place via the exact inverse map
-        T_Real const cse_0 = 1.0/(m_rc);
-        T_Real const cse_1 = m_ds/nslice();
-        T_Real const cse_2 = cse_0*cse_1;
-        T_Real const cse_3 = cos(cse_2);
-        T_Real const cse_4 = sin(cse_2);
-        T_Real const cse_5 = cse_4*m_rc;
-        T_Real const cse_6 = (1.0_prt/refpart.beta())*m_rc*(cse_3 - 1);
-        T_Real const cse_7 = (1.0_prt/refpart.beta())*cse_4;
-        T_Real const _xin = cse_3*x - cse_5*px + cse_6*pt;
-        T_Real const _yin = -cse_1*py + y;
-        T_Real const _tin = -cse_6*px - cse_7*x - pt*((((1.0_prt/refpart.beta()))*((1.0_prt/refpart.beta())))*cse_5 - cse_1) + t;
-        T_Real const _pxin = cse_0*cse_4*x + cse_3*px + cse_7*pt;
-        x = _xin;
-        y = _yin;
-        t = _tin;
-        px = _pxin;
-
         // input-state cotangents J^T g_out, and parameter gradients (+=)
-        T_Real const cse_8 = 1.0/(m_rc);
-        T_Real const cse_9 = 1.0/(nslice());
-        T_Real const cse_10 = cse_9*m_ds;
-        T_Real const cse_11 = cse_10*cse_8;
-        T_Real const cse_12 = cos(cse_11);
-        T_Real const cse_13 = sin(cse_11);
-        T_Real const cse_14 = (1.0_prt/refpart.beta())*cse_13;
-        T_Real const cse_15 = cse_8*gpx_out;
-        T_Real const cse_16 = cse_13*m_rc;
-        T_Real const cse_17 = (1.0_prt/refpart.beta())*gt_out;
-        T_Real const cse_18 = cse_12 - 1;
-        T_Real const cse_19 = cse_18*m_rc;
-        T_Real const cse_20 = (((1.0_prt/refpart.beta()))*((1.0_prt/refpart.beta())));
-        T_Real const cse_21 = cse_12*px;
-        T_Real const cse_22 = cse_14*pt;
-        T_Real const cse_23 = cse_13*x;
-        T_Real const cse_24 = cse_13*px;
-        T_Real const cse_25 = cse_12*x;
-        T_Real const cse_26 = cse_25*cse_8;
-        T_Real const cse_27 = (1.0_prt/refpart.beta())*pt;
-        T_Real const cse_28 = cse_12*cse_27;
-        T_Real const cse_29 = (1.0/((m_rc)*(m_rc)));
-        T_Real const cse_30 = cse_10*cse_29;
-        gx = cse_12*gx_out - cse_13*cse_15 + cse_14*gt_out;
-        gpx = cse_12*gpx_out + cse_16*gx_out - cse_17*cse_19;
-        gpy = cse_10*gy_out + gpy_out;
-        gpt = (1.0_prt/refpart.beta())*cse_19*gx_out - cse_14*gpx_out + gpt_out + gt_out*(-cse_10 + cse_16*cse_20);
-        grad_params[0] += cse_9*(-cse_15*(cse_24 + cse_26 + cse_28) + gt_out*((1.0_prt/refpart.beta())*cse_24 + (1.0_prt/refpart.beta())*cse_26 + pt*(cse_12*cse_20 - 1)) - gx_out*(-cse_21 + cse_22 + cse_23*cse_8) + gy_out*py);
-        grad_params[1] += -cse_17*(cse_11*cse_24 + cse_18*px + cse_25*cse_30 + cse_27*(cse_11*cse_12 - cse_13)) + cse_29*gpx_out*(cse_10*cse_24 + cse_10*cse_28 + cse_11*cse_25 + cse_23) + gx_out*(-cse_11*cse_21 + cse_11*cse_22 + cse_18*cse_27 + cse_23*cse_30 + cse_24);
+        T_Real const cse_0 = 1.0/(m_rc);
+        T_Real const cse_1 = 1.0/(nslice());
+        T_Real const cse_2 = cse_1*m_ds;
+        T_Real const cse_3 = cse_0*cse_2;
+        T_Real const cse_4 = cos(cse_3);
+        T_Real const cse_5 = sin(cse_3);
+        T_Real const cse_6 = (1.0_prt/refpart.beta())*cse_5;
+        T_Real const cse_7 = cse_0*gpx_out;
+        T_Real const cse_8 = cse_5*m_rc;
+        T_Real const cse_9 = (1.0_prt/refpart.beta())*gt_out;
+        T_Real const cse_10 = cse_4 - 1;
+        T_Real const cse_11 = cse_10*m_rc;
+        T_Real const cse_12 = (((1.0_prt/refpart.beta()))*((1.0_prt/refpart.beta())));
+        T_Real const cse_13 = cse_4*px;
+        T_Real const cse_14 = cse_6*pt;
+        T_Real const cse_15 = cse_5*x;
+        T_Real const cse_16 = cse_5*px;
+        T_Real const cse_17 = cse_4*x;
+        T_Real const cse_18 = cse_0*cse_17;
+        T_Real const cse_19 = (1.0_prt/refpart.beta())*pt;
+        T_Real const cse_20 = cse_19*cse_4;
+        T_Real const cse_21 = (1.0/((m_rc)*(m_rc)));
+        T_Real const cse_22 = cse_2*cse_21;
+        gx = cse_4*gx_out - cse_5*cse_7 + cse_6*gt_out;
+        gpx = -cse_11*cse_9 + cse_4*gpx_out + cse_8*gx_out;
+        gpy = cse_2*gy_out + gpy_out;
+        gpt = (1.0_prt/refpart.beta())*cse_11*gx_out - cse_6*gpx_out + gpt_out + gt_out*(cse_12*cse_8 - cse_2);
+        grad_params[0] += cse_1*(-cse_7*(cse_16 + cse_18 + cse_20) + gt_out*((1.0_prt/refpart.beta())*cse_16 + (1.0_prt/refpart.beta())*cse_18 + pt*(cse_12*cse_4 - 1)) - gx_out*(cse_0*cse_15 - cse_13 + cse_14) + gy_out*py);
+        grad_params[1] += cse_21*gpx_out*(cse_15 + cse_16*cse_2 + cse_17*cse_3 + cse_2*cse_20) - cse_9*(cse_10*px + cse_16*cse_3 + cse_17*cse_22 + cse_19*(cse_3*cse_4 - cse_5)) + gx_out*(cse_10*cse_19 - cse_13*cse_3 + cse_14*cse_3 + cse_15*cse_22 + cse_16);
     }
 
 } // namespace impactx::elements

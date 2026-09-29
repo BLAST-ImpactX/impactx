@@ -23,8 +23,9 @@ Conventions
 * Reference-particle-derived quantities the element caches in
   ``compute_constants`` (e.g. ``betgam2``) are constant symbols here, bound to the
   cached C++ members via ``cxx_bindings``.
-* These maps are one-parameter symplectic flows in the slice length, so the exact
-  inverse is the same map with ``ds -> -ds`` (used for no-tape primal recovery).
+* Only the forward map is needed: the backward pass recovers the primal with the
+  element's own C++ inverse push (``reverse()`` + ``push``), so the maps here only
+  have to agree with the C++ forward, which the gradient checks verify.
 """
 
 from __future__ import annotations
@@ -65,12 +66,6 @@ class ElementMap:
     forward: Callable[[], dict[str, sp.Expr]]
     #: spin behaviour: "identity" emits a trivial spin forwarder; None = no spin adjoint yet
     spin: str | None = "identity"
-    #: which stored member symbol is the slice length (negated for the inverse map)
-    length_sym: sp.Symbol | None = None
-    #: optional explicit inverse map {"x":expr,...}; used for elements that are not a
-    #: one-parameter flow in the slice length (e.g. thin kicks, whose inverse negates
-    #: the kick rather than the length). If None, the inverse is forward(ds -> -ds).
-    inverse: Callable[[], dict[str, sp.Expr]] | None = None
     #: optional (function-application, cached C++ member) pairs: occurrences of the
     #: application (e.g. quad_cosc(zx)) are replaced by the cached member (e.g.
     #: m_cosc_x) before C++ emission, so the VJP reuses values cached in
@@ -118,7 +113,6 @@ DRIFT = ElementMap(
     cxx_bindings={"ds": "m_ds", "betgam2": "m_betgam2", "nslice": "nslice()"},
     forward=_drift_forward,
     spin="identity",
-    length_sym=_DS,
     mirrors="src/elements/Drift.H operator() (drift; momenta unchanged)",
 )
 
@@ -164,7 +158,6 @@ CHRDRIFT = ElementMap(
     },
     forward=_chrdrift_forward,
     spin="identity",
-    length_sym=_DS,
     mirrors="src/elements/ChrDrift.H operator() (chromatic drift; momenta unchanged)",
 )
 
@@ -202,7 +195,6 @@ EXACTDRIFT = ElementMap(
     },
     forward=_exactdrift_forward,
     spin="identity",
-    length_sym=_DS,
     mirrors="src/elements/ExactDrift.H operator() (exact drift; momenta unchanged)",
 )
 
@@ -252,7 +244,6 @@ SBEND = ElementMap(
     },
     forward=_sbend_forward,
     spin=None,  # Sbend spin VJP is deferred
-    length_sym=_DS,
     mirrors="src/elements/Sbend.H operator() (ideal sector bend, rc != 0 branch)",
 )
 
@@ -322,7 +313,6 @@ QUAD = ElementMap(
     },
     forward=_quad_forward,
     spin=None,  # Quad spin VJP is deferred (quaternion adjoint)
-    length_sym=_DS,
     extra_includes=["mixin/quad_functions.H"],
     mirrors="src/elements/Quad.H operator() (quadrupole; cos/sinc of k*s^2)",
 )
@@ -380,7 +370,6 @@ CONSTF = ElementMap(
     },
     forward=_constf_forward,
     spin="identity",  # ConstF leaves spin unchanged
-    length_sym=_DS,
     extra_includes=["mixin/quad_functions.H"],
     mirrors="src/elements/ConstF.H operator() (3-plane constant focusing; cos/sinc of K*s^2)",
 )
@@ -473,7 +462,6 @@ CHRQUAD = ElementMap(
     },
     forward=_chrquad_forward,
     spin=None,  # ChrQuad spin VJP is deferred
-    length_sym=_DS,
     extra_includes=["mixin/quad_functions.H"],
     mirrors="src/elements/ChrQuad.H operator() (chromatic quadrupole; cos/sinc of (g/delta1)*s^2)",
 )

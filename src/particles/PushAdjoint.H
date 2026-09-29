@@ -27,6 +27,7 @@
 
 #include <string>
 #include <type_traits>
+#include <utility>
 
 
 namespace impactx
@@ -57,16 +58,20 @@ namespace adjoint_detail
         }
     }
 
-    /** Per-particle reverse-mode (VJP) functor for a single element/slice.
+    /** Per-particle reverse-mode (VJP) functor for a single element slice.
      *
-     * Mirrors detail::PushSingleParticle (same SIMD load/write-back machinery), but
-     * applies the element's @c phasespace_adjoint: it recovers the input primal in
-     * place (no tape), overwrites the per-particle cotangents in place, and writes
-     * the per-particle parameter-gradient contributions into a scratch buffer for a
-     * subsequent reduction. Works for scalar (CPU/GPU) and SIMD index types.
+     * Back-tracking with gradients, fused into one pass over the particle data. Per
+     * particle, it
+     *   1. recovers the slice INPUT primal with the element's own inverse push: the
+     *      ordinary particle push of the reversed element (no tape), and
+     *   2. applies the VJP of the forward element at that input primal: it overwrites
+     *      the cotangents with J^T g and writes the parameter-gradient contributions
+     *      into a scratch buffer for a subsequent reduction.
+     * Mirrors detail::PushSingleParticle (same SIMD load/write-back machinery). Works
+     * for scalar (CPU/GPU) and SIMD index types.
      *
      * @tparam T_Pusher a prepared pusher providing phasespace_adjoint (mixin::Adjoint),
-     *                   @see elements::make_particle_pusher
+     *                  @see elements::make_particle_pusher
      */
     template <typename T_Pusher>
     struct AdjointSingleParticle
@@ -77,7 +82,10 @@ namespace adjoint_detail
             "AdjointSingleParticle currently assumes at least one differentiable parameter.");
 
         AdjointSingleParticle (
-            T_Pusher pusher,
+            T_Pusher inverse,
+            RefPart ref_entrance,
+            T_Pusher forward,
+            RefPart ref_exit,
             amrex::ParticleReal* AMREX_RESTRICT part_x,
             amrex::ParticleReal* AMREX_RESTRICT part_y,
             amrex::ParticleReal* AMREX_RESTRICT part_t,
@@ -92,16 +100,15 @@ namespace adjoint_detail
             amrex::ParticleReal* AMREX_RESTRICT g_pt,
             uint64_t* AMREX_RESTRICT part_idcpu,
             amrex::ParticleReal* AMREX_RESTRICT grad_scratch,
-            int np,
-            RefPart ref_part)
-            : m_pusher(std::move(pusher)),
+            int np)
+            : m_inverse(std::move(inverse)), m_ref_entrance(std::move(ref_entrance)),
+              m_forward(std::move(forward)), m_ref_exit(std::move(ref_exit)),
               m_part_x(part_x), m_part_y(part_y), m_part_t(part_t),
               m_part_px(part_px), m_part_py(part_py), m_part_pt(part_pt),
               m_g_x(g_x), m_g_y(g_y), m_g_t(g_t),
               m_g_px(g_px), m_g_py(g_py), m_g_pt(g_pt),
               m_part_idcpu(part_idcpu),
-              m_grad_scratch(grad_scratch), m_np(np),
-              m_ref_part(std::move(ref_part))
+              m_grad_scratch(grad_scratch), m_np(np)
         {
         }
 
@@ -128,20 +135,23 @@ namespace adjoint_detail
 
             using RealType = std::decay_t<decltype(x)>;
 
-            // per-particle (per-lane) parameter-gradient accumulators (+= in the kernel)
+            // 1. slice OUTPUT -> INPUT primal: the reversed element's own push (M^-1)
+            m_inverse(x, y, t, px, py, pt, idcpu, m_ref_entrance);
+
+            // 2. J^T of the forward element at the INPUT primal, and parameter gradients
             RealType grad_local[n_param];
             for (int p = 0; p < n_param; ++p) { grad_local[p] = RealType(amrex::ParticleReal(0)); }
 
-            m_pusher.phasespace_adjoint(
+            m_forward.phasespace_adjoint(
                 x, y, t, px, py, pt,
                 gx, gy, gt, gpx, gpy, gpt,
-                grad_local, idcpu, m_ref_part);
+                grad_local, idcpu, m_ref_exit);
 
             for (int p = 0; p < n_param; ++p) {
                 store_grad(grad_local[p], m_grad_scratch + p * m_np, i);
             }
 
-            // SIMD: write the (in-place modified) primal and cotangents back to memory.
+            // SIMD: write the recovered primal and the cotangents back to memory.
             // On scalar/GPU paths load_pdata returned references, so this is a no-op.
 #ifdef AMREX_USE_SIMD
             if constexpr (amrex::simd::is_vectorized<T_Pusher>)
@@ -165,7 +175,10 @@ namespace adjoint_detail
         }
 
     private:
-        T_Pusher m_pusher;  //!< prepared at the slice-exit reference particle
+        T_Pusher m_inverse;       //!< reversed element, prepared at the slice entrance
+        RefPart m_ref_entrance;   //!< reference particle at the slice entrance
+        T_Pusher m_forward;       //!< forward element, prepared at the slice exit
+        RefPart m_ref_exit;       //!< reference particle at the slice exit
         amrex::ParticleReal* const AMREX_RESTRICT m_part_x;
         amrex::ParticleReal* const AMREX_RESTRICT m_part_y;
         amrex::ParticleReal* const AMREX_RESTRICT m_part_t;
@@ -181,25 +194,25 @@ namespace adjoint_detail
         uint64_t* const AMREX_RESTRICT m_part_idcpu;
         amrex::ParticleReal* const AMREX_RESTRICT m_grad_scratch;
         int m_np;
-        RefPart m_ref_part;
     };
 } // namespace adjoint_detail
 
-    /** Apply the reverse-mode (VJP) pass of one element to a whole beam.
+    /** Back-track one element slice of a whole beam, with gradients.
      *
-     * Mirrors @c push_all in reverse order. The forward pass pushes the reference
-     * particle (entrance -> exit), then the beam relative to the exit reference
-     * particle. Here, each beam particle first recovers its input primal in place,
-     * propagates the cotangents in place, and accumulates the per-element parameter
-     * gradients (reduced over particles, this rank only), all evaluated with the same
-     * exit reference particle as the forward push. Then the reference particle is
-     * walked backward by the exact inverse map (exit -> entrance). No tape is used.
+     * This is @c push_all for a reversed element (i.e., back-tracking), fused with the
+     * VJP of the forward element. The reference particle is pushed through the
+     * reversed element (slice exit -> entrance) and the reversed element is prepared
+     * from it, exactly as @c push_all does. Per particle, one fused pass then recovers
+     * the slice input primal with the reversed element's push, propagates the
+     * cotangents in place (J^T of the forward element, prepared from the exit
+     * reference particle like the forward push), and accumulates the parameter
+     * gradients (reduced over particles, this rank only). No tape is used.
      * Backend-general: scalar CPU/GPU and CPU SIMD via impactx::ParallelFor.
      *
      * @tparam T_GPU the element's GPU type, providing phasespace_adjoint
      * @param[in,out] pc beam particle container (carries primal + cotangent components)
      * @param[in] adj cotangent component indices
-     * @param[in] element the element's GPU state, in forward orientation
+     * @param[in] element the element's GPU state, reversed for back-tracking
      * @param[in,out] grad_out length-n_param array; the per-element parameter
      *                gradients are accumulated here (+=), so repeated periods sum
      * @param[in] step global step (diagnostics)
@@ -227,14 +240,25 @@ namespace adjoint_detail
 
         // on entry: the slice-exit reference particle, as used by the forward beam push
         RefPart & ref_part = pc.GetRefParticle();
+        RefPart const ref_exit = ref_part;
 
-        // Prepare the pusher exactly once for this element slice, from the same exit
-        // reference particle that the forward push_all prepared it from.
-        auto const pusher = [&] {
+        // the forward element, whose VJP we apply
+        T_GPU forward_element = element;
+        forward_element.reverse();
+
+        // Prepare both pushers exactly once for this element slice:
+        //   - the reversed element as in back-tracking: after the reference particle
+        //     push (exit -> entrance), from the entrance reference particle
+        //   - the forward element as in the forward push: from the exit reference particle
+        push_reference_particle(element, ref_part);
+        auto const [inverse, forward] = [&] {
             BL_PROFILE("impactx::prepare");
-            return elements::make_particle_pusher(element, ref_part);
+            return std::pair{
+                elements::make_particle_pusher(element, ref_part),
+                elements::make_particle_pusher(forward_element, ref_exit)
+            };
         }();
-        using Pusher = std::decay_t<decltype(pusher)>;
+        using Pusher = std::decay_t<decltype(inverse)>;
         static_assert(std::is_same_v<Pusher, T_GPU>,
             "adjoint (VJP): elements with a separate pusher type are not yet supported");
 
@@ -272,12 +296,15 @@ namespace adjoint_detail
                 amrex::ParticleReal* AMREX_RESTRICT gs = scratch.dataPtr();
 
                 adjoint_detail::AdjointSingleParticle<Pusher> const func(
-                    pusher,
+                    inverse, ref_part, forward, ref_exit,
                     part_x, part_y, part_t, part_px, part_py, part_pt,
                     g_x, g_y, g_t, g_px, g_py, g_pt,
-                    part_idcpu, gs, np, ref_part);
+                    part_idcpu, gs, np);
 
-                impactx::ParallelFor<Pusher>(np, func);
+                // same scalar/SIMD choice as the element's own phase-space push, so the
+                // inverse push recovers the primal exactly as back-tracking does
+                impactx::ParallelFor<
+                    Pusher, elements::mixin::detail::push_simd_ps<Pusher>::value>(np, func);
                 amrex::Gpu::streamSynchronize();
 
                 for (int p = 0; p < n_param; ++p) {
@@ -287,11 +314,6 @@ namespace adjoint_detail
         } // levels
 
         for (int p = 0; p < n_param; ++p) { grad_out[p] += local_grad[p]; }
-
-        // walk the reference particle backward through this slice (exit -> entrance)
-        T_GPU el_rev = element;
-        el_rev.reverse();
-        push_reference_particle(el_rev, ref_part);
     }
 
 } // namespace impactx

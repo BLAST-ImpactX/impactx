@@ -51,16 +51,17 @@ namespace impactx
     );
 
 #ifdef ImpactX_ADJOINT
-    /** Apply the reverse-mode (VJP) pass of one element to the whole beam.
+    /** Back-track a whole beam (incl. reference particle) through an element, with gradients
      *
-     * Walks the reference particle and the beam backward by the exact inverse map
-     * (no tape), propagating the per-particle cotangents in place and accumulating
-     * this element's parameter gradients into @p grad_out (+=, so repeated periods
-     * sum). Throws if the element provides no VJP.
+     * Takes the place of @see push for back-tracking: the element is reversed, and its
+     * own push recovers the primal (no tape). In the same pass, the per-particle
+     * cotangents are propagated through the forward element (J^T) and this element's
+     * parameter gradients are accumulated into @p grad_out (+=, so repeated periods
+     * and slices sum). Throws if the element provides no VJP.
      *
      * @param[inout] pc beam particle container (primal + cotangent components)
      * @param[in] adj cotangent component indices
-     * @param[inout] element_variant a single element
+     * @param[in] element_variant a single element, reversed for back-tracking
      * @param[inout] grad_out length n_adjoint_params(element_variant); accumulated
      * @param[in] step global step for diagnostics
      * @param[in] period current period (turn/cycle)

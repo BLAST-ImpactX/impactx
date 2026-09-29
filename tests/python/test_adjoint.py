@@ -23,6 +23,11 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+def _np(tensor):
+    """A host NumPy copy of a tensor on any device (CPU, or GPU in a GPU build)."""
+    return tensor.detach().cpu().numpy()
+
+
 def _make_sim(lattice, *, npart=8, kin_energy_MeV=2.0e3):
     """A small, diagnostics-free simulation with a Waterbag beam and given lattice."""
     sim = ImpactX()
@@ -147,9 +152,7 @@ def test_drift_reversibility_roundtrip():
 
         recovered = ixad.beam_state(sim)
         for a, b in zip((x0, y0, t0, px0, py0, pt0), recovered):
-            np.testing.assert_allclose(
-                a.detach().numpy(), b.numpy(), rtol=1e-9, atol=1e-12
-            )
+            np.testing.assert_allclose(_np(a), _np(b), rtol=1e-9, atol=1e-12)
     finally:
         sim.finalize()
 
@@ -348,7 +351,7 @@ def test_no_grad_identity():
     sim = _make_sim([elements.Drift(ds=0.5, nslice=2, name="d")])
     try:
         state = ixad.beam_state(sim)  # initial beam, no requires_grad
-        out_ad = [o.detach().numpy() for o in ixad.track(sim, *state)]
+        out_ad = [_np(o) for o in ixad.track(sim, *state)]
 
         # reset to the same initial beam and run the ordinary tracker directly
         ixad.set_beam_state(sim, *state)
@@ -356,7 +359,7 @@ def test_no_grad_identity():
         ref = ixad.beam_state(sim)
 
         for a, b in zip(out_ad, ref):
-            np.testing.assert_allclose(a, b.numpy(), rtol=1e-12, atol=1e-14)
+            np.testing.assert_allclose(a, _np(b), rtol=1e-12, atol=1e-14)
     finally:
         sim.finalize()
 
@@ -366,6 +369,47 @@ _REF_FIELDS = ("s", "x", "y", "z", "t", "px", "py", "pz", "pt")
 
 def _ref_values(ref):
     return np.array([getattr(ref, f) for f in _REF_FIELDS])
+
+
+def test_backward_recovers_primal_like_back_tracking():
+    """The backward pass recovers the beam with the elements' own inverse push.
+
+    So the recovered beam and reference particle are bit-identical to plain
+    back-tracking (reverse each element, push it) from the same final state.
+    """
+    from impactx import autograd as ixad
+
+    lattice = [
+        elements.ExactDrift(ds=0.4, nslice=2, name="d1"),
+        elements.ChrQuad(ds=0.3, k=1.5, nslice=3, name="q"),
+        elements.Sbend(ds=1.0, rc=-3.0, nslice=2, name="b"),
+        elements.Drift(ds=0.2, nslice=1, name="d2"),
+    ]
+    sim = _make_sim(lattice)
+    try:
+        state = ixad.beam_state(sim, requires_grad=True)
+        out = ixad.track(sim, *state)
+        ref_exit = sim.beam.ref.copy()
+
+        # adjoint backward pass
+        torch.stack([(o**2).sum() for o in out]).sum().backward()
+        recovered = ixad.beam_state(sim)
+        ref_recovered = _ref_values(sim.beam.ref)
+
+        # plain back-tracking from the same final state
+        ixad.set_beam_state(sim, *out)
+        sim.beam.set_ref_particle(ref_exit)
+        for element in reversed(sim.lattice):
+            element.reverse()
+            for _ in range(element.nslice):
+                element.push(sim.beam)
+            element.reverse()
+
+        for a, b in zip(recovered, ixad.beam_state(sim)):
+            assert torch.equal(a, b)
+        np.testing.assert_array_equal(ref_recovered, _ref_values(sim.beam.ref))
+    finally:
+        sim.finalize()
 
 
 def test_repeated_backward_restores_reference_particle():
@@ -399,7 +443,7 @@ def test_repeated_backward_restores_reference_particle():
             )
 
         for a, b in zip(*grads):
-            np.testing.assert_array_equal(a.numpy(), b.numpy())
+            np.testing.assert_array_equal(_np(a), _np(b))
     finally:
         sim.finalize()
 
@@ -502,7 +546,7 @@ def test_identity_elements_pass_through():
             state = ixad.beam_state(sim, requires_grad=True)
             out = ixad.track(sim, *state)
             torch.stack([(o**2).sum() for o in out]).sum().backward()
-            return [s.grad.detach().numpy().copy() for s in state]
+            return [_np(s.grad).copy() for s in state]
         finally:
             sim.finalize()
 
@@ -545,6 +589,102 @@ def test_adjoint_param_names_are_settable_properties():
             attr = getattr(cls, param, None)
             assert isinstance(attr, property), f"{cls_name}.{param} is not a property"
             assert attr.fset is not None, f"{cls_name}.{param} is not settable"
+
+
+_MANY_PARTICLE_CASES = {
+    "Drift": (lambda: elements.Drift(ds=0.5, nslice=2, name="e"), ["ds"]),
+    "ChrDrift": (lambda: elements.ChrDrift(ds=0.5, nslice=2, name="e"), ["ds"]),
+    "ExactDrift": (lambda: elements.ExactDrift(ds=0.5, nslice=2, name="e"), ["ds"]),
+    "Sbend": (
+        lambda: elements.Sbend(ds=1.0, rc=-3.0, nslice=2, name="e"),
+        ["ds", "rc"],
+    ),
+    "Quad": (lambda: elements.Quad(ds=0.3, k=1.7, nslice=2, name="e"), ["ds", "k"]),
+    "ChrQuad": (
+        lambda: elements.ChrQuad(ds=0.3, k=-1.7, nslice=2, name="e"),
+        ["ds", "k"],
+    ),
+    # kt^2 * betgam2 * ds^2 ~ 1: the longitudinal focusing stays physical, so the
+    # loss does not dwarf the transverse gradients in the finite differences
+    "ConstF": (
+        lambda: elements.ConstF(ds=0.4, kx=1.2, ky=-0.8, kt=5e-4, nslice=2, name="e"),
+        ["ds", "kx", "ky", "kt"],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_MANY_PARTICLE_CASES))
+def test_many_particles_gradients(case):
+    """Gradients and primal recovery with full particle tiles.
+
+    With many particles per tile, the kernels run their full-width SIMD chunks (in a
+    SIMD build) and not only the scalar remainder, as for the few-particle beams above.
+    """
+    from impactx import autograd as ixad
+
+    factory, names = _MANY_PARTICLE_CASES[case]
+    sim = _make_sim([factory()], npart=1000)
+    try:
+        ref_entrance = sim.beam.ref.copy()
+        state0 = ixad.beam_state(sim)
+
+        def loss_of(out):
+            return torch.stack([(o**2).sum() for o in out]).sum()
+
+        def loss_at(state, values):
+            sim.beam.set_ref_particle(ref_entrance)
+            params = {(0, n): torch.tensor(v, dtype=torch.float64) for n, v in values}
+            return float(loss_of(ixad.track(sim, *state, params=params)))
+
+        # adjoint gradients
+        sim.beam.set_ref_particle(ref_entrance)
+        state = tuple(s.clone().requires_grad_(True) for s in state0)
+        params = {(0, n): ixad.lattice_param(sim, 0, n) for n in names}
+        out = ixad.track(sim, *state, params=params)
+        ref_exit = sim.beam.ref.copy()
+        loss_of(out).backward()
+
+        # primal recovery: bit-identical to plain back-tracking
+        recovered = ixad.beam_state(sim)
+        ixad.set_beam_state(sim, *out)
+        sim.beam.set_ref_particle(ref_exit)
+        element = sim.lattice[0]
+        element.reverse()
+        for _ in range(element.nslice):
+            element.push(sim.beam)
+        element.reverse()
+        for a, b in zip(recovered, ixad.beam_state(sim)):
+            assert torch.equal(a, b)
+
+        # parameter gradients vs. central finite differences
+        values = [(n, float(params[(0, n)])) for n in names]
+        for i, name in enumerate(names):
+            v0 = values[i][1]
+            h = 1e-6 * max(1.0, abs(v0))
+            plus = [(n, v + h if j == i else v) for j, (n, v) in enumerate(values)]
+            minus = [(n, v - h if j == i else v) for j, (n, v) in enumerate(values)]
+            fd = (loss_at(state0, plus) - loss_at(state0, minus)) / (2 * h)
+            assert np.isclose(float(params[(0, name)].grad), fd, rtol=1e-5, atol=0), (
+                f"{case}.{name}: adjoint {float(params[(0, name)].grad)} vs FD {fd}"
+            )
+
+        # state gradient: directional derivative vs. central finite difference
+        rng = np.random.default_rng(42)
+        direction = tuple(
+            torch.as_tensor(rng.standard_normal(len(s)), dtype=s.dtype, device=s.device)
+            * s.std()
+            for s in state0
+        )
+        h = 1e-4
+        plus = tuple(s + h * d for s, d in zip(state0, direction))
+        minus = tuple(s - h * d for s, d in zip(state0, direction))
+        fd = (loss_at(plus, values) - loss_at(minus, values)) / (2 * h)
+        adjoint = sum(float((s.grad * d).sum()) for s, d in zip(state, direction))
+        assert np.isclose(adjoint, fd, rtol=1e-6, atol=0), (
+            f"{case}: adjoint directional derivative {adjoint} vs FD {fd}"
+        )
+    finally:
+        sim.finalize()
 
 
 def test_generator_self_validation():

@@ -58,6 +58,8 @@ namespace impactx::elements::mixin
      *      T_Real & gpx, T_Real & gpy, T_Real & gpt,
      *      // parameter-gradient accumulators, one per differentiable float member (+=)
      *      T_Real * grad_params,
+     *      // element-uniform parts, from adjoint_constants (once per slice)
+     *      mixin::AdjointConstants<E> const & adjc,
      *      T_IdCpu const & idcpu,
      *      RefPart const & refpart) const;
      *  @endcode
@@ -86,6 +88,19 @@ namespace impactx::elements::mixin
     {
         static constexpr bool has_adjoint = Implemented;
     };
+
+    /** Element-uniform parts of an element's VJP, computed once per slice.
+     *
+     * Specialized per element in the generated @c <ElementName>_adjoint.H: one member per
+     * subexpression of the VJP that is the same for every particle (it depends only on
+     * the element parameters and the reference particle). Like the forward pass caches
+     * such values in @c compute_constants, the backward pass computes these once per
+     * slice with @c adjoint_constants and passes them to the per-particle kernel.
+     *
+     * @tparam T_Element the element's GPU type
+     */
+    template <typename T_Element>
+    struct AdjointConstants;
 
 namespace adjoint_detail
 {
@@ -116,13 +131,19 @@ namespace adjoint_detail
  *  the generated <Element>_adjoint.H definitions, and the differentiable-parameter
  *  list in each element's @c adjoint_param_names). Use inside the struct body,
  *  guarded by @c ImpactX_ADJOINT, right after the @c adjoint_param_names table.
+ *
+ *  @param Self the element's GPU type, e.g. DriftGPU
  */
-#define IMPACTX_DECLARE_ADJOINT_MEMBERS()                                                   \
+#define IMPACTX_DECLARE_ADJOINT_MEMBERS(Self)                                               \
+    /** Element-uniform parts of the VJP, once per slice; see mixin::AdjointConstants.      \
+     *  Definition is auto-generated in <Element>_adjoint.H. */                             \
+    mixin::AdjointConstants<Self>                                                           \
+    adjoint_constants (RefPart const & AMREX_RESTRICT refpart) const;                       \
     /** Per-particle phase-space VJP (reverse-mode AD); see mixin::Adjoint.                 \
      *  Definition is auto-generated in <Element>_adjoint.H. */                             \
     template<typename T_Real = amrex::ParticleReal, typename T_IdCpu = uint64_t>            \
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE                                                \
-    void phasespace_adjoint (                                                                   \
+    void phasespace_adjoint (                                                               \
         T_Real const & AMREX_RESTRICT x, T_Real const & AMREX_RESTRICT y,                   \
         T_Real const & AMREX_RESTRICT t,                                                    \
         T_Real const & AMREX_RESTRICT px, T_Real const & AMREX_RESTRICT py,                 \
@@ -131,12 +152,13 @@ namespace adjoint_detail
         T_Real & AMREX_RESTRICT gpx, T_Real & AMREX_RESTRICT gpy,                           \
         T_Real & AMREX_RESTRICT gpt,                                                        \
         T_Real * AMREX_RESTRICT grad_params,                                                \
+        mixin::AdjointConstants<Self> const & AMREX_RESTRICT adjc,                          \
         T_IdCpu const & AMREX_RESTRICT idcpu, RefPart const & AMREX_RESTRICT refpart)       \
         const;                                                                              \
     /** Spin + phase-space VJP; definition is auto-generated in <Element>_adjoint.H. */     \
     template<typename T_Real = amrex::ParticleReal, typename T_IdCpu = uint64_t>            \
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE                                                \
-    void spin_and_phasespace_adjoint (                                                          \
+    void spin_and_phasespace_adjoint (                                                      \
         T_Real const & AMREX_RESTRICT x, T_Real const & AMREX_RESTRICT y,                   \
         T_Real const & AMREX_RESTRICT t,                                                    \
         T_Real const & AMREX_RESTRICT px, T_Real const & AMREX_RESTRICT py,                 \
@@ -149,10 +171,11 @@ namespace adjoint_detail
         T_Real & AMREX_RESTRICT gsx, T_Real & AMREX_RESTRICT gsy,                           \
         T_Real & AMREX_RESTRICT gsz,                                                        \
         T_Real * AMREX_RESTRICT grad_params,                                                \
+        mixin::AdjointConstants<Self> const & AMREX_RESTRICT adjc,                          \
         T_IdCpu const & AMREX_RESTRICT idcpu, RefPart const & AMREX_RESTRICT refpart)       \
         const;
 #else
-#define IMPACTX_DECLARE_ADJOINT_MEMBERS()
+#define IMPACTX_DECLARE_ADJOINT_MEMBERS(Self)
 #endif
 
 #endif // IMPACTX_ELEMENTS_MIXIN_ADJOINT_H

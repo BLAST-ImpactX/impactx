@@ -66,11 +66,6 @@ class ElementMap:
     forward: Callable[[], dict[str, sp.Expr]]
     #: spin behaviour: "identity" emits a trivial spin forwarder; None = no spin adjoint yet
     spin: str | None = "identity"
-    #: optional (function-application, cached C++ member) pairs: occurrences of the
-    #: application (e.g. quad_cosc(zx)) are replaced by the cached member (e.g.
-    #: m_cosc_x) before C++ emission, so the VJP reuses values cached in
-    #: compute_constants() instead of recomputing the special functions per particle.
-    cached_funcs: list[tuple[sp.Expr, str]] = field(default_factory=list)
     #: extra ImpactX headers the generated VJP needs (e.g. the focusing-function
     #: helpers in mixin/quad_functions.H), emitted as #include inside ImpactX_ADJOINT
     extra_includes: list[str] = field(default_factory=list)
@@ -279,6 +274,60 @@ class quad_sinc(sp.Function):  # noqa: N801
 class quad_dsinc(sp.Function):  # noqa: N801
     nargs = 1
     # first-order VJP never differentiates dsinc again; fdiff intentionally omitted
+
+
+@dataclass(frozen=True)
+class ScaledArgumentIdentity:
+    """Each family member at ``scale * z``, in terms of the family members at ``z``.
+
+    ``rewrite[f](at_z)`` returns ``f(scale * z)``, where ``at_z`` maps each family
+    member to its application at ``z``. The generator applies it when both arguments
+    occur, so the family is evaluated only at ``z``. Numerically self-tested in
+    validate.py.
+    """
+
+    scale: int
+    rewrite: dict
+
+
+@dataclass(frozen=True)
+class FunctionFamily:
+    """Special functions that are cheapest to evaluate together, per argument.
+
+    The generator replaces all member applications with one argument by one call of
+    the C++ helper ``cxx``, which returns a struct with a field per member.
+    """
+
+    #: SymPy function class -> C++ field name in the helper's result
+    members: dict
+    #: C++ helper evaluating all members of one argument
+    cxx: str
+    #: identities relating the members at related arguments
+    identities: tuple = ()
+
+
+# C, S and S' share one sqrt(|z|) and one (hyperbolic) sine/cosine pair.
+# With w = sqrt(z): C(4z) = cos(2w) = 2C^2 - 1, S(4z) = sin(2w)/(2w) = S C, and,
+# differentiating the latter with C' = -S/2, S'(4z) = (S' C - S^2/2) / 4.
+QUAD_FUNCTIONS = FunctionFamily(
+    members={quad_cosc: "C", quad_sinc: "S", quad_dsinc: "dS"},
+    cxx="quad_functions",
+    identities=(
+        ScaledArgumentIdentity(
+            scale=4,
+            rewrite={
+                quad_cosc: lambda f: 2 * f[quad_cosc] ** 2 - 1,
+                quad_sinc: lambda f: f[quad_sinc] * f[quad_cosc],
+                quad_dsinc: lambda f: (
+                    (f[quad_dsinc] * f[quad_cosc] - f[quad_sinc] ** 2 / 2) / 4
+                ),
+            },
+        ),
+    ),
+)
+
+#: all function families the generator groups and rewrites
+FUNCTION_FAMILIES: list[FunctionFamily] = [QUAD_FUNCTIONS]
 
 
 _K = sp.Symbol("k", real=True)

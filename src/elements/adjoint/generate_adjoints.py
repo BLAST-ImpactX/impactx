@@ -35,7 +35,13 @@ from pathlib import Path
 
 import sympy as sp
 from cxx_printer import CxxPrinter
-from forward_maps import ALL_ELEMENTS, NSLICE, PHASE, ElementMap
+from forward_maps import (
+    ALL_ELEMENTS,
+    FUNCTION_FAMILIES,
+    NSLICE,
+    PHASE,
+    ElementMap,
+)
 from validate import validate_all
 
 # elements/ directory (two levels up from this file: src/elements/adjoint/ -> src/elements/)
@@ -60,7 +66,7 @@ def _cxx_subs(expr: sp.Expr, el: ElementMap) -> sp.Expr:
     return expr.xreplace(subs)
 
 
-def _emit_cse_block(pairs, printer, counter, indent="    "):
+def _emit_cse_block(pairs, printer, counter, indent="    ", real_type="T_Real"):
     """CSE a list of (lhs, expr) and return C++ lines (temps + assignments).
 
     ``lhs`` is either a target string (e.g. "x", "gpx = ", "grad_ds += ") with the
@@ -70,14 +76,122 @@ def _emit_cse_block(pairs, printer, counter, indent="    "):
     repl, reduced = sp.cse(exprs, symbols=counter, optimizations="basic", order="none")
     lines = []
     for sym, sub in repl:
-        lines.append(f"{indent}T_Real const {sym} = {printer.doprint(sub)};")
+        lines.append(f"{indent}{real_type} const {sym} = {printer.doprint(sub)};")
     for (lhs, _), e in zip(pairs, reduced):
         lines.append(f"{indent}{lhs}{printer.doprint(e)};")
     return lines
 
 
+def _apply_identities(exprs, families=FUNCTION_FAMILIES):
+    """Rewrite family members at related arguments to a common argument.
+
+    If a member is applied at ``scale * z`` and some member at ``z`` occurs too, the
+    former is rewritten in terms of the family at ``z`` (e.g. C(4z) = 2 C(z)^2 - 1),
+    so the family is evaluated at fewer distinct arguments. Repeats until no identity
+    applies (e.g. for 16z via 4z to z).
+    """
+    exprs = list(exprs)
+    for family in families:
+        members = tuple(family.members)
+        while True:
+            apps = set().union(*(e.atoms(*members) for e in exprs))
+            args = {app.args[0] for app in apps}
+            subs = {}
+            for identity in family.identities:
+                for app in apps:
+                    z = app.args[0] / identity.scale
+                    if z in args:
+                        at_z = {f: f(z) for f in members}
+                        subs[app] = identity.rewrite[type(app)](at_z)
+            if not subs:
+                break
+            exprs = [e.xreplace(subs) for e in exprs]
+    return exprs
+
+
+def _emit_block(pairs, printer, counter, indent, real_type, families=FUNCTION_FAMILIES):
+    """Emit a CSE block, evaluating each function family once per distinct argument.
+
+    All member applications with one argument (e.g. C(z), S(z), dS(z)) become the fields
+    of one call of the family's C++ helper. The arguments are emitted first (their own
+    CSE block), then the helper calls, then the expressions using their fields.
+    """
+    members = {f: family for family in families for f in family.members}
+    apps = set()
+    for _, e in pairs:
+        apps |= e.atoms(*members) if members else set()
+    if not apps:
+        return _emit_cse_block(pairs, printer, counter, indent, real_type)
+
+    # one fused evaluation per (family, argument), in a deterministic order
+    keys = sorted(
+        {(families.index(members[type(app)]), app.args[0]) for app in apps},
+        key=lambda k: (k[0], sp.default_sort_key(k[1])),
+    )
+    arg_pairs = [
+        (f"{real_type} const fz_{n} = ", arg) for n, (_, arg) in enumerate(keys)
+    ]
+    lines = _emit_cse_block(arg_pairs, printer, counter, indent, real_type)
+    subs = {}
+    for n, (fi, arg) in enumerate(keys):
+        family = families[fi]
+        lines.append(f"{indent}auto const f_{n} = {family.cxx}(fz_{n});")
+        for f, field in family.members.items():
+            subs[f(arg)] = sp.Symbol(f"f_{n}.{field}", real=True)
+    fused = [(lhs, e.xreplace(subs)) for lhs, e in pairs]
+    return lines + _emit_cse_block(fused, printer, counter, indent, real_type)
+
+
+# symbols that differ per particle: the input phase space and the output cotangents
+_PARTICLE_SYMBOLS = frozenset(PHASE) | frozenset(G_OUT)
+
+
+def _is_uniform(expr: sp.Expr) -> bool:
+    """Is this expression the same for every particle of an element slice?"""
+    return not (expr.free_symbols & _PARTICLE_SYMBOLS)
+
+
+class _Hoister:
+    """Replace element-uniform subexpressions by named per-slice constants.
+
+    An element slice evaluates its VJP for every particle, but many subexpressions
+    depend only on the element parameters and the reference particle (e.g. the
+    focusing functions of k*s^2). Like the forward pass, which caches these in
+    compute_constants(), such subexpressions are computed once per slice
+    (``adjoint_constants``) and read by the per-particle kernel (``adjc.u_<n>``).
+
+    Maximal uniform subtrees are hoisted; for products and sums, the uniform factors
+    and terms are grouped into one constant (e.g. k*s**2 of k*s**2*x).
+    """
+
+    def __init__(self):
+        self.constants = {}  # uniform expr -> constant symbol, in creation order
+
+    def _constant(self, expr: sp.Expr) -> sp.Expr:
+        if expr.is_Atom:
+            return expr  # numbers and single (member) symbols are read directly
+        if expr not in self.constants:
+            self.constants[expr] = sp.Symbol(f"adjc.u_{len(self.constants)}", real=True)
+        return self.constants[expr]
+
+    def __call__(self, expr: sp.Expr) -> sp.Expr:
+        if _is_uniform(expr):
+            return self._constant(expr)
+        if expr.is_Atom:
+            return expr  # a per-particle symbol
+        if isinstance(expr, (sp.Add, sp.Mul)):
+            uniform = [a for a in expr.args if _is_uniform(a)]
+            varying = [self(a) for a in expr.args if not _is_uniform(a)]
+            if uniform:
+                varying.append(self._constant(expr.func(*uniform)))
+            return expr.func(*varying)
+        return expr.func(*(self(a) for a in expr.args))
+
+
 def _build(el: ElementMap):
-    """Return (cotangent_grad_pairs, used_phase_names) for emission.
+    """Return (cotangent_grad_pairs, used_phase_names, constants) for emission.
+
+    ``constants`` maps each hoisted element-uniform expression to its symbol.
 
     The VJP is evaluated at the element INPUT primal, which the caller recovers
     beforehand with the element's own inverse push (``reverse()`` + ``push``).
@@ -97,15 +211,13 @@ def _build(el: ElementMap):
         for (name, p) in el.params
     ]
 
-    # replace cached special-function applications (e.g. quad_cosc(zx) -> m_cosc_x)
-    # so the VJP reuses values cached in compute_constants()
-    func_subs = {app: sp.Symbol(name, real=True) for app, name in el.cached_funcs}
+    g_in = [_cxx_subs(e, el) for e in g_in]
+    g_par = [(name, _cxx_subs(e, el)) for name, e in g_par]
 
-    def _sub_all(e):
-        return _cxx_subs(e.xreplace(func_subs), el)
-
-    g_in = [_sub_all(e) for e in g_in]
-    g_par = [(name, _sub_all(e)) for name, e in g_par]
+    # related family arguments -> common ones (before hoisting separates them)
+    rewritten = _apply_identities(g_in + [e for _, e in g_par])
+    g_in = rewritten[:6]
+    g_par = [(name, e) for (name, _), e in zip(g_par, rewritten[6:])]
 
     # cotangent + grad assignments: skip g_in components equal to their g_out
     cg_pairs = []
@@ -118,12 +230,16 @@ def _build(el: ElementMap):
             continue
         cg_pairs.append((f"grad_params[{idx}] += ", e))
 
+    # element-uniform subexpressions -> per-slice constants
+    hoist = _Hoister()
+    cg_pairs = [(lhs, hoist(e)) for lhs, e in cg_pairs]
+
     # which input phase-space components the VJP reads (the rest are unused)
     free = set().union(*(e.free_symbols for _, e in cg_pairs)) if cg_pairs else set()
     free_names = {sym.name for sym in free}
     used_phase = {n for n in PHASE_NAMES if n in free_names}
 
-    return cg_pairs, used_phase
+    return cg_pairs, used_phase, hoist.constants
 
 
 def _signature(el: ElementMap, method: str, spin: bool, used_phase) -> str:
@@ -138,6 +254,9 @@ def _signature(el: ElementMap, method: str, spin: bool, used_phase) -> str:
         args += [f"{unused}{R} gsx", f"{unused}{R} gsy", f"{unused}{R} gsz"]
     if el.params:
         args.append("T_Real * AMREX_RESTRICT grad_params")
+    args.append(
+        f"[[maybe_unused]] mixin::AdjointConstants<{el.gpu_class}> const & AMREX_RESTRICT adjc"
+    )
     args.append("[[maybe_unused]] T_IdCpu const & AMREX_RESTRICT idcpu")
     args.append("[[maybe_unused]] RefPart const & AMREX_RESTRICT refpart")
     # build the comma-separated list cleanly
@@ -152,7 +271,7 @@ def _signature(el: ElementMap, method: str, spin: bool, used_phase) -> str:
 def generate_header(el: ElementMap) -> str:
     printer = CxxPrinter()
     counter = sp.numbered_symbols("cse_")
-    cg_pairs, used_phase = _build(el)
+    cg_pairs, used_phase, constants = _build(el)
 
     out = []
     out.append(
@@ -185,8 +304,68 @@ def generate_header(el: ElementMap) -> str:
         out.append(f'#include "{inc}"')
     if el.extra_includes:
         out.append("")
+    # the per-slice constants: one member per hoisted element-uniform expression
+    out.append("namespace impactx::elements::mixin")
+    out.append("{")
+    out.append(
+        "    /** Element-uniform parts of the VJP of "
+        + el.name
+        + ", computed once per slice."
+    )
+    out.append("     *")
+    out.append(
+        "     * Filled by @c "
+        + el.gpu_class
+        + "::adjoint_constants from the prepared forward element"
+    )
+    out.append("     * and its reference particle; read by the per-particle kernel.")
+    out.append("     */")
+    out.append("    template<>")
+    out.append(f"    struct AdjointConstants<{el.gpu_class}>")
+    out.append("    {")
+    for expr, sym in constants.items():
+        member = sym.name.removeprefix("adjc.")
+        out.append(
+            f"        amrex::ParticleReal {member};  //!< {printer.doprint(expr)}"
+        )
+    out.append("    };")
+    out.append("} // namespace impactx::elements::mixin")
+    out.append("")
     out.append("namespace impactx::elements")
     out.append("{")
+
+    # per-slice constants, computed once from the prepared forward element
+    out.append("    /** Compute the element-uniform parts of the VJP, once per slice.")
+    out.append("     *")
+    out.append(
+        "     * Call on the element prepared for the forward push (compute_constants at"
+    )
+    out.append(
+        "     * the slice-exit reference particle), with that reference particle."
+    )
+    out.append("     */")
+    out.append(f"    inline mixin::AdjointConstants<{el.gpu_class}>")
+    out.append(f"    {el.gpu_class}::adjoint_constants (")
+    out.append("        [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart")
+    out.append("    ) const")
+    out.append("    {")
+    out.append("        using namespace amrex::literals; // for _prt")
+    out.append("        using namespace std;")
+    out.append("")
+    out.append(f"        mixin::AdjointConstants<{el.gpu_class}> adjc;")
+    const_pairs = [(f"{sym.name} = ", expr) for expr, sym in constants.items()]
+    out.extend(
+        _emit_block(
+            const_pairs,
+            printer,
+            sp.numbered_symbols("cse_"),
+            indent="        ",
+            real_type="amrex::ParticleReal",
+        )
+    )
+    out.append("        return adjc;")
+    out.append("    }")
+    out.append("")
     out.append("    /** Per-particle VJP of " + el.name + ".")
     out.append("     *")
     out.append(
@@ -214,7 +393,7 @@ def generate_header(el: ElementMap) -> str:
     out.append(
         "        // input-state cotangents J^T g_out, and parameter gradients (+=)"
     )
-    out.extend(_emit_cse_block(cg_pairs, printer, counter, indent="        "))
+    out.extend(_emit_block(cg_pairs, printer, counter, "        ", "T_Real"))
     out.append("    }")
 
     if el.spin == "identity":
@@ -236,7 +415,7 @@ def generate_header(el: ElementMap) -> str:
         out.append("        phasespace_adjoint(")
         out.append("            " + ", ".join(PHASE_NAMES) + ",")
         out.append("            " + ", ".join(COT_NAMES) + ",")
-        out.append(f"            {grad_args}idcpu, refpart);")
+        out.append(f"            {grad_args}adjc, idcpu, refpart);")
         out.append("    }")
 
     out.append("")

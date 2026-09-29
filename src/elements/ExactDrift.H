@@ -265,7 +265,7 @@ namespace impactx::elements
 #ifdef ImpactX_ADJOINT
         /** Differentiable float parameters, in grad_* order (autograd glue). */
         static constexpr std::array<char const *, 1> adjoint_param_names = {"ds"};
-        IMPACTX_DECLARE_ADJOINT_MEMBERS()
+        IMPACTX_DECLARE_ADJOINT_MEMBERS(ExactDriftGPU)
 #endif // ImpactX_ADJOINT
 
       private:

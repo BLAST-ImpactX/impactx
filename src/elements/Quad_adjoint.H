@@ -18,8 +18,112 @@
 
 #include "mixin/quad_functions.H"
 
+namespace impactx::elements::mixin
+{
+    /** Element-uniform parts of the VJP of Quad, computed once per slice.
+     *
+     * Filled by @c QuadGPU::adjoint_constants from the prepared forward element
+     * and its reference particle; read by the per-particle kernel.
+     */
+    template<>
+    struct AdjointConstants<QuadGPU>
+    {
+        amrex::ParticleReal u_0;  //!< quad_cosc(((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))
+        amrex::ParticleReal u_1;  //!< -m_ds*m_k*quad_sinc(((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/nslice()
+        amrex::ParticleReal u_2;  //!< quad_cosc(-((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))
+        amrex::ParticleReal u_3;  //!< m_ds*m_k*quad_sinc(-((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/nslice()
+        amrex::ParticleReal u_4;  //!< m_ds*quad_sinc(((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/nslice()
+        amrex::ParticleReal u_5;  //!< m_ds*quad_sinc(-((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/nslice()
+        amrex::ParticleReal u_6;  //!< m_ds/((refpart.pt*refpart.pt - 1.0_prt)*nslice())
+        amrex::ParticleReal u_7;  //!< -m_k*quad_sinc(((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/nslice()
+        amrex::ParticleReal u_8;  //!< -m_ds*m_k*quad_sinc(((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/((nslice())*(nslice()))
+        amrex::ParticleReal u_9;  //!< -2*((m_ds)*(m_ds))*((m_k)*(m_k))*quad_dsinc(((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/((nslice())*(nslice())*(nslice()))
+        amrex::ParticleReal u_10;  //!< m_k*quad_sinc(-((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/nslice()
+        amrex::ParticleReal u_11;  //!< m_ds*m_k*quad_sinc(-((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/((nslice())*(nslice()))
+        amrex::ParticleReal u_12;  //!< -2*((m_ds)*(m_ds))*((m_k)*(m_k))*quad_dsinc(-((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/((nslice())*(nslice())*(nslice()))
+        amrex::ParticleReal u_13;  //!< quad_sinc(((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/nslice()
+        amrex::ParticleReal u_14;  //!< 2*((m_ds)*(m_ds))*m_k*quad_dsinc(((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/((nslice())*(nslice())*(nslice()))
+        amrex::ParticleReal u_15;  //!< quad_sinc(-((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/nslice()
+        amrex::ParticleReal u_16;  //!< -2*((m_ds)*(m_ds))*m_k*quad_dsinc(-((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/((nslice())*(nslice())*(nslice()))
+        amrex::ParticleReal u_17;  //!< 1/((refpart.pt*refpart.pt - 1.0_prt)*nslice())
+        amrex::ParticleReal u_18;  //!< -m_ds*quad_sinc(((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/nslice()
+        amrex::ParticleReal u_19;  //!< -1.0/2.0*((m_ds)*(m_ds))*quad_sinc(((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/((nslice())*(nslice()))
+        amrex::ParticleReal u_20;  //!< -((m_ds)*(m_ds)*(m_ds))*m_k*quad_dsinc(((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/((nslice())*(nslice())*(nslice()))
+        amrex::ParticleReal u_21;  //!< (1.0/2.0)*((m_ds)*(m_ds))*quad_sinc(-((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/((nslice())*(nslice()))
+        amrex::ParticleReal u_22;  //!< -((m_ds)*(m_ds)*(m_ds))*m_k*quad_dsinc(-((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/((nslice())*(nslice())*(nslice()))
+        amrex::ParticleReal u_23;  //!< ((m_ds)*(m_ds)*(m_ds))*quad_dsinc(((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/((nslice())*(nslice())*(nslice()))
+        amrex::ParticleReal u_24;  //!< -((m_ds)*(m_ds)*(m_ds))*quad_dsinc(-((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/((nslice())*(nslice())*(nslice()))
+    };
+} // namespace impactx::elements::mixin
+
 namespace impactx::elements
 {
+    /** Compute the element-uniform parts of the VJP, once per slice.
+     *
+     * Call on the element prepared for the forward push (compute_constants at
+     * the slice-exit reference particle), with that reference particle.
+     */
+    inline mixin::AdjointConstants<QuadGPU>
+    QuadGPU::adjoint_constants (
+        [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart
+    ) const
+    {
+        using namespace amrex::literals; // for _prt
+        using namespace std;
+
+        mixin::AdjointConstants<QuadGPU> adjc;
+        amrex::ParticleReal const cse_0 = ((m_ds)*(m_ds))*m_k/((nslice())*(nslice()));
+        amrex::ParticleReal const fz_0 = -cse_0;
+        amrex::ParticleReal const fz_1 = cse_0;
+        auto const f_0 = quad_functions(fz_0);
+        auto const f_1 = quad_functions(fz_1);
+        amrex::ParticleReal const cse_1 = 1.0/(nslice());
+        amrex::ParticleReal const cse_2 = cse_1*f_1.S;
+        amrex::ParticleReal const cse_3 = cse_2*m_ds;
+        amrex::ParticleReal const cse_4 = cse_1*f_0.S;
+        amrex::ParticleReal const cse_5 = cse_4*m_ds;
+        amrex::ParticleReal const cse_6 = cse_1/(refpart.pt*refpart.pt - 1.0_prt);
+        amrex::ParticleReal const cse_7 = (1.0/((nslice())*(nslice())));
+        amrex::ParticleReal const cse_8 = cse_7*f_1.S;
+        amrex::ParticleReal const cse_9 = m_ds*m_k;
+        amrex::ParticleReal const cse_10 = (1.0/((nslice())*(nslice())*(nslice())));
+        amrex::ParticleReal const cse_11 = ((m_ds)*(m_ds));
+        amrex::ParticleReal const cse_12 = 2*cse_10*cse_11;
+        amrex::ParticleReal const cse_13 = cse_12*((m_k)*(m_k));
+        amrex::ParticleReal const cse_14 = cse_7*f_0.S;
+        amrex::ParticleReal const cse_15 = cse_12*m_k;
+        amrex::ParticleReal const cse_16 = (1.0/2.0)*cse_11;
+        amrex::ParticleReal const cse_17 = cse_10*((m_ds)*(m_ds)*(m_ds));
+        amrex::ParticleReal const cse_18 = cse_17*f_1.dS;
+        amrex::ParticleReal const cse_19 = cse_17*f_0.dS;
+        adjc.u_0 = f_1.C;
+        adjc.u_1 = -cse_3*m_k;
+        adjc.u_2 = f_0.C;
+        adjc.u_3 = cse_5*m_k;
+        adjc.u_4 = cse_3;
+        adjc.u_5 = cse_5;
+        adjc.u_6 = cse_6*m_ds;
+        adjc.u_7 = -cse_2*m_k;
+        adjc.u_8 = -cse_8*cse_9;
+        adjc.u_9 = -cse_13*f_1.dS;
+        adjc.u_10 = cse_4*m_k;
+        adjc.u_11 = cse_14*cse_9;
+        adjc.u_12 = -cse_13*f_0.dS;
+        adjc.u_13 = cse_2;
+        adjc.u_14 = cse_15*f_1.dS;
+        adjc.u_15 = cse_4;
+        adjc.u_16 = -cse_15*f_0.dS;
+        adjc.u_17 = cse_6;
+        adjc.u_18 = -cse_3;
+        adjc.u_19 = -cse_16*cse_8;
+        adjc.u_20 = -cse_18*m_k;
+        adjc.u_21 = cse_14*cse_16;
+        adjc.u_22 = -cse_19*m_k;
+        adjc.u_23 = cse_18;
+        adjc.u_24 = -cse_19;
+        return adjc;
+    }
+
     /** Per-particle VJP of Quad.
      *
      * The phase-space args are the element INPUT primal, recovered beforehand by
@@ -43,6 +147,7 @@ namespace impactx::elements
         T_Real & AMREX_RESTRICT gpy,
         T_Real & AMREX_RESTRICT gpt,
         T_Real * AMREX_RESTRICT grad_params,
+        [[maybe_unused]] mixin::AdjointConstants<QuadGPU> const & AMREX_RESTRICT adjc,
         [[maybe_unused]] T_IdCpu const & AMREX_RESTRICT idcpu,
         [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart
     ) const
@@ -59,38 +164,13 @@ namespace impactx::elements
         T_Real const gpt_out = gpt;
 
         // input-state cotangents J^T g_out, and parameter gradients (+=)
-        T_Real const cse_0 = ((m_ds)*(m_ds))*m_k/((nslice())*(nslice()));
-        T_Real const cse_1 = quad_cosc(cse_0);
-        T_Real const cse_2 = quad_sinc(cse_0);
-        T_Real const cse_3 = gpx_out*m_k;
-        T_Real const cse_4 = 1.0/(nslice());
-        T_Real const cse_5 = cse_4*m_ds;
-        T_Real const cse_6 = -cse_0;
-        T_Real const cse_7 = quad_cosc(cse_6);
-        T_Real const cse_8 = quad_sinc(cse_6);
-        T_Real const cse_9 = gpy_out*m_k;
-        T_Real const cse_10 = cse_5*gy_out;
-        T_Real const cse_11 = gt_out/(refpart.pt*refpart.pt - 1.0_prt);
-        T_Real const cse_12 = cse_2*px;
-        T_Real const cse_13 = cse_2*x;
-        T_Real const cse_14 = cse_5*m_k;
-        T_Real const cse_15 = quad_dsinc(cse_0);
-        T_Real const cse_16 = cse_15*px;
-        T_Real const cse_17 = 2*cse_0;
-        T_Real const cse_18 = cse_8*py;
-        T_Real const cse_19 = cse_8*y;
-        T_Real const cse_20 = quad_dsinc(cse_6);
-        T_Real const cse_21 = cse_20*py;
-        T_Real const cse_22 = -cse_17*cse_20*y + cse_18*cse_5;
-        T_Real const cse_23 = cse_12*cse_5 + cse_15*cse_17*x;
-        T_Real const cse_24 = 2*cse_5;
-        gx = cse_1*gx_out - cse_2*cse_3*cse_5;
-        gy = cse_5*cse_8*cse_9 + cse_7*gy_out;
-        gpx = cse_1*gpx_out + cse_2*cse_5*gx_out;
-        gpy = cse_10*cse_8 + cse_7*gpy_out;
-        gpt = cse_11*cse_5 + gpt_out;
-        grad_params[0] += cse_4*(cse_11*pt - cse_3*(cse_13 + cse_23) + cse_9*(cse_19 + cse_22) + gx_out*(cse_12 - cse_13*cse_14 + cse_16*cse_17) + gy_out*(cse_14*cse_19 - cse_17*cse_21 + cse_18));
-        grad_params[1] += (1.0/2.0)*cse_5*(-cse_10*(-cse_19 + cse_21*cse_24) + cse_4*gx_out*m_ds*(-cse_13 + cse_16*cse_24) - gpx_out*(2*cse_13 + cse_23) + gpy_out*(2*cse_19 + cse_22));
+        gx = adjc.u_0*gx_out + adjc.u_1*gpx_out;
+        gy = adjc.u_2*gy_out + adjc.u_3*gpy_out;
+        gpx = adjc.u_0*gpx_out + adjc.u_4*gx_out;
+        gpy = adjc.u_2*gpy_out + adjc.u_5*gy_out;
+        gpt = adjc.u_6*gt_out + gpt_out;
+        grad_params[0] += adjc.u_17*gt_out*pt + gpx_out*(adjc.u_7*x + adjc.u_8*px + adjc.u_9*x) + gpy_out*(adjc.u_10*y + adjc.u_11*py + adjc.u_12*y) + gx_out*(adjc.u_13*px + adjc.u_14*px + adjc.u_8*x) + gy_out*(adjc.u_11*y + adjc.u_15*py + adjc.u_16*py);
+        grad_params[1] += gpx_out*(adjc.u_18*x + adjc.u_19*px + adjc.u_20*x) + gpy_out*(adjc.u_21*py + adjc.u_22*y + adjc.u_5*y) + gx_out*(adjc.u_19*x + adjc.u_23*px) + gy_out*(adjc.u_21*y + adjc.u_24*py);
     }
 
 } // namespace impactx::elements

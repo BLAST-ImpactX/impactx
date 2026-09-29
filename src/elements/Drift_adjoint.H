@@ -16,8 +16,49 @@
 
 #ifdef ImpactX_ADJOINT
 
+namespace impactx::elements::mixin
+{
+    /** Element-uniform parts of the VJP of Drift, computed once per slice.
+     *
+     * Filled by @c DriftGPU::adjoint_constants from the prepared forward element
+     * and its reference particle; read by the per-particle kernel.
+     */
+    template<>
+    struct AdjointConstants<DriftGPU>
+    {
+        amrex::ParticleReal u_0;  //!< m_ds/nslice()
+        amrex::ParticleReal u_1;  //!< m_ds/(m_betgam2*nslice())
+        amrex::ParticleReal u_2;  //!< 1.0/(nslice())
+        amrex::ParticleReal u_3;  //!< 1/(m_betgam2*nslice())
+    };
+} // namespace impactx::elements::mixin
+
 namespace impactx::elements
 {
+    /** Compute the element-uniform parts of the VJP, once per slice.
+     *
+     * Call on the element prepared for the forward push (compute_constants at
+     * the slice-exit reference particle), with that reference particle.
+     */
+    inline mixin::AdjointConstants<DriftGPU>
+    DriftGPU::adjoint_constants (
+        [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart
+    ) const
+    {
+        using namespace amrex::literals; // for _prt
+        using namespace std;
+
+        mixin::AdjointConstants<DriftGPU> adjc;
+        amrex::ParticleReal const cse_0 = 1.0/(nslice());
+        amrex::ParticleReal const cse_1 = cse_0*m_ds;
+        amrex::ParticleReal const cse_2 = 1.0/(m_betgam2);
+        adjc.u_0 = cse_1;
+        adjc.u_1 = cse_1*cse_2;
+        adjc.u_2 = cse_0;
+        adjc.u_3 = cse_0*cse_2;
+        return adjc;
+    }
+
     /** Per-particle VJP of Drift.
      *
      * The phase-space args are the element INPUT primal, recovered beforehand by
@@ -41,6 +82,7 @@ namespace impactx::elements
         T_Real & AMREX_RESTRICT gpy,
         T_Real & AMREX_RESTRICT gpt,
         T_Real * AMREX_RESTRICT grad_params,
+        [[maybe_unused]] mixin::AdjointConstants<DriftGPU> const & AMREX_RESTRICT adjc,
         [[maybe_unused]] T_IdCpu const & AMREX_RESTRICT idcpu,
         [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart
     ) const
@@ -57,13 +99,10 @@ namespace impactx::elements
         T_Real const gpt_out = gpt;
 
         // input-state cotangents J^T g_out, and parameter gradients (+=)
-        T_Real const cse_0 = 1.0/(nslice());
-        T_Real const cse_1 = cse_0*m_ds;
-        T_Real const cse_2 = gt_out/m_betgam2;
-        gpx = cse_1*gx_out + gpx_out;
-        gpy = cse_1*gy_out + gpy_out;
-        gpt = cse_1*cse_2 + gpt_out;
-        grad_params[0] += cse_0*(cse_2*pt + gx_out*px + gy_out*py);
+        gpx = adjc.u_0*gx_out + gpx_out;
+        gpy = adjc.u_0*gy_out + gpy_out;
+        gpt = adjc.u_1*gt_out + gpt_out;
+        grad_params[0] += adjc.u_2*gx_out*px + adjc.u_2*gy_out*py + adjc.u_3*gt_out*pt;
     }
 
     /** Spin is unaffected by Drift: forward to the phase-space VJP,
@@ -90,6 +129,7 @@ namespace impactx::elements
         [[maybe_unused]] T_Real & AMREX_RESTRICT gsy,
         [[maybe_unused]] T_Real & AMREX_RESTRICT gsz,
         T_Real * AMREX_RESTRICT grad_params,
+        [[maybe_unused]] mixin::AdjointConstants<DriftGPU> const & AMREX_RESTRICT adjc,
         [[maybe_unused]] T_IdCpu const & AMREX_RESTRICT idcpu,
         [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart
     ) const
@@ -98,7 +138,7 @@ namespace impactx::elements
         phasespace_adjoint(
             x, y, t, px, py, pt,
             gx, gy, gt, gpx, gpy, gpt,
-            grad_params, idcpu, refpart);
+            grad_params, adjc, idcpu, refpart);
     }
 
 } // namespace impactx::elements

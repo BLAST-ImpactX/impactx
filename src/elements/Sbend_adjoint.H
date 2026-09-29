@@ -16,8 +16,119 @@
 
 #ifdef ImpactX_ADJOINT
 
+namespace impactx::elements::mixin
+{
+    /** Element-uniform parts of the VJP of Sbend, computed once per slice.
+     *
+     * Filled by @c SbendGPU::adjoint_constants from the prepared forward element
+     * and its reference particle; read by the per-particle kernel.
+     */
+    template<>
+    struct AdjointConstants<SbendGPU>
+    {
+        amrex::ParticleReal u_0;  //!< cos(m_ds/(m_rc*nslice()))
+        amrex::ParticleReal u_1;  //!< (1.0_prt/refpart.beta())*sin(m_ds/(m_rc*nslice()))
+        amrex::ParticleReal u_2;  //!< -sin(m_ds/(m_rc*nslice()))/m_rc
+        amrex::ParticleReal u_3;  //!< m_rc*sin(m_ds/(m_rc*nslice()))
+        amrex::ParticleReal u_4;  //!< (1.0_prt/refpart.beta())*m_rc*(1 - cos(m_ds/(m_rc*nslice())))
+        amrex::ParticleReal u_5;  //!< m_ds/nslice()
+        amrex::ParticleReal u_6;  //!< (((1.0_prt/refpart.beta()))*((1.0_prt/refpart.beta())))*m_rc*sin(m_ds/(m_rc*nslice())) - m_ds/nslice()
+        amrex::ParticleReal u_7;  //!< -(1.0_prt/refpart.beta())*sin(m_ds/(m_rc*nslice()))
+        amrex::ParticleReal u_8;  //!< -(1.0_prt/refpart.beta())*m_rc*(1 - cos(m_ds/(m_rc*nslice())))
+        amrex::ParticleReal u_9;  //!< -sin(m_ds/(m_rc*nslice()))/(m_rc*nslice())
+        amrex::ParticleReal u_10;  //!< -cos(m_ds/(m_rc*nslice()))/(((m_rc)*(m_rc))*nslice())
+        amrex::ParticleReal u_11;  //!< -(1.0_prt/refpart.beta())*cos(m_ds/(m_rc*nslice()))/(m_rc*nslice())
+        amrex::ParticleReal u_12;  //!< (((1.0_prt/refpart.beta()))*((1.0_prt/refpart.beta())))*cos(m_ds/(m_rc*nslice()))/nslice() - 1/nslice()
+        amrex::ParticleReal u_13;  //!< (1.0_prt/refpart.beta())*sin(m_ds/(m_rc*nslice()))/nslice()
+        amrex::ParticleReal u_14;  //!< (1.0_prt/refpart.beta())*cos(m_ds/(m_rc*nslice()))/(m_rc*nslice())
+        amrex::ParticleReal u_15;  //!< cos(m_ds/(m_rc*nslice()))/nslice()
+        amrex::ParticleReal u_16;  //!< -(1.0_prt/refpart.beta())*sin(m_ds/(m_rc*nslice()))/nslice()
+        amrex::ParticleReal u_17;  //!< 1.0/(nslice())
+        amrex::ParticleReal u_18;  //!< sin(m_ds/(m_rc*nslice()))/((m_rc)*(m_rc))
+        amrex::ParticleReal u_19;  //!< m_ds*sin(m_ds/(m_rc*nslice()))/(((m_rc)*(m_rc))*nslice())
+        amrex::ParticleReal u_20;  //!< m_ds*cos(m_ds/(m_rc*nslice()))/(((m_rc)*(m_rc)*(m_rc))*nslice())
+        amrex::ParticleReal u_21;  //!< (1.0_prt/refpart.beta())*m_ds*cos(m_ds/(m_rc*nslice()))/(((m_rc)*(m_rc))*nslice())
+        amrex::ParticleReal u_22;  //!< -(((1.0_prt/refpart.beta()))*((1.0_prt/refpart.beta())))*m_ds*cos(m_ds/(m_rc*nslice()))/(m_rc*nslice()) + (((1.0_prt/refpart.beta()))*((1.0_prt/refpart.beta())))*sin(m_ds/(m_rc*nslice()))
+        amrex::ParticleReal u_23;  //!< (1.0_prt/refpart.beta())*(1 - cos(m_ds/(m_rc*nslice())))
+        amrex::ParticleReal u_24;  //!< -(1.0_prt/refpart.beta())*m_ds*sin(m_ds/(m_rc*nslice()))/(m_rc*nslice())
+        amrex::ParticleReal u_25;  //!< -(1.0_prt/refpart.beta())*m_ds*cos(m_ds/(m_rc*nslice()))/(((m_rc)*(m_rc))*nslice())
+        amrex::ParticleReal u_26;  //!< sin(m_ds/(m_rc*nslice()))
+        amrex::ParticleReal u_27;  //!< -(1.0_prt/refpart.beta())*(1 - cos(m_ds/(m_rc*nslice())))
+        amrex::ParticleReal u_28;  //!< -m_ds*cos(m_ds/(m_rc*nslice()))/(m_rc*nslice())
+        amrex::ParticleReal u_29;  //!< (1.0_prt/refpart.beta())*m_ds*sin(m_ds/(m_rc*nslice()))/(m_rc*nslice())
+    };
+} // namespace impactx::elements::mixin
+
 namespace impactx::elements
 {
+    /** Compute the element-uniform parts of the VJP, once per slice.
+     *
+     * Call on the element prepared for the forward push (compute_constants at
+     * the slice-exit reference particle), with that reference particle.
+     */
+    inline mixin::AdjointConstants<SbendGPU>
+    SbendGPU::adjoint_constants (
+        [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart
+    ) const
+    {
+        using namespace amrex::literals; // for _prt
+        using namespace std;
+
+        mixin::AdjointConstants<SbendGPU> adjc;
+        amrex::ParticleReal const cse_0 = 1.0/(m_rc);
+        amrex::ParticleReal const cse_1 = 1.0/(nslice());
+        amrex::ParticleReal const cse_2 = cse_1*m_ds;
+        amrex::ParticleReal const cse_3 = cse_0*cse_2;
+        amrex::ParticleReal const cse_4 = cos(cse_3);
+        amrex::ParticleReal const cse_5 = sin(cse_3);
+        amrex::ParticleReal const cse_6 = (1.0_prt/refpart.beta())*cse_5;
+        amrex::ParticleReal const cse_7 = cse_0*cse_5;
+        amrex::ParticleReal const cse_8 = cse_5*m_rc;
+        amrex::ParticleReal const cse_9 = (1.0_prt/refpart.beta())*(cse_4 - 1);
+        amrex::ParticleReal const cse_10 = cse_9*m_rc;
+        amrex::ParticleReal const cse_11 = (((1.0_prt/refpart.beta()))*((1.0_prt/refpart.beta())));
+        amrex::ParticleReal const cse_12 = (1.0/((m_rc)*(m_rc)));
+        amrex::ParticleReal const cse_13 = cse_1*cse_4;
+        amrex::ParticleReal const cse_14 = (1.0_prt/refpart.beta())*cse_0*cse_13;
+        amrex::ParticleReal const cse_15 = cse_1*cse_6;
+        amrex::ParticleReal const cse_16 = cse_12*cse_5;
+        amrex::ParticleReal const cse_17 = cse_2*cse_4;
+        amrex::ParticleReal const cse_18 = (1.0_prt/refpart.beta())*cse_12*cse_17;
+        amrex::ParticleReal const cse_19 = cse_3*cse_4;
+        amrex::ParticleReal const cse_20 = cse_3*cse_6;
+        adjc.u_0 = cse_4;
+        adjc.u_1 = cse_6;
+        adjc.u_2 = -cse_7;
+        adjc.u_3 = cse_8;
+        adjc.u_4 = -cse_10;
+        adjc.u_5 = cse_2;
+        adjc.u_6 = cse_11*cse_8 - cse_2;
+        adjc.u_7 = -cse_6;
+        adjc.u_8 = cse_10;
+        adjc.u_9 = -cse_1*cse_7;
+        adjc.u_10 = -cse_12*cse_13;
+        adjc.u_11 = -cse_14;
+        adjc.u_12 = cse_1*(cse_11*cse_4 - 1);
+        adjc.u_13 = cse_15;
+        adjc.u_14 = cse_14;
+        adjc.u_15 = cse_13;
+        adjc.u_16 = -cse_15;
+        adjc.u_17 = cse_1;
+        adjc.u_18 = cse_16;
+        adjc.u_19 = cse_16*cse_2;
+        adjc.u_20 = cse_17/((m_rc)*(m_rc)*(m_rc));
+        adjc.u_21 = cse_18;
+        adjc.u_22 = cse_11*(-cse_19 + cse_5);
+        adjc.u_23 = -cse_9;
+        adjc.u_24 = -cse_20;
+        adjc.u_25 = -cse_18;
+        adjc.u_26 = cse_5;
+        adjc.u_27 = cse_9;
+        adjc.u_28 = -cse_19;
+        adjc.u_29 = cse_20;
+        return adjc;
+    }
+
     /** Per-particle VJP of Sbend.
      *
      * The phase-space args are the element INPUT primal, recovered beforehand by
@@ -41,6 +152,7 @@ namespace impactx::elements
         T_Real & AMREX_RESTRICT gpy,
         T_Real & AMREX_RESTRICT gpt,
         T_Real * AMREX_RESTRICT grad_params,
+        [[maybe_unused]] mixin::AdjointConstants<SbendGPU> const & AMREX_RESTRICT adjc,
         [[maybe_unused]] T_IdCpu const & AMREX_RESTRICT idcpu,
         [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart
     ) const
@@ -57,35 +169,12 @@ namespace impactx::elements
         T_Real const gpt_out = gpt;
 
         // input-state cotangents J^T g_out, and parameter gradients (+=)
-        T_Real const cse_0 = 1.0/(m_rc);
-        T_Real const cse_1 = 1.0/(nslice());
-        T_Real const cse_2 = cse_1*m_ds;
-        T_Real const cse_3 = cse_0*cse_2;
-        T_Real const cse_4 = cos(cse_3);
-        T_Real const cse_5 = sin(cse_3);
-        T_Real const cse_6 = (1.0_prt/refpart.beta())*cse_5;
-        T_Real const cse_7 = cse_0*gpx_out;
-        T_Real const cse_8 = cse_5*m_rc;
-        T_Real const cse_9 = (1.0_prt/refpart.beta())*gt_out;
-        T_Real const cse_10 = cse_4 - 1;
-        T_Real const cse_11 = cse_10*m_rc;
-        T_Real const cse_12 = (((1.0_prt/refpart.beta()))*((1.0_prt/refpart.beta())));
-        T_Real const cse_13 = cse_4*px;
-        T_Real const cse_14 = cse_6*pt;
-        T_Real const cse_15 = cse_5*x;
-        T_Real const cse_16 = cse_5*px;
-        T_Real const cse_17 = cse_4*x;
-        T_Real const cse_18 = cse_0*cse_17;
-        T_Real const cse_19 = (1.0_prt/refpart.beta())*pt;
-        T_Real const cse_20 = cse_19*cse_4;
-        T_Real const cse_21 = (1.0/((m_rc)*(m_rc)));
-        T_Real const cse_22 = cse_2*cse_21;
-        gx = cse_4*gx_out - cse_5*cse_7 + cse_6*gt_out;
-        gpx = -cse_11*cse_9 + cse_4*gpx_out + cse_8*gx_out;
-        gpy = cse_2*gy_out + gpy_out;
-        gpt = (1.0_prt/refpart.beta())*cse_11*gx_out - cse_6*gpx_out + gpt_out + gt_out*(cse_12*cse_8 - cse_2);
-        grad_params[0] += cse_1*(-cse_7*(cse_16 + cse_18 + cse_20) + gt_out*((1.0_prt/refpart.beta())*cse_16 + (1.0_prt/refpart.beta())*cse_18 + pt*(cse_12*cse_4 - 1)) - gx_out*(cse_0*cse_15 - cse_13 + cse_14) + gy_out*py);
-        grad_params[1] += cse_21*gpx_out*(cse_15 + cse_16*cse_2 + cse_17*cse_3 + cse_2*cse_20) - cse_9*(cse_10*px + cse_16*cse_3 + cse_17*cse_22 + cse_19*(cse_3*cse_4 - cse_5)) + gx_out*(cse_10*cse_19 - cse_13*cse_3 + cse_14*cse_3 + cse_15*cse_22 + cse_16);
+        gx = adjc.u_0*gx_out + adjc.u_1*gt_out + adjc.u_2*gpx_out;
+        gpx = adjc.u_0*gpx_out + adjc.u_3*gx_out + adjc.u_4*gt_out;
+        gpy = adjc.u_5*gy_out + gpy_out;
+        gpt = adjc.u_6*gt_out + adjc.u_7*gpx_out + adjc.u_8*gx_out + gpt_out;
+        grad_params[0] += adjc.u_17*gy_out*py + gpx_out*(adjc.u_10*x + adjc.u_11*pt + adjc.u_9*px) + gt_out*(adjc.u_12*pt + adjc.u_13*px + adjc.u_14*x) + gx_out*(adjc.u_15*px + adjc.u_16*pt + adjc.u_9*x);
+        grad_params[1] += gpx_out*(adjc.u_18*x + adjc.u_19*px + adjc.u_20*x + adjc.u_21*pt) + gt_out*(adjc.u_22*pt + adjc.u_23*px + adjc.u_24*px + adjc.u_25*x) + gx_out*(adjc.u_19*x + adjc.u_26*px + adjc.u_27*pt + adjc.u_28*px + adjc.u_29*pt);
     }
 
 } // namespace impactx::elements

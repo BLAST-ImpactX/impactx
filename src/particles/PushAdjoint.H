@@ -128,6 +128,7 @@ namespace adjoint_detail
             T_Pusher inverse,
             RefPart ref_entrance,
             T_Pusher forward,
+            elements::mixin::AdjointConstants<T_Pusher> adjc,
             RefPart ref_exit,
             amrex::ParticleReal* AMREX_RESTRICT part_x,
             amrex::ParticleReal* AMREX_RESTRICT part_y,
@@ -145,7 +146,8 @@ namespace adjoint_detail
             amrex::ParticleReal* AMREX_RESTRICT grad_scratch,
             amrex::Long grad_stride)
             : m_inverse(std::move(inverse)), m_ref_entrance(std::move(ref_entrance)),
-              m_forward(std::move(forward)), m_ref_exit(std::move(ref_exit)),
+              m_forward(std::move(forward)), m_adjc(std::move(adjc)),
+              m_ref_exit(std::move(ref_exit)),
               m_part_x(part_x), m_part_y(part_y), m_part_t(part_t),
               m_part_px(part_px), m_part_py(part_py), m_part_pt(part_pt),
               m_g_x(g_x), m_g_y(g_y), m_g_t(g_t),
@@ -188,7 +190,7 @@ namespace adjoint_detail
             m_forward.phasespace_adjoint(
                 x, y, t, px, py, pt,
                 gx, gy, gt, gpx, gpy, gpt,
-                grad_local, idcpu, m_ref_exit);
+                grad_local, m_adjc, idcpu, m_ref_exit);
 
             // One scratch value per particle and parameter. To shrink this memory
             // footprint (constant in the number of steps, O(particles) per slice), each GPU
@@ -227,6 +229,8 @@ namespace adjoint_detail
         T_Pusher m_inverse;       //!< reversed element, prepared at the slice entrance
         RefPart m_ref_entrance;   //!< reference particle at the slice entrance
         T_Pusher m_forward;       //!< forward element, prepared at the slice exit
+        //! element-uniform parts of the forward element's VJP, for this slice
+        elements::mixin::AdjointConstants<T_Pusher> m_adjc;
         RefPart m_ref_exit;       //!< reference particle at the slice exit
         amrex::ParticleReal* const AMREX_RESTRICT m_part_x;
         amrex::ParticleReal* const AMREX_RESTRICT m_part_y;
@@ -301,13 +305,15 @@ namespace adjoint_detail
         //     push (exit -> entrance), from the entrance reference particle
         //   - the forward element as in the forward push: from the exit reference particle
         push_reference_particle(element, ref_part);
-        auto const [inverse, forward] = [&] {
-            BL_PROFILE("impactx::prepare");
-            return std::pair{
-                elements::make_particle_pusher(element, ref_part),
-                elements::make_particle_pusher(forward_element, ref_exit)
-            };
-        }();
+        //   - the element-uniform parts of the forward element's VJP, from the prepared
+        //     forward element, like its compute_constants
+        // (plain variables, no structured binding: the OpenMP region below uses them,
+        // and Clang cannot capture structured bindings in OpenMP regions)
+        BL_PROFILE_VAR("impactx::prepare", prof_prepare);
+        auto const forward = elements::make_particle_pusher(forward_element, ref_exit);
+        auto const adjc = forward.adjoint_constants(ref_exit);
+        auto const inverse = elements::make_particle_pusher(element, ref_part);
+        BL_PROFILE_VAR_STOP(prof_prepare);
         using Pusher = std::decay_t<decltype(inverse)>;
         static_assert(std::is_same_v<Pusher, T_GPU>,
             "adjoint (VJP): elements with a separate pusher type are not yet supported");
@@ -362,7 +368,7 @@ namespace adjoint_detail
                 amrex::Long const offset = tile_offset[lev].at(pti.GetPairIndex());
 
                 adjoint_detail::AdjointSingleParticle<Pusher> const func(
-                    inverse, ref_part, forward, ref_exit,
+                    inverse, ref_part, forward, adjc, ref_exit,
                     part_x, part_y, part_t, part_px, part_py, part_pt,
                     g_x, g_y, g_t, g_px, g_py, g_pt,
                     part_idcpu, scratch_ptr + offset, n_local);

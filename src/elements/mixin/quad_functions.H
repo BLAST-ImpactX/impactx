@@ -12,6 +12,7 @@
 
 #include <AMReX_Extension.H>
 #include <AMReX_GpuQualifiers.H>
+#include <AMReX_Math.H>
 #include <AMReX_REAL.H>
 #include <AMReX_SIMD.H>
 
@@ -60,108 +61,87 @@ namespace quad_functions_detail
     inline constexpr amrex::ParticleReal series_threshold = amrex::ParticleReal(1.0e-3);
 } // namespace quad_functions_detail
 
-    /** Entire "cosine-like" function  C(z) = cos(sqrt(z))  for z >= 0, and
-     *  cosh(sqrt(-z)) for z < 0. C is analytic (entire) in z with C(0) = 1.
+    /** The entire focusing functions of one argument z, evaluated together.
      *
-     *  Used to write the focusing/defocusing quadrupole transfer map as a single
-     *  branch in the curvature argument z = K * s^2 (K > 0 focusing, K < 0
-     *  defocusing, K = 0 drift), which makes the map and its derivative w.r.t. the
-     *  quadrupole strength smooth through z = 0 (a drift).
+     * - C(z)  = cos(sqrt(z)) for z >= 0, cosh(sqrt(-z)) for z < 0; C(0) = 1
+     * - S(z)  = sin(sqrt(z))/sqrt(z) for z >= 0, sinh(sqrt(-z))/sqrt(-z) for z < 0;
+     *           S(0) = 1. Note: s * S(K s^2) = sin(sqrt(K) s)/sqrt(K) is the
+     *           off-diagonal map element.
+     * - dS(z) = S'(z) = (C(z) - S(z)) / (2 z); dS(0) = -1/6
      *
-     *  @tparam T_Real a scalar (branches) or a SIMD vector (per-lane selects)
+     * All three are analytic (entire) in z. They write the focusing/defocusing
+     * quadrupole transfer map as a single branch in the curvature argument
+     * z = K * s^2 (K > 0 focusing, K < 0 defocusing, K = 0 drift), which makes the map
+     * and its derivatives w.r.t. the quadrupole strength smooth through z = 0 (a drift).
+     * Near z = 0, Taylor series replace the closed forms (removable singularities).
+     *
+     * Evaluated together because they share one sqrt(|z|) and one trigonometric (or
+     * hyperbolic) sine/cosine pair, and dS reuses C and S.
+     *
+     * @tparam T_Real a scalar (branches) or a SIMD vector (per-lane selects)
+     */
+    template<typename T_Real>
+    struct QuadFunctions
+    {
+        T_Real C;   //!< C(z)
+        T_Real S;   //!< S(z)
+        T_Real dS;  //!< S'(z)
+    };
+
+    /** Evaluate the focusing functions C, S and S' of one argument, @see QuadFunctions
+     *
+     * @tparam T_Real a scalar (branches) or a SIMD vector (per-lane selects)
+     * @param z the curvature argument, K * s^2
      */
     template<typename T_Real>
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-    T_Real quad_cosc (T_Real const & z)
+    QuadFunctions<T_Real> quad_functions (T_Real const & z)
     {
         using namespace amrex::literals;
         using namespace quad_functions_detail;
-        using std::cos; using std::cosh; using std::sqrt; using std::abs;
+        using std::cos; using std::cosh; using std::sin; using std::sinh;
+        using std::sqrt; using std::abs;
 
         if constexpr (std::is_floating_point_v<T_Real>)
         {
-            if (abs(z) < series_threshold) { return cosc_series(z); }
-            return (z > 0.0_prt) ? cos(sqrt(z)) : cosh(sqrt(-z));
-        }
-        else
-        {
-#ifdef AMREX_USE_SIMD
-            // every lane evaluates finite candidates, then selects its own
+            if (abs(z) < series_threshold) {
+                return {cosc_series(z), sinc_series(z), dsinc_series(z)};
+            }
             T_Real const w = sqrt(abs(z));
-            T_Real r = cosh(w);
-            amrex::simd::stdx::where(z > 0.0_prt, r) = cos(w);
-            amrex::simd::stdx::where(abs(z) < series_threshold, r) = cosc_series(z);
-            return r;
-#endif
-        }
-    }
-
-    /** Entire "sinc-like" function  Sc(z) = sin(sqrt(z))/sqrt(z) for z >= 0, and
-     *  sinh(sqrt(-z))/sqrt(-z) for z < 0. Entire in z with Sc(0) = 1.
-     *  Note: s * Sc(K s^2) = sin(sqrt(K) s)/sqrt(K) is the off-diagonal map element.
-     *
-     *  @tparam T_Real a scalar (branches) or a SIMD vector (per-lane selects)
-     */
-    template<typename T_Real>
-    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-    T_Real quad_sinc (T_Real const & z)
-    {
-        using namespace amrex::literals;
-        using namespace quad_functions_detail;
-        using std::sin; using std::sinh; using std::sqrt; using std::abs;
-
-        if constexpr (std::is_floating_point_v<T_Real>)
-        {
-            if (abs(z) < series_threshold) { return sinc_series(z); }
-            if (z > 0.0_prt) { T_Real const w = sqrt(z);  return sin(w) / w; }
-            T_Real const w = sqrt(-z);
-            return sinh(w) / w;
+            T_Real c, s;
+            if (z > 0.0_prt) {
+                auto const [sin_w, cos_w] = amrex::Math::sincos(w);
+                c = cos_w;
+                s = sin_w;
+            } else {
+                c = cosh(w);
+                s = sinh(w);
+            }
+            T_Real const S = s / w;
+            return {c, S, (c - S) / (2.0_prt * z)};
         }
         else
         {
 #ifdef AMREX_USE_SIMD
-            // every lane evaluates finite candidates, then selects its own:
-            // the series lanes divide by 1 instead of by a vanishing sqrt(|z|)
+            // every lane evaluates finite candidates, then selects its own: the series
+            // lanes divide by 1 instead of by a vanishing sqrt(|z|) or z
             auto const series = abs(z) < series_threshold;
+            auto const focusing = z > 0.0_prt;
             T_Real w = sqrt(abs(z));
             amrex::simd::stdx::where(series, w) = 1.0_prt;
-            T_Real r = sinh(w) / w;
-            amrex::simd::stdx::where(z > 0.0_prt, r) = sin(w) / w;
-            amrex::simd::stdx::where(series, r) = sinc_series(z);
-            return r;
-#endif
-        }
-    }
-
-    /** Derivative Sc'(z) of the sinc-like function. Equal to (C(z) - Sc(z)) / (2 z),
-     *  an entire function with Sc'(0) = -1/6 (a removable singularity, handled by the
-     *  series below). Used in the quadrupole VJP for the strength/length gradients.
-     *
-     *  @tparam T_Real a scalar (branches) or a SIMD vector (per-lane selects)
-     */
-    template<typename T_Real>
-    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-    T_Real quad_dsinc (T_Real const & z)
-    {
-        using namespace amrex::literals;
-        using namespace quad_functions_detail;
-        using std::abs;
-
-        if constexpr (std::is_floating_point_v<T_Real>)
-        {
-            if (abs(z) < series_threshold) { return dsinc_series(z); }
-            return (quad_cosc(z) - quad_sinc(z)) / (2.0_prt * z);
-        }
-        else
-        {
-#ifdef AMREX_USE_SIMD
-            // the series lanes evaluate the closed form at z = 1 (finite), then select
-            auto const series = abs(z) < series_threshold;
+            T_Real c = cosh(w);
+            amrex::simd::stdx::where(focusing, c) = cos(w);
+            T_Real s = sinh(w);
+            amrex::simd::stdx::where(focusing, s) = sin(w);
             T_Real z_safe = z;
             amrex::simd::stdx::where(series, z_safe) = 1.0_prt;
-            T_Real r = (quad_cosc(z_safe) - quad_sinc(z_safe)) / (2.0_prt * z_safe);
-            amrex::simd::stdx::where(series, r) = dsinc_series(z);
-            return r;
+
+            QuadFunctions<T_Real> f{c, s / w, T_Real(0.0_prt)};
+            f.dS = (f.C - f.S) / (2.0_prt * z_safe);
+            amrex::simd::stdx::where(series, f.C) = cosc_series(z);
+            amrex::simd::stdx::where(series, f.S) = sinc_series(z);
+            amrex::simd::stdx::where(series, f.dS) = dsinc_series(z);
+            return f;
 #endif
         }
     }

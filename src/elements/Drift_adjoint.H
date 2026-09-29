@@ -111,26 +111,6 @@ namespace impactx::elements
         amrex::ignore_unused(sx, sy, sz, gsx, gsy, gsz);
     }
 
-    /** Set the ordinal-th differentiable parameter (stored member). */
-    inline void DriftGPU::set_adjoint_param (
-        int ordinal, amrex::ParticleReal value)
-    {
-        switch (ordinal) {
-        case 0: m_ds = value; break;
-        default: break;
-        }
-    }
-
-    /** Get the ordinal-th differentiable parameter (stored member). */
-    inline amrex::ParticleReal DriftGPU::get_adjoint_param (
-        int ordinal) const
-    {
-        switch (ordinal) {
-        case 0: return m_ds;
-        default: return amrex::ParticleReal(0);
-        }
-    }
-
 } // namespace impactx::elements
 
 // declare the per-element push_all_adjoint<> instantiation

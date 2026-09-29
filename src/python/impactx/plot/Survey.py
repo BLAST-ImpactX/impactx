@@ -90,7 +90,7 @@ def plot_survey(
             height = copysign(0.8, el_dict["k"] * charge_qe)
         if "Sbend" in el_type:
             if ref is not None:
-                height = copysign(0.8, element.rc(ref))
+                height = copysign(0.8, element.signed_rc(ref))
             else:  # guess
                 if el_type == "Sbend":
                     el_dict["phi"] = (

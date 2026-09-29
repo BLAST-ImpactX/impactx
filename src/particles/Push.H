@@ -82,7 +82,8 @@ namespace impactx
 
     /** Whether an element is the identity on the tracked beam and reference particle.
      *
-     * Such elements (markers, beam monitors) need no VJP: the adjoint pass skips them.
+     * Such elements (empty elements, markers, beam monitors) need no VJP: the adjoint
+     * pass skips them.
      */
     bool is_adjoint_identity (elements::ElementHandle const & element_variant);
 

@@ -110,7 +110,8 @@ namespace impactx
 
     bool is_adjoint_identity (elements::ElementHandle const & element_variant)
     {
-        return elements::get_if<elements::Marker>(element_variant) != nullptr ||
+        return elements::get_if<elements::Empty>(element_variant) != nullptr ||
+               elements::get_if<elements::Marker>(element_variant) != nullptr ||
                elements::get_if<elements::diagnostics::BeamMonitor>(element_variant) != nullptr;
     }
 

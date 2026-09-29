@@ -80,7 +80,8 @@ namespace impactx::elements::mixin
      *  Each element also exposes a @c static @c constexpr name<->ordinal table of its
      *  differentiable float parameters (e.g. @c adjoint_param_names = {"ds","k"}) so
      *  the Python glue can map parameter-gradient slots to element properties
-     *  generically.
+     *  generically. Each name must be a settable Python property of the element: the
+     *  Python glue reads and writes the parameters through it.
      */
     template <typename T_Element, bool Implemented = true>
     struct Adjoint
@@ -105,7 +106,8 @@ namespace adjoint_detail
      * be used directly on the deduced type of an @c elements::visit lambda parameter.
      */
     template <typename T_Element>
-    inline constexpr bool has_adjoint_v = adjoint_detail::has_adjoint<std::decay_t<T_Element>>::value;
+    inline constexpr bool has_adjoint_v =
+        adjoint_detail::has_adjoint<std::decay_t<T_Element>>::value;
 
 } // namespace impactx::elements::mixin
 
@@ -145,10 +147,7 @@ namespace adjoint_detail
         T_Real & AMREX_RESTRICT gsz,                                                       \
         T_Real * AMREX_RESTRICT grad_params,                                               \
         T_IdCpu const & AMREX_RESTRICT idcpu, RefPart const & AMREX_RESTRICT refpart)      \
-        const;                                                                            \
-    /** Set/get the ordinal-th differentiable parameter (autograd glue). */               \
-    void set_adjoint_param (int ordinal, amrex::ParticleReal value);                       \
-    amrex::ParticleReal get_adjoint_param (int ordinal) const;
+        const;
 #else
 #define IMPACTX_DECLARE_ADJOINT_MEMBERS()
 #endif

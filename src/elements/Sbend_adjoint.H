@@ -106,28 +106,6 @@ namespace impactx::elements
         grad_params[1] += -cse_17*(cse_11*cse_24 + cse_18*px + cse_25*cse_30 + cse_27*(cse_11*cse_12 - cse_13)) + cse_29*gpx_out*(cse_10*cse_24 + cse_10*cse_28 + cse_11*cse_25 + cse_23) + gx_out*(-cse_11*cse_21 + cse_11*cse_22 + cse_18*cse_27 + cse_23*cse_30 + cse_24);
     }
 
-    /** Set the ordinal-th differentiable parameter (stored member). */
-    inline void SbendGPU::set_adjoint_param (
-        int ordinal, amrex::ParticleReal value)
-    {
-        switch (ordinal) {
-        case 0: m_ds = value; break;
-        case 1: m_rc = value; break;
-        default: break;
-        }
-    }
-
-    /** Get the ordinal-th differentiable parameter (stored member). */
-    inline amrex::ParticleReal SbendGPU::get_adjoint_param (
-        int ordinal) const
-    {
-        switch (ordinal) {
-        case 0: return m_ds;
-        case 1: return m_rc;
-        default: return amrex::ParticleReal(0);
-        }
-    }
-
 } // namespace impactx::elements
 
 // declare the per-element push_all_adjoint<> instantiation

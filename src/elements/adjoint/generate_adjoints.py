@@ -249,37 +249,6 @@ def generate_header(el: ElementMap) -> str:
         out.append("        amrex::ignore_unused(sx, sy, sz, gsx, gsy, gsz);")
         out.append("    }")
 
-    # ordinal <-> stored-member accessors, so the Python autograd glue can inject
-    # parameter values for the forward pass and read them back (params are public
-    # element members; after a set, compute_constants() refreshes cached constants).
-    members = [el.cxx_bindings[name] for name, _ in el.params]
-    out.append("")
-    out.append(
-        "    /** Set the ordinal-th differentiable parameter (stored member). */"
-    )
-    out.append(f"    inline void {el.gpu_class}::set_adjoint_param (")
-    out.append("        int ordinal, amrex::ParticleReal value)")
-    out.append("    {")
-    out.append("        switch (ordinal) {")
-    for idx, mem in enumerate(members):
-        out.append(f"        case {idx}: {mem} = value; break;")
-    out.append("        default: break;")
-    out.append("        }")
-    out.append("    }")
-    out.append("")
-    out.append(
-        "    /** Get the ordinal-th differentiable parameter (stored member). */"
-    )
-    out.append(f"    inline amrex::ParticleReal {el.gpu_class}::get_adjoint_param (")
-    out.append("        int ordinal) const")
-    out.append("    {")
-    out.append("        switch (ordinal) {")
-    for idx, mem in enumerate(members):
-        out.append(f"        case {idx}: return {mem};")
-    out.append("        default: return amrex::ParticleReal(0);")
-    out.append("        }")
-    out.append("    }")
-
     out.append("")
     out.append("} // namespace impactx::elements")
     out.append("")

@@ -9,6 +9,9 @@
 #include <elements/All.H>
 #include <elements/helper/Copy.H>
 #include <elements/helper/Accessors.H>
+#ifdef ImpactX_ADJOINT
+#include <elements/mixin/adjoint.H>
+#endif
 #include <particles/CovarianceMatrix.H>
 
 #include <AMReX_Enum.H>
@@ -156,6 +159,27 @@ namespace
         );
     }
 
+    /** Register the reverse-mode (VJP) information of an element type
+     *
+     * An element with a VJP gets the class attribute ``adjoint_param_names``: the names of
+     * its differentiable float parameters, in the order of the parameter gradients.
+     */
+    template<typename T_PyClass>
+    void register_adjoint ([[maybe_unused]] T_PyClass & cl)
+    {
+#ifdef ImpactX_ADJOINT
+        using Element = typename T_PyClass::type;
+        if constexpr (elements::mixin::has_adjoint_v<Element>)
+        {
+            py::tuple names(Element::adjoint_param_names.size());
+            for (std::size_t i = 0; i < Element::adjoint_param_names.size(); ++i) {
+                names[i] = py::str(Element::adjoint_param_names[i]);
+            }
+            cl.attr("adjoint_param_names") = names;
+        }
+#endif
+    }
+
     /** Register push() method overloads */
     template<typename T_PyClass>
     void register_push (T_PyClass & cl)
@@ -163,6 +187,7 @@ namespace
         register_beamoptics_push(cl);
         register_envelope_push(cl);
         register_transfer_map(cl);
+        register_adjoint(cl);
     }
 
     /** Register copy(), giving a distinct element with the same configuration
@@ -1809,9 +1834,9 @@ void init_elements(py::module& m)
              py::arg("name") = py::none(),
              "An ideal sector bend using the exact nonlinear map.  When B = 0, the reference bending radius is defined by r0 = length / (angle in rad), corresponding to a magnetic field of B = rigidity / r0; otherwise the reference bending radius is defined by r0 = rigidity / B."
         )
-        .def("rc", &ExactSbend::rc,
+        .def("signed_rc", &ExactSbend::rc,
             py::arg("ref"),
-            "Radius of curvature in m"
+            "Signed radius of curvature of the reference orbit in m; the sign is the bend direction"
         )
         .def_property("phi",
             [](ExactSbend & exact_sbend) { return exact_sbend.m_phi; },
@@ -2551,9 +2576,14 @@ void init_elements(py::module& m)
              py::arg("name") = py::none(),
              "An ideal sector bend."
         )
-        .def("rc", &Sbend::rc,
-            py::arg("ref") = py::none(),
-            "Radius of curvature in m"
+        .def_property("rc",
+            [](Sbend & sbend) { return sbend.m_rc; },
+            [](Sbend & sbend, amrex::ParticleReal rc) { sbend.m_rc = rc; },
+            "Signed radius of curvature in m; the sign is the bend direction"
+        )
+        .def("signed_rc", &Sbend::rc,
+            py::arg("ref"),
+            "Signed radius of curvature of the reference orbit in m; the sign is the bend direction"
         )
     ;
     register_push(py_Sbend);

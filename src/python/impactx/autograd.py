@@ -26,8 +26,6 @@ Example
 
 from __future__ import annotations
 
-import numpy as np
-
 from . import impactx_pybind as _cxx
 
 try:
@@ -38,8 +36,15 @@ except ImportError as exc:  # pragma: no cover - depends on env
 else:
     _TORCH_IMPORT_ERROR = None
 
-# phase-space component order, matching the C++ get/set_beam_state
-_PS = ("x", "y", "t", "px", "py", "pt")
+# beam phase-space components, in (x, y, t, px, py, pt) order
+_PS_COMPS = (
+    "position_x",
+    "position_y",
+    "position_t",
+    "momentum_x",
+    "momentum_y",
+    "momentum_t",
+)
 
 
 def _require_torch():
@@ -57,9 +62,53 @@ def _require_adjoint():
         )
 
 
-def _np(tensor) -> np.ndarray:
-    """Detached, contiguous float64 numpy view of a torch tensor."""
-    return np.ascontiguousarray(tensor.detach().cpu().numpy(), dtype=np.float64)
+def _particle_dtype():
+    """The torch dtype of the particle data."""
+    from . import Config
+
+    return torch.float64 if Config.precision_particles == "DOUBLE" else torch.float32
+
+
+def _tiles(sim):
+    """Yield the real components of every particle tile of the beam (this rank).
+
+    Each component is a zero-copy view of the particle data: NumPy on CPU, CuPy on
+    GPU. The tile order is the same in every call.
+    """
+    from . import ImpactXParIter
+
+    beam = sim.beam
+    for lev in range(beam.finest_level + 1):
+        for pti in ImpactXParIter(beam, level=lev):
+            yield pti.soa().to_xp().real
+
+
+def _gather(sim, comps):
+    """Copy particle components out of the beam, as 1-D torch tensors.
+
+    The tensors live on the device of the particle data and do not alias it.
+    """
+    parts = {c: [] for c in comps}
+    for real in _tiles(sim):
+        for c in comps:
+            parts[c].append(torch.as_tensor(real[c]))
+    return tuple(
+        torch.cat(parts[c]) if parts[c] else torch.empty(0, dtype=_particle_dtype())
+        for c in comps
+    )
+
+
+def _scatter(sim, comps, values):
+    """Copy 1-D tensors (in the order of :func:`_gather`) into particle components."""
+    offset = 0
+    for real in _tiles(sim):
+        count = len(real[comps[0]])
+        for c, value in zip(comps, values):
+            # alias the particle data and copy into it, across devices and dtypes
+            torch.as_tensor(real[c]).copy_(
+                torch.as_tensor(value).detach()[offset : offset + count]
+            )
+        offset += count
 
 
 def beam_state(sim, *, requires_grad: bool = False, dtype=None):
@@ -70,12 +119,22 @@ def beam_state(sim, *, requires_grad: bool = False, dtype=None):
     """
     _require_torch()
     _require_adjoint()
-    arrays = _cxx.get_beam_state(sim)
-    dtype = dtype or torch.float64
     return tuple(
-        torch.tensor(np.asarray(a), dtype=dtype, requires_grad=requires_grad)
-        for a in arrays
+        t.to(dtype=dtype or t.dtype).requires_grad_(requires_grad)
+        for t in _gather(sim, _PS_COMPS)
     )
+
+
+def set_beam_state(sim, x, y, t, px, py, pt):
+    """Write the beam phase space from six 1-D tensors or arrays (see :func:`beam_state`)."""
+    _require_torch()
+    _require_adjoint()
+    _scatter(sim, _PS_COMPS, (x, y, t, px, py, pt))
+
+
+def _adjoint_param_names(element):
+    """Names of an element's differentiable float parameters, empty without a VJP."""
+    return getattr(element, "adjoint_param_names", ())
 
 
 def lattice_param(
@@ -84,14 +143,14 @@ def lattice_param(
     """Return a scalar torch tensor seeded with a lattice element's float parameter."""
     _require_torch()
     _require_adjoint()
-    names = _cxx.lattice_adjoint_param_names(sim)[element_index]
+    element = sim.lattice[element_index]
+    names = _adjoint_param_names(element)
     if name not in names:
         raise KeyError(
             f"element {element_index} has no differentiable parameter '{name}' "
             f"(available: {names})"
         )
-    ordinal = names.index(name)
-    value = _cxx.get_lattice_param(sim, element_index, ordinal)
+    value = getattr(element, name)
     dtype = dtype or torch.float64
     return torch.tensor(float(value), dtype=dtype, requires_grad=requires_grad)
 
@@ -100,31 +159,32 @@ def _build_manifest(sim, params):
     """Map a {(element_index, name): tensor} dict to an ordered manifest.
 
     Returns (manifest, param_tensors) where manifest[slot] = (element_index,
-    name, ordinal) aligns with param_tensors[slot].
+    element, name, ordinal) aligns with param_tensors[slot]. ``element`` is the
+    tracked lattice element itself, so setting its attribute retunes the lattice.
 
     An element can occupy several lattice positions; its parameter is then one
     physical quantity and may be passed only once, at any of its positions.
     """
-    names_per_elem = _cxx.lattice_adjoint_param_names(sim)
-    element_ids = _cxx.lattice_element_ids(sim)
+    lattice = sim.lattice
     manifest = []
     param_tensors = []
     seen = {}
     for (eidx, name), tens in (params or {}).items():
-        avail = names_per_elem[eidx]
+        element = lattice[eidx]
+        avail = _adjoint_param_names(element)
         if name not in avail:
             raise KeyError(
                 f"element {eidx} has no differentiable parameter '{name}' "
                 f"(available: {avail})"
             )
-        key = (element_ids[eidx], name)
+        key = (id(element), name)
         if key in seen:
             raise ValueError(
                 f"elements {seen[key]} and {eidx} are the same element: pass its "
                 f"parameter '{name}' only once"
             )
         seen[key] = eidx
-        manifest.append((int(eidx), str(name), int(avail.index(name))))
+        manifest.append((int(eidx), element, str(name), int(avail.index(name))))
         param_tensors.append(tens)
     return manifest, param_tensors
 
@@ -141,29 +201,23 @@ if torch is not None:
 
         @staticmethod
         def forward(ctx, sim, manifest, x, y, t, px, py, pt, *param_values):
-            # inject differentiable element parameters for this forward
-            for slot, (eidx, _name, ordinal) in enumerate(manifest):
-                _cxx.set_lattice_param(
-                    sim,
-                    eidx,
-                    ordinal,
-                    float(param_values[slot].detach().reshape(()).item()),
-                )
+            # set the differentiable element parameters for this forward
+            for slot, (_eidx, element, name, _ordinal) in enumerate(manifest):
+                setattr(element, name, float(param_values[slot].detach().reshape(())))
 
             # write the input beam state, run the gradient-free forward tracker
-            _cxx.set_beam_state(sim, _np(x), _np(y), _np(t), _np(px), _np(py), _np(pt))
+            _scatter(sim, _PS_COMPS, (x, y, t, px, py, pt))
             sim.track_particles()
-
-            # read the output beam state
-            out = _cxx.get_beam_state(sim)
 
             ctx.sim = sim
             ctx.manifest = manifest
             ctx.n_params = len(param_values)
             ctx.dtype = x.dtype
             ctx.device = x.device
+
+            # read the output beam state
             out_tensors = tuple(
-                torch.tensor(np.asarray(a), dtype=x.dtype, device=x.device) for a in out
+                o.to(dtype=x.dtype, device=x.device) for o in _gather(sim, _PS_COMPS)
             )
             # The output tensors and the reference particle are the final state (the
             # boundary the reverse pass starts from); save them so backward can
@@ -182,10 +236,8 @@ if torch is not None:
             present = [g for g in grads_out if g is not None]
             if not present:
                 return (None, None) + (None,) * 6 + (None,) * ctx.n_params
-            count = int(present[0].numel())
             seed = [
-                _np(g) if g is not None else np.zeros(count, dtype=np.float64)
-                for g in grads_out
+                g if g is not None else torch.zeros_like(present[0]) for g in grads_out
             ]
 
             # The reverse pass recovers the primal by inverse-pushing the beam and
@@ -193,20 +245,19 @@ if torch is not None:
             # state first (keeps backward re-runnable; no per-step tape, just this
             # boundary state).
             sim.beam.set_ref_particle(ctx.final_ref)
-            _cxx.set_beam_state(sim, *(_np(t) for t in ctx.saved_tensors))
+            _scatter(sim, _PS_COMPS, ctx.saved_tensors)
 
             # set up + seed the cotangents with dL/d(final state)
             adj = _cxx.add_cotangent_components(sim, False)
-            _cxx.seed_cotangents(sim, adj, *seed)
+            _scatter(sim, _cxx.adjoint_cotangent_names, seed)
 
             # reverse-mode pass: returns per-element parameter gradients, and the
             # cotangents now hold dL/d(initial state)
             param_grads = _cxx.track_particles_adjoint(sim, adj)
-            gin = _cxx.read_cotangents(sim, adj)
 
             grad_state = tuple(
-                torch.tensor(np.asarray(a), dtype=ctx.dtype, device=ctx.device)
-                for a in gin
+                g.to(dtype=ctx.dtype, device=ctx.device)
+                for g in _gather(sim, _cxx.adjoint_cotangent_names)
             )
             grad_params = tuple(
                 torch.tensor(
@@ -214,7 +265,7 @@ if torch is not None:
                     dtype=ctx.dtype,
                     device=ctx.device,
                 )
-                for (eidx, _name, ordinal) in ctx.manifest
+                for (eidx, _element, _name, ordinal) in ctx.manifest
             )
             # grads for (sim, manifest) are None; then 6 state grads, then param grads
             return (None, None, *grad_state, *grad_params)

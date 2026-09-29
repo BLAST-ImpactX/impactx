@@ -206,28 +206,6 @@ namespace impactx::elements
         grad_params[1] += (1.0/4.0)*(m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*cse_38*(cse_39*gx_out*(-cse_117 + cse_118*cse_61) - cse_39*gy_out*(-cse_120 + cse_121*cse_67) + cse_64*gt_out*(cse_125*cse_90 + cse_125*cse_93 + cse_42*cse_77 - cse_56*cse_73 + cse_62*x - cse_68*y - cse_80) - 2*gpx_out*(2*cse_105 + cse_124) + 2*gpy_out*(2*cse_113 + cse_123));
     }
 
-    /** Set the ordinal-th differentiable parameter (stored member). */
-    inline void ChrQuadGPU::set_adjoint_param (
-        int ordinal, amrex::ParticleReal value)
-    {
-        switch (ordinal) {
-        case 0: m_ds = value; break;
-        case 1: m_k = value; break;
-        default: break;
-        }
-    }
-
-    /** Get the ordinal-th differentiable parameter (stored member). */
-    inline amrex::ParticleReal ChrQuadGPU::get_adjoint_param (
-        int ordinal) const
-    {
-        switch (ordinal) {
-        case 0: return m_ds;
-        case 1: return m_k;
-        default: return amrex::ParticleReal(0);
-        }
-    }
-
 } // namespace impactx::elements
 
 // declare the per-element push_all_adjoint<> instantiation

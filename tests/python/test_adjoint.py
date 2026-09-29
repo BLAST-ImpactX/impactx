@@ -145,10 +145,10 @@ def test_drift_reversibility_roundtrip():
         # trigger the backward pass; its primal recovery walks the beam back to start
         torch.stack([o.sum() for o in out]).sum().backward()
 
-        recovered = impactx_pybind.get_beam_state(sim)
+        recovered = ixad.beam_state(sim)
         for a, b in zip((x0, y0, t0, px0, py0, pt0), recovered):
             np.testing.assert_allclose(
-                a.detach().numpy(), np.asarray(b), rtol=1e-9, atol=1e-12
+                a.detach().numpy(), b.numpy(), rtol=1e-9, atol=1e-12
             )
     finally:
         sim.finalize()
@@ -193,6 +193,25 @@ def test_sbend_gradcheck():
         assert torch.autograd.gradcheck(
             f, (x, y, t, px, py, pt, ds, rc), eps=1e-6, atol=1e-6, rtol=1e-3
         )
+    finally:
+        sim.finalize()
+
+
+def test_sbend_rc_property():
+    """Sbend.rc is the settable, signed parameter; signed_rc(ref) the orbit radius."""
+    sim = _make_sim([elements.Sbend(ds=1.0, rc=-3.0, nslice=1, name="b")])
+    try:
+        bend = sim.lattice[0]
+        ref = sim.beam.ref
+        assert bend.rc == -3.0
+        assert bend.signed_rc(ref) == -3.0
+
+        bend.rc = 2.5
+        assert sim.lattice[0].rc == 2.5
+        assert bend.signed_rc(ref) == 2.5
+
+        with pytest.raises(TypeError):
+            bend.signed_rc()
     finally:
         sim.finalize()
 
@@ -332,12 +351,12 @@ def test_no_grad_identity():
         out_ad = [o.detach().numpy() for o in ixad.track(sim, *state)]
 
         # reset to the same initial beam and run the ordinary tracker directly
-        impactx_pybind.set_beam_state(sim, *(s.detach().numpy() for s in state))
+        ixad.set_beam_state(sim, *state)
         sim.track_particles()
-        ref = impactx_pybind.get_beam_state(sim)
+        ref = ixad.beam_state(sim)
 
         for a, b in zip(out_ad, ref):
-            np.testing.assert_allclose(a, np.asarray(b), rtol=1e-12, atol=1e-14)
+            np.testing.assert_allclose(a, b.numpy(), rtol=1e-12, atol=1e-14)
     finally:
         sim.finalize()
 
@@ -407,8 +426,8 @@ def test_shared_element_param_grad_finite_difference():
     k0 = 1.3
     sim = _make_sim(lattice(k0))
     try:
-        ids = impactx_pybind.lattice_element_ids(sim)
-        assert ids[0] == ids[2] != ids[1]
+        assert sim.lattice[0] is sim.lattice[2]
+        assert sim.lattice[0] is not sim.lattice[1]
 
         state = ixad.beam_state(sim, requires_grad=True)
         k = ixad.lattice_param(sim, 0, "k", requires_grad=True)
@@ -435,23 +454,27 @@ def test_element_without_vjp_raises():
         elements.Drift(ds=0.5, nslice=1, name="d1"),
         elements.ExactQuad(ds=0.3, k=1.2, name="qx"),
     ]
+    from impactx import autograd as ixad
+
+    cotangents = impactx_pybind.adjoint_cotangent_names
+
     sim = _make_sim(lattice)
     try:
         adj = impactx_pybind.add_cotangent_components(sim, False)
         sim.track_particles()
-        final = [np.asarray(a).copy() for a in impactx_pybind.get_beam_state(sim)]
-        ones = np.ones_like(final[0])
-        impactx_pybind.seed_cotangents(sim, adj, *([ones] * 6))
+        final = ixad.beam_state(sim)
+        ones = torch.ones_like(final[0])
+        ixad._scatter(sim, cotangents, [ones] * 6)
 
         # calling the C++ adjoint loop directly (no Python-side guard)
         with pytest.raises(RuntimeError, match=r"element 1: ExactQuad 'qx'"):
             impactx_pybind.track_particles_adjoint(sim, adj)
 
         # nothing was reversed: primal and cotangents are unchanged
-        for a, b in zip(final, impactx_pybind.get_beam_state(sim)):
-            np.testing.assert_array_equal(a, np.asarray(b))
-        for g in impactx_pybind.read_cotangents(sim, adj):
-            np.testing.assert_array_equal(np.asarray(g), ones)
+        for a, b in zip(final, ixad.beam_state(sim)):
+            assert torch.equal(a, b)
+        for g in ixad._gather(sim, cotangents):
+            assert torch.equal(g, ones)
     finally:
         sim.finalize()
 
@@ -470,7 +493,7 @@ def test_element_without_vjp_raises_autograd():
 
 
 def test_identity_elements_pass_through():
-    """Markers need no VJP: gradients match the same lattice without them."""
+    """Empty elements and markers need no VJP: gradients match the lattice without them."""
     from impactx import autograd as ixad
 
     def grads(lattice):
@@ -487,12 +510,41 @@ def test_identity_elements_pass_through():
     marked = grads(
         [
             elements.Marker(name="m0"),
+            elements.Empty(),
             elements.Drift(ds=0.5, nslice=2, name="d"),
             elements.Marker(name="m1"),
         ]
     )
     for a, b in zip(plain, marked):
         np.testing.assert_array_equal(a, b)
+
+
+def test_adjoint_param_names_are_settable_properties():
+    """Every differentiable parameter name is a settable Python property of its element.
+
+    The autograd glue reads and writes the parameters through these properties.
+    """
+    vjp_classes = {
+        name: cls
+        for name, cls in vars(elements).items()
+        if isinstance(cls, type) and hasattr(cls, "adjoint_param_names")
+    }
+    assert set(vjp_classes) == {
+        "ChrDrift",
+        "ChrQuad",
+        "ConstF",
+        "Drift",
+        "ExactDrift",
+        "Quad",
+        "Sbend",
+    }
+
+    for cls_name, cls in vjp_classes.items():
+        assert len(cls.adjoint_param_names) > 0, cls_name
+        for param in cls.adjoint_param_names:
+            attr = getattr(cls, param, None)
+            assert isinstance(attr, property), f"{cls_name}.{param} is not a property"
+            assert attr.fset is not None, f"{cls_name}.{param} is not settable"
 
 
 def test_generator_self_validation():

@@ -288,7 +288,7 @@ setup(
     # wheel/pypi packages:
     maintainer="Axel Huebl, Chad Mitchell, Ji Qiang",
     maintainer_email="axelhuebl@lbl.gov, chadmitchell@lbl.gov, jqiang@lbl.gov",
-    description="ImpactX: the next generation of the IMPACT-Z beam dynamics code",
+    description="High-performance modeling of beam dynamics in particle accelerators with collective effects.",
     long_description=long_description,
     long_description_content_type="text/markdown",
     keywords=(

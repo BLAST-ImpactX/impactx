@@ -210,8 +210,7 @@ namespace impactx::particles::wakefields
                     auto const wake = *short_range_wake;  // trivially copyable view, captured by value
                     // The wake function is tabulated in the separation z = beta * c * dt along the
                     // beam, while the bins are in the coordinate t = c * dt.
-                    amrex::Real const bin_size_user =
-                        wake.dz / particle_container.GetRefParticle().beta();
+                    amrex::Real const beta = particle_container.GetRefParticle().beta();
 
                     // The wake function is per unit source charge and positive where it
                     // decelerates: the longitudinal force on a test particle of charge q is -q
@@ -228,8 +227,8 @@ namespace impactx::particles::wakefields
                         amrex::Real const s_near = static_cast<amrex::Real>(i) * bin_size;
                         amrex::Real const s_far = static_cast<amrex::Real>(i + 1) * bin_size;
                         dptr_wake_function[i + 1] = -charge * 0.5_rt * (
-                            w_user(s_near, wake.wake_z, wake.n_data, bin_size_user) +
-                            w_user(s_far, wake.wake_z, wake.n_data, bin_size_user));
+                            w_user(beta * s_near, wake.z, wake.wake_z, wake.n_data) +
+                            w_user(beta * s_far, wake.z, wake.wake_z, wake.n_data));
                     });
 
                     // Call convolution function

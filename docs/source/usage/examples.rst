@@ -88,6 +88,7 @@ Coherent Synchrotron Radiation (CSR)
 
    examples/chicane/README_csr.rst
    examples/wake_csr_kick/README_csr.rst
+   examples/pytorch_csr_surrogate/README.rst
 
 Quantum Excitation
 --------------------

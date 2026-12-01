@@ -18,20 +18,28 @@
 
 namespace impactx::particles::wakefields
 {
-    /** Function to update particle momentum using wake force kick
+    /** Function to update particle momentum using wake force kicks
      *
-     * The wake is interpolated linearly to each particle position.
+     * The forces are given at the bin edges, value k at bin_min + k * bin_size, and are
+     * interpolated linearly to each particle position. They are applied as momentum kicks
+     * over the slice length.
      *
      * @param[inout] pc the particle species container
-     * @param[in] convolved_wakefield wake functions in [V*pc/mm] at the bin edges,
-     *                                value k at bin_min + k * bin_size (at least 2 values)
+     * @param[in] wake_pt longitudinal force F_t [N] at the bin edges (at least 2 values);
+     *                    applied as pt -= slice_ds * F_t / (c * p_ref)
+     * @param[in] wake_px horizontal force F_x [N] at the bin edges, or empty (= no kick);
+     *                    applied as px += slice_ds * F_x / (beta * c * p_ref)
+     * @param[in] wake_py vertical force F_y [N] at the bin edges, or empty (= no kick);
+     *                    applied as py += slice_ds * F_y / (beta * c * p_ref)
      * @param[in] slice_ds slice spacing along s
      * @param[in] bin_size size of one bin in s
      * @param[in] bin_min lower end of the beam in s
      */
     void WakePush (
         ImpactXParticleContainer & pc,
-        amrex::Gpu::DeviceVector<amrex::Real> const & convolved_wakefield,
+        amrex::Gpu::DeviceVector<amrex::Real> const & wake_pt,
+        amrex::Gpu::DeviceVector<amrex::Real> const & wake_px,
+        amrex::Gpu::DeviceVector<amrex::Real> const & wake_py,
         amrex::ParticleReal slice_ds,
         amrex::Real bin_size,
         amrex::Real bin_min

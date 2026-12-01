@@ -22,7 +22,9 @@ namespace impactx::particles::wakefields
 {
     void WakePush (
         ImpactXParticleContainer & pc,
-        amrex::Gpu::DeviceVector<amrex::Real> const & convolved_wakefield,
+        amrex::Gpu::DeviceVector<amrex::Real> const & wake_pt,
+        amrex::Gpu::DeviceVector<amrex::Real> const & wake_px,
+        amrex::Gpu::DeviceVector<amrex::Real> const & wake_py,
         amrex::ParticleReal slice_ds,
         amrex::Real bin_size,
         amrex::Real bin_min
@@ -32,9 +34,13 @@ namespace impactx::particles::wakefields
 
         using namespace amrex::literals;
 
-        int const num_values = static_cast<int>(convolved_wakefield.size());
+        int const num_values = static_cast<int>(wake_pt.size());
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(num_values >= 2,
             "WakePush: the wake needs at least two values to interpolate");
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+            (wake_px.empty() || static_cast<int>(wake_px.size()) == num_values) &&
+            (wake_py.empty() || static_cast<int>(wake_py.size()) == num_values),
+            "WakePush: transverse wake arrays must be empty or match wake_pt in size");
 
         amrex::Real const inv_bin_size = 1_rt / bin_size;
 
@@ -55,18 +61,26 @@ namespace impactx::particles::wakefields
                 // Physical constants and reference quantities
                 amrex::ParticleReal const mc_SI = pc.GetRefParticle().mass * (ablastr::constant::SI::c);
                 amrex::ParticleReal const pz_ref_SI = pc.GetRefParticle().beta_gamma() * mc_SI;
+                amrex::ParticleReal const beta_ref = pc.GetRefParticle().beta();
 
                 // Access data from StructOfArrays (soa)
                 auto& soa_real = pti.GetStructOfArrays().GetRealData();
 
                 amrex::ParticleReal* const AMREX_RESTRICT part_t = soa_real[RealSoA::t].dataPtr();
                 amrex::ParticleReal* const AMREX_RESTRICT part_pt = soa_real[RealSoA::pt].dataPtr();
+                amrex::ParticleReal* const AMREX_RESTRICT part_px = soa_real[RealSoA::px].dataPtr();
+                amrex::ParticleReal* const AMREX_RESTRICT part_py = soa_real[RealSoA::py].dataPtr();
 
                 // Obtain constants for force normalization
                 amrex::ParticleReal const push_consts = 1_prt / ((ablastr::constant::SI::c) * pz_ref_SI);
+                amrex::ParticleReal const push_consts_xy = push_consts / beta_ref;
+
+                // Forces at the bin edges; the transverse ones are optional (nullptr = no kick)
+                amrex::Real const * const wake_pt_ptr = wake_pt.data();
+                amrex::Real const * const wake_px_ptr = wake_px.empty() ? nullptr : wake_px.data();
+                amrex::Real const * const wake_py_ptr = wake_py.empty() ? nullptr : wake_py.data();
 
                 // Gather particles and push momentum
-                const amrex::Real* wakefield_ptr = convolved_wakefield.data();
                 amrex::ParallelFor(np, [=] AMREX_GPU_DEVICE (int i)
                 {
                     // Access SoA Real data
@@ -82,9 +96,14 @@ namespace impactx::particles::wakefields
                     }
 #endif
 
-                    // Update longitudinal momentum: interpolate the wake between the bin edges
-                    amrex::ParticleReal const F_L = InterpolateLinear1D(
-                        t, wakefield_ptr, num_values, bin_min, inv_bin_size);
+                    // Interpolate the forces linearly between the bin edges k and k + 1
+                    int k = 0;
+                    amrex::Real w = 0_rt;
+                    LinearWeights1D(t, num_values, bin_min, inv_bin_size, k, w);
+
+                    // Update longitudinal momentum
+                    amrex::ParticleReal const F_L =
+                        (1_rt - w) * wake_pt_ptr[k] + w * wake_pt_ptr[k + 1];
 
 #if (defined(AMREX_DEBUG) || defined(DEBUG)) && !defined(AMREX_USE_GPU)
                     // Check if the force (convolution) values are within a reasonable range
@@ -96,7 +115,18 @@ namespace impactx::particles::wakefields
 #endif
 
                     pt -= push_consts * slice_ds * F_L;
-                    // Other dimensions (x, y) remain unchanged
+
+                    // Update transverse momenta, if transverse forces are provided
+                    if (wake_px_ptr != nullptr) {
+                        amrex::ParticleReal const F_x =
+                            (1_rt - w) * wake_px_ptr[k] + w * wake_px_ptr[k + 1];
+                        part_px[i] += push_consts_xy * slice_ds * F_x;
+                    }
+                    if (wake_py_ptr != nullptr) {
+                        amrex::ParticleReal const F_y =
+                            (1_rt - w) * wake_py_ptr[k] + w * wake_py_ptr[k + 1];
+                        part_py[i] += push_consts_xy * slice_ds * F_y;
+                    }
                 });
             } // End loop over all particle boxes
         } // End mesh-refinement level loop

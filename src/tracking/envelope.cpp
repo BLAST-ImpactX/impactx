@@ -170,7 +170,9 @@ namespace impactx
         auto collective_kicks = [&ref, &cm, &intensity, space_charge] (
             //! (unused) the kick does not depend on the element
             [[maybe_unused]] elements::ElementHandle & element_variant,
-            amrex::ParticleReal kick_ds
+            amrex::ParticleReal kick_ds,
+            //! (unused) the kick does not depend on the position in the element
+            [[maybe_unused]] KickPosition const & kick_position
         )
         {
             if (space_charge == SpaceChargeAlgo::True_2D)

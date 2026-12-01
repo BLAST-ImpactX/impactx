@@ -626,9 +626,8 @@ This element is defined via ``<cfbend_exact_name>.type = cfbend_exact`` and requ
     :type: ``array of float``
     :optional:
 
-    Tabulated array of uniformly-spaced values of the separation z_source - z_observation at which the user-defined single-particle wakefield data is defined (units of m).
-    The values must ascend from 0 in uniform steps; other tabulations are not yet implemented and raise an error.
-    The wakefield is zero beyond the last value.
+    Tabulated array of strictly increasing values of the separation z_source - z_observation at which the user-defined single-particle wakefield data is defined (units of m).
+    The wakefield is interpolated linearly between these values and is zero below the first and beyond the last value.
 
 .. pp:param:: <rfcavity_name>.wake_x_data
     :type: ``array of float``
@@ -1837,9 +1836,8 @@ This element is defined via ``<rfcavity_name>.type = rfcavity`` and requires the
     :type: ``array of float``
     :optional:
 
-    Tabulated array of uniformly-spaced values of the separation z_source - z_observation at which the user-defined single-particle wakefield data is defined (units of m).
-    The values must ascend from 0 in uniform steps; other tabulations are not yet implemented and raise an error.
-    The wakefield is zero beyond the last value.
+    Tabulated array of strictly increasing values of the separation z_source - z_observation at which the user-defined single-particle wakefield data is defined (units of m).
+    The wakefield is interpolated linearly between these values and is zero below the first and beyond the last value.
 
 .. pp:param:: <rfcavity_name>.wake_x_data
     :type: ``array of float``

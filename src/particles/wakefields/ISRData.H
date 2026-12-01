@@ -32,7 +32,7 @@ namespace impactx::particles::wakefields
      */
     struct ISRData
     {
-        amrex::Real const chi_bin_size = 0.01;
+        amrex::Real const chi_bin_size = static_cast<amrex::Real>(0.01);
         int const chi_nbins = 201;
 
         amrex::Gpu::TrackedVector<amrex::ParticleReal> g_function = {

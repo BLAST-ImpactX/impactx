@@ -20,6 +20,7 @@
 #include "mixin/spintransport.H"
 #include "mixin/pipeaperture.H"
 #include "mixin/shortrangewake.H"
+#include "mixin/synchrotronradiation.H"
 #include "mixin/thick.H"
 
 #include <AMReX_Extension.H>
@@ -647,7 +648,8 @@ namespace impactx::elements
     : public mixin::BeamOptic<ExactCFbendGPU>,
       public mixin::LinearTransport<ExactCFbendGPU>,
       public ExactCFbendPusher,
-      public mixin::ShortRangeWake
+      public mixin::ShortRangeWake,
+      public mixin::SynchrotronRadiation
     {
         /** A general (thick) combined-function sector dipole whose field consists
          *  of a superposition of ideal curvilinear hard-edge multipoles.
@@ -711,6 +713,24 @@ namespace impactx::elements
 
             if (m_mapsteps <= 0)
                 throw std::invalid_argument("ExactCFbend: mapsteps must be > 0!");
+        }
+
+        /** Radius of curvature of the reference orbit
+         *
+         * Host-only: the curvature is the first normal coefficient, read from the host-side
+         * coefficients.
+         *
+         * @param refpart reference particle, for the magnetic rigidity if unit = 1
+         * @returns the signed radius of curvature in m, or 0 if the reference orbit is straight
+         */
+        [[nodiscard]] amrex::ParticleReal
+        rc (RefPart const & refpart) const
+        {
+            using namespace amrex::literals; // for _rt and _prt
+
+            amrex::ParticleReal const k0 = m_coefficients.k_normal.host_const()[0];
+            amrex::ParticleReal const curvature = m_unit == 1 ? k0 / refpart.rigidity_Tm() : k0;
+            return curvature == 0_prt ? 0_prt : 1_prt / curvature;
         }
 
         /** Push all particles */

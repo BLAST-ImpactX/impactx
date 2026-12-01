@@ -111,12 +111,8 @@ namespace impactx::particles::wakefields
         int const n_data
     )
     {
-        using namespace amrex::literals;
-
         // outside the tabulated range the wake function is not defined: it is taken as zero
-        if (s < z_data[0] || s > z_data[n_data - 1]) { return 0_rt; }
-
-        return InterpolateLinear1D(s, z_data, wake_data, n_data);
+        return InterpolateLinear1D<BoundaryCondition::ZeroValue>(s, z_data, wake_data, n_data);
     }
 
     /** CSR Wake Function

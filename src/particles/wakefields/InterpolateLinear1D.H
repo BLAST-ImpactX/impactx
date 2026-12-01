@@ -19,6 +19,13 @@
 
 namespace impactx::particles::wakefields
 {
+    /** Values of a linear interpolation outside of the tabulated values */
+    enum class BoundaryCondition
+    {
+        ZeroGradient,  //!< the nearest end value
+        ZeroValue  //!< zero
+    };
+
     /** Linear weights of a position on equidistant 1D values
      *
      * Value k of values belongs to the position x_first + k / inv_dx. The position x lies between
@@ -54,8 +61,10 @@ namespace impactx::particles::wakefields
     /** Interpolate equidistant 1D values linearly to a position
      *
      * Value k of values belongs to the position x_first + k / inv_dx. Positions outside of the
-     * values get the nearest end value.
+     * values get the value of the boundary condition.
      *
+     * @tparam BC value outside of the values: the nearest end value (ZeroGradient) or zero
+     *            (ZeroValue)
      * @param[in] x position to interpolate to
      * @param[in] values equidistant values, at least two
      * @param[in] num_values number of values
@@ -63,6 +72,7 @@ namespace impactx::particles::wakefields
      * @param[in] inv_dx inverse of the distance between two values
      * @return value at x
      */
+    template <BoundaryCondition BC = BoundaryCondition::ZeroGradient>
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     amrex::Real InterpolateLinear1D (
         amrex::Real x,
@@ -74,6 +84,11 @@ namespace impactx::particles::wakefields
     {
         using namespace amrex::literals;
 
+        if constexpr (BC == BoundaryCondition::ZeroValue) {
+            amrex::Real const v = (x - x_first) * inv_dx;
+            if (v < 0_rt || v > static_cast<amrex::Real>(num_values - 1)) { return 0_rt; }
+        }
+
         int k = 0;
         amrex::Real w = 0_rt;
         LinearWeights1D(x, num_values, x_first, inv_dx, k, w);
@@ -83,15 +98,18 @@ namespace impactx::particles::wakefields
 
     /** Interpolate tabulated 1D values linearly to a position
      *
-     * Value k of values belongs to positions[k]. Positions outside of the table get the nearest
-     * end value.
+     * Value k of values belongs to positions[k]. Positions outside of the table get the value
+     * of the boundary condition.
      *
+     * @tparam BC value outside of the table: the nearest end value (ZeroGradient) or zero
+     *            (ZeroValue)
      * @param[in] x position to interpolate to
      * @param[in] positions strictly increasing positions of the values, at least two
      * @param[in] values values at the positions
      * @param[in] num_values number of positions and values
      * @return value at x
      */
+    template <BoundaryCondition BC = BoundaryCondition::ZeroGradient>
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     amrex::Real InterpolateLinear1D (
         amrex::Real x,
@@ -101,6 +119,10 @@ namespace impactx::particles::wakefields
     )
     {
         using namespace amrex::literals;
+
+        if constexpr (BC == BoundaryCondition::ZeroValue) {
+            if (x < positions[0] || x > positions[num_values - 1]) { return 0_rt; }
+        }
 
         // the interval positions[k] <= x < positions[k + 1], with k in [0, num_values - 2]
         int const k = amrex::bisect(positions, 0, num_values - 1, x);

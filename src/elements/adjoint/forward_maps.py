@@ -244,15 +244,15 @@ SBEND = ElementMap(
 
 
 # ---------------------------------------------------------------------------
-# Quad  (mirrors src/elements/Quad.H operator(), branch-free reformulation)
+# Focusing functions (mirror src/elements/mixin/quad_functions.H)
 # ---------------------------------------------------------------------------
 #
 # Entire "focusing functions" of z = K*s^2 (K>0 focus, K<0 defocus, K=0 drift):
 #   quad_cosc(z) = cos(sqrt z) / cosh(sqrt -z),  with  d/dz = -quad_sinc(z)/2
 #   quad_sinc(z) = sin(sqrt z)/sqrt z / ...,      with  d/dz =  quad_dsinc(z)
-# These mirror src/elements/mixin/quad_functions.H; SymPy differentiates the map
-# through them and the generated VJP calls the same C++ helpers (or the cached
-# values m_cosc_*, m_sinc_*, m_dsinc_*).
+# The C++ pushers of Quad, ConstF and ChrQuad evaluate them with quad_functions(z),
+# whose fields C, S, dS are these three functions; the generated VJP calls the same
+# helper.
 
 
 class quad_cosc(sp.Function):  # noqa: N801  (matches the C++ helper name)
@@ -277,20 +277,6 @@ class quad_dsinc(sp.Function):  # noqa: N801
 
 
 @dataclass(frozen=True)
-class ScaledArgumentIdentity:
-    """Each family member at ``scale * z``, in terms of the family members at ``z``.
-
-    ``rewrite[f](at_z)`` returns ``f(scale * z)``, where ``at_z`` maps each family
-    member to its application at ``z``. The generator applies it when both arguments
-    occur, so the family is evaluated only at ``z``. Numerically self-tested in
-    validate.py.
-    """
-
-    scale: int
-    rewrite: dict
-
-
-@dataclass(frozen=True)
 class FunctionFamily:
     """Special functions that are cheapest to evaluate together, per argument.
 
@@ -302,33 +288,25 @@ class FunctionFamily:
     members: dict
     #: C++ helper evaluating all members of one argument
     cxx: str
-    #: identities relating the members at related arguments
-    identities: tuple = ()
 
 
 # C, S and S' share one sqrt(|z|) and one (hyperbolic) sine/cosine pair.
-# With w = sqrt(z): C(4z) = cos(2w) = 2C^2 - 1, S(4z) = sin(2w)/(2w) = S C, and,
-# differentiating the latter with C' = -S/2, S'(4z) = (S' C - S^2/2) / 4.
 QUAD_FUNCTIONS = FunctionFamily(
     members={quad_cosc: "C", quad_sinc: "S", quad_dsinc: "dS"},
     cxx="quad_functions",
-    identities=(
-        ScaledArgumentIdentity(
-            scale=4,
-            rewrite={
-                quad_cosc: lambda f: 2 * f[quad_cosc] ** 2 - 1,
-                quad_sinc: lambda f: f[quad_sinc] * f[quad_cosc],
-                quad_dsinc: lambda f: (
-                    (f[quad_dsinc] * f[quad_cosc] - f[quad_sinc] ** 2 / 2) / 4
-                ),
-            },
-        ),
-    ),
 )
 
 #: all function families the generator groups and rewrites
 FUNCTION_FAMILIES: list[FunctionFamily] = [QUAD_FUNCTIONS]
 
+
+# ---------------------------------------------------------------------------
+# Quad  (mirrors src/elements/Quad.H compute_constants() and operator())
+# ---------------------------------------------------------------------------
+#
+# compute_constants() caches the transfer-map blocks m_R11..m_R44 from the focusing
+# functions of z = +-k*s^2; operator() applies them. The map below writes the blocks
+# inline. The strength k is analytic in z, so the map is smooth through k = 0.
 
 _K = sp.Symbol("k", real=True)
 _QUAD_SLICE_DS = _DS / NSLICE
@@ -363,20 +341,20 @@ QUAD = ElementMap(
     forward=_quad_forward,
     spin=None,  # Quad spin VJP is deferred (quaternion adjoint)
     extra_includes=["mixin/quad_functions.H"],
-    mirrors="src/elements/Quad.H operator() (quadrupole; cos/sinc of k*s^2)",
+    mirrors="src/elements/Quad.H compute_constants() + operator() "
+    "(quadrupole; focusing functions of k*s^2)",
 )
 
 
 # ---------------------------------------------------------------------------
-# ConstF  (mirrors src/elements/ConstF.H operator(): 3-plane constant focusing)
+# ConstF  (mirrors src/elements/ConstF.H compute_constants() and operator())
 # ---------------------------------------------------------------------------
 #
 # Each plane is the harmonic-oscillator block [[C, s*Sc], [-K*s*Sc, C]] with the
-# entire focusing functions C=quad_cosc, Sc=quad_sinc of z = K*s^2. The element
-# stores the *frequency* k[1/m] = sign(K)*sqrt|K|, so the focusing strength is
-# K = sign(k)*k^2 = k*|k| (k>0 focus -> cos/sin, k<0 defocus -> cosh/sinh, k=0
-# drift). compute_constants() branches on sign(k); differentiating the entire-
-# function form here differentiates *through* that branch (dL/dk smooth through 0).
+# entire focusing functions C=quad_cosc, Sc=quad_sinc of z = K*s^2, cached by
+# compute_constants(). The element stores the *frequency* k[1/m] = sign(K)*sqrt|K|,
+# so the focusing strength is K = sign(k)*k^2 = k*|k| (k>0 focus -> cos/sin, k<0
+# defocus -> cosh/sinh, k=0 drift); dL/dk is continuous through k = 0.
 # The longitudinal block carries betgam2 = refpart.pt^2 - 1 (kt >= 0 is enforced).
 
 _KX = sp.Symbol("kx", real=True)
@@ -420,31 +398,20 @@ CONSTF = ElementMap(
     forward=_constf_forward,
     spin="identity",  # ConstF leaves spin unchanged
     extra_includes=["mixin/quad_functions.H"],
-    mirrors="src/elements/ConstF.H operator() (3-plane constant focusing; cos/sinc of K*s^2)",
+    mirrors="src/elements/ConstF.H compute_constants() + operator() "
+    "(3-plane constant focusing; focusing functions of K*s^2)",
 )
 
-
-# ---------------------------------------------------------------------------
-# registry
-# ---------------------------------------------------------------------------
 
 # ---------------------------------------------------------------------------
 # ChrQuad  (mirrors src/elements/ChrQuad.H operator(): chromatic quadrupole)
 # ---------------------------------------------------------------------------
 #
-# Like Quad, but the focusing is chromatic: omega = sqrt(|g|/delta1) depends on the
-# particle's delta1, so the transfer-map blocks are per-particle (ChrQuad.H selects the
-# focus/defocus trig with ternaries instead of caching them). In entire-function form the
-# selects vanish: with the per-plane signed strengths kx = g/delta1 and ky = -kx and
-# z = k*s^2, every block is a quad_cosc/quad_sinc of z.
-#
-# The longitudinal update in ChrQuad.H is written with (q1,p1) = the oscillatory plane and
-# (q2,p2) = the hyperbolic plane, which swap with the sign of g. Writing each term with its
-# own plane's *signed* strength removes the swap: both -(p2^2 + q2^2 w^2) and
-# -(p1^2 - q1^2 w^2) become -(p^2 - q^2 * k * delta1^2). Its 1/omega prefactor is a
-# removable singularity: sin/sinh(2 s omega) = 2 s omega * quad_sinc(4z), cos/cosh ->
-# quad_cosc(4z) and w = omega*delta1, so one factor of omega cancels out of every term and
-# the result is smooth into the g = 0 drift limit.
+# Like Quad, but the focusing is chromatic: the per-plane strengths kx = g/delta1 and
+# ky = -kx depend on the particle's delta1, so ChrQuad.H evaluates the focusing functions
+# of z = k*s^2 per particle instead of caching the map. The t update uses them at 4z
+# (double the phase advance) through S(4z) = S*C and 1 - C(4z) = 2*z*S^2, so it has no
+# 1/omega prefactor and is smooth into the g = 0 drift limit.
 #
 # ChrQuad.H normalizes the stored k to the MAD-X convention via
 #   m_g = m_unit == 1 ? m_k / refpart.rigidity_Tm() : m_k
@@ -456,37 +423,36 @@ _DGDK = sp.Symbol("dgdk", positive=True)
 
 def _chrquad_forward() -> dict[str, sp.Expr]:
     s = _DS / NSLICE
-    g = _K * _DGDK  # unit-normalized strength (1/m^2)
+    g = _K * _DGDK  # unit-normalized strength m_g (1/m^2)
     d1 = sp.sqrt(1 - 2 * PT / _BETA + PT**2)  # delta + 1 (chromatic, per particle)
+    inv_d1 = 1 / d1
     delta = d1 - 1
-    kx = g / d1  # per-plane signed strengths
+    kx = g * inv_d1  # per-plane signed strengths
     ky = -kx
     zx, zy = kx * s**2, ky * s**2
     cx, sx = quad_cosc(zx), quad_sinc(zx)
     cy, sy = quad_cosc(zy), quad_sinc(zy)
 
-    # transverse blocks (R12 = s*sinc/delta1, R21 = -g*s*sinc; y mirrors with +g)
-    x_out = cx * X + (s * sx / d1) * PX
+    # transverse position and momentum
+    x_out = cx * X + s * sx * inv_d1 * PX
     px_out = -g * s * sx * X + cx * PX
-    y_out = cy * Y + (s * sy / d1) * PY
+    y_out = cy * Y + s * sy * inv_d1 * PY
     py_out = g * s * sy * Y + cy * PY
 
-    # longitudinal: omega factored out of every term (removable 1/omega singularity)
-    t0 = T - (PT + delta / _BETA) * s / d1
-    sum_terms = (
-        -(PX**2 - X**2 * kx * d1**2) * 2 * s * quad_sinc(4 * zx)
-        - (PY**2 - Y**2 * ky * d1**2) * 2 * s * quad_sinc(4 * zy)
-        - 2 * X * PX * d1 * quad_cosc(4 * zx)
-        - 2 * Y * PY * d1 * quad_cosc(4 * zy)
-        + 2
-        * (
-            X * PX * d1
-            + Y * PY * d1
-            - (PX**2 + PY**2) * s
-            - (X**2 * kx + Y**2 * ky) * d1**2 * s
-        )
+    # t update, with the focusing functions at 4z from those at z
+    t0 = T - (PT + delta / _BETA) * s * inv_d1
+    s4x, s4y = sx * cx, sy * cy
+    dtx = (
+        2 * zx * sx**2 * X * PX * d1
+        - s * PX**2 * (1 + s4x)
+        - s * X**2 * g * d1 * (1 - s4x)
     )
-    t_out = t0 + (-1 + _BETA * PT) / (8 * _BETA * d1**3) * sum_terms
+    dty = (
+        2 * zy * sy**2 * Y * PY * d1
+        - s * PY**2 * (1 + s4y)
+        + s * Y**2 * g * d1 * (1 - s4y)
+    )
+    t_out = t0 + (-1 + _BETA * PT) / (4 * _BETA) * inv_d1**3 * (dtx + dty)
 
     return {
         "x": x_out,
@@ -512,9 +478,14 @@ CHRQUAD = ElementMap(
     forward=_chrquad_forward,
     spin=None,  # ChrQuad spin VJP is deferred
     extra_includes=["mixin/quad_functions.H"],
-    mirrors="src/elements/ChrQuad.H operator() (chromatic quadrupole; cos/sinc of (g/delta1)*s^2)",
+    mirrors="src/elements/ChrQuad.H operator() "
+    "(chromatic quadrupole; focusing functions of (g/delta1)*s^2)",
 )
 
+
+# ---------------------------------------------------------------------------
+# registry
+# ---------------------------------------------------------------------------
 
 ALL_ELEMENTS: list[ElementMap] = [
     DRIFT,

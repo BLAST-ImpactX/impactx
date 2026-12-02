@@ -82,33 +82,6 @@ def _emit_cse_block(pairs, printer, counter, indent="    ", real_type="T_Real"):
     return lines
 
 
-def _apply_identities(exprs, families=FUNCTION_FAMILIES):
-    """Rewrite family members at related arguments to a common argument.
-
-    If a member is applied at ``scale * z`` and some member at ``z`` occurs too, the
-    former is rewritten in terms of the family at ``z`` (e.g. C(4z) = 2 C(z)^2 - 1),
-    so the family is evaluated at fewer distinct arguments. Repeats until no identity
-    applies (e.g. for 16z via 4z to z).
-    """
-    exprs = list(exprs)
-    for family in families:
-        members = tuple(family.members)
-        while True:
-            apps = set().union(*(e.atoms(*members) for e in exprs))
-            args = {app.args[0] for app in apps}
-            subs = {}
-            for identity in family.identities:
-                for app in apps:
-                    z = app.args[0] / identity.scale
-                    if z in args:
-                        at_z = {f: f(z) for f in members}
-                        subs[app] = identity.rewrite[type(app)](at_z)
-            if not subs:
-                break
-            exprs = [e.xreplace(subs) for e in exprs]
-    return exprs
-
-
 def _emit_block(pairs, printer, counter, indent, real_type, families=FUNCTION_FAMILIES):
     """Emit a CSE block, evaluating each function family once per distinct argument.
 
@@ -213,11 +186,6 @@ def _build(el: ElementMap):
 
     g_in = [_cxx_subs(e, el) for e in g_in]
     g_par = [(name, _cxx_subs(e, el)) for name, e in g_par]
-
-    # related family arguments -> common ones (before hoisting separates them)
-    rewritten = _apply_identities(g_in + [e for _, e in g_par])
-    g_in = rewritten[:6]
-    g_par = [(name, e) for (name, _), e in zip(g_par, rewritten[6:])]
 
     # cotangent + grad assignments: skip g_in components equal to their g_out
     cg_pairs = []

@@ -74,6 +74,12 @@ namespace quad_functions_detail
      * z = K * s^2 (K > 0 focusing, K < 0 defocusing, K = 0 drift), which makes the map
      * and its derivatives w.r.t. the quadrupole strength smooth through z = 0 (a drift).
      * Near z = 0, Taylor series replace the closed forms (removable singularities).
+     * The map of one plane with strength K over a length s is
+     *
+     *     [[C, s S], [-K s S, C]]   with C, S of z = K s^2,
+     *
+     * valid for either sign of s. The double-angle values follow from those at z:
+     * S(4z) = S(z) C(z) and 1 - C(4z) = 2 z S(z)^2.
      *
      * Evaluated together because they share one sqrt(|z|) and one trigonometric (or
      * hyperbolic) sine/cosine pair, and dS reuses C and S.
@@ -123,24 +129,43 @@ namespace quad_functions_detail
         else
         {
 #ifdef AMREX_USE_SIMD
+            using amrex::simd::stdx::all_of;
+            using amrex::simd::stdx::any_of;
+            using amrex::simd::stdx::none_of;
+            using amrex::simd::stdx::where;
+
             // every lane evaluates finite candidates, then selects its own: the series
             // lanes divide by 1 instead of by a vanishing sqrt(|z|) or z
             auto const series = abs(z) < series_threshold;
             auto const focusing = z > 0.0_prt;
             T_Real w = sqrt(abs(z));
-            amrex::simd::stdx::where(series, w) = 1.0_prt;
-            T_Real c = cosh(w);
-            amrex::simd::stdx::where(focusing, c) = cos(w);
-            T_Real s = sinh(w);
-            amrex::simd::stdx::where(focusing, s) = sin(w);
+            where(series, w) = 1.0_prt;
+
+            // z usually has the same sign in all lanes (the sign of a focusing
+            // strength), so only one of the two function pairs is evaluated then
+            T_Real c, s;
+            if (all_of(focusing)) {
+                c = cos(w);
+                s = sin(w);
+            } else if (none_of(focusing)) {
+                c = cosh(w);
+                s = sinh(w);
+            } else {
+                c = cosh(w);
+                where(focusing, c) = cos(w);
+                s = sinh(w);
+                where(focusing, s) = sin(w);
+            }
             T_Real z_safe = z;
-            amrex::simd::stdx::where(series, z_safe) = 1.0_prt;
+            where(series, z_safe) = 1.0_prt;
 
             QuadFunctions<T_Real> f{c, s / w, T_Real(0.0_prt)};
             f.dS = (f.C - f.S) / (2.0_prt * z_safe);
-            amrex::simd::stdx::where(series, f.C) = cosc_series(z);
-            amrex::simd::stdx::where(series, f.S) = sinc_series(z);
-            amrex::simd::stdx::where(series, f.dS) = dsinc_series(z);
+            if (any_of(series)) {
+                where(series, f.C) = cosc_series(z);
+                where(series, f.S) = sinc_series(z);
+                where(series, f.dS) = dsinc_series(z);
+            }
             return f;
 #endif
         }

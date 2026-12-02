@@ -18,6 +18,7 @@
 #include "mixin/beamoptic.H"
 #include "mixin/thick.H"
 #include "mixin/lineartransport.H"
+#include "mixin/quad_functions.H"
 #include "mixin/spintransport.H"
 #include "mixin/nofinalize.H"
 
@@ -106,65 +107,36 @@ namespace impactx::elements
             // find beta*gamma^2
             amrex::ParticleReal const betgam2 = powi<2>(refpart.pt) - 1.0_prt;
 
-            // trigo
-            // Note: The convention here is m_kx[1/m] = sign(k)*sqrt(abs(k))
-            // while k[1/m^2] is in the usual quadrupole-like convention
-            if (m_kx > 0_prt)
-            {
-                auto const [sin_kxds, cos_kxds] = amrex::Math::sincos(m_kx * slice_ds);
-                m_cos_kxds = cos_kxds;
-                m_const_x  = -m_kx * sin_kxds;
-                m_sincx    = sin_kxds / m_kx;
-            }
-            else if (m_kx < 0_prt)
-            {
-                auto const sinh_kxds = std::sinh(-m_kx*slice_ds);
-                auto const cosh_kxds = std::cosh(-m_kx*slice_ds);
-                m_cos_kxds = cosh_kxds;
-                m_const_x  = -m_kx * sinh_kxds;
-                m_sincx    = -sinh_kxds / m_kx;
-            }
-            else //m_kx == 0
-            {
-                m_cos_kxds = 1.0_prt;
-                m_const_x  = 0.0_prt;
-                m_sincx    = slice_ds;
-            }
-
-            if (m_ky > 0_prt)
-            {
-                auto const [sin_kyds, cos_kyds] = amrex::Math::sincos(m_ky * slice_ds);
-                m_cos_kyds = cos_kyds;
-                m_const_y  = -m_ky * sin_kyds;
-                m_sincy    = sin_kyds / m_ky;
-            }
-            else if (m_ky < 0_prt)
-            {
-                auto const sinh_kyds = std::sinh(-m_ky*slice_ds);
-                auto const cosh_kyds = std::cosh(-m_ky*slice_ds);
-                m_cos_kyds = cosh_kyds;
-                m_const_y  = -m_ky * sinh_kyds;
-                m_sincy    = -sinh_kyds / m_ky;
-            }
-            else //m_ky == 0
-            {
-                m_cos_kyds = 1.0_prt;
-                m_const_y  = 0.0_prt;
-                m_sincy    = slice_ds;
-            }
-
             if (m_kt < 0_prt)
             {
                 throw std::invalid_argument(std::string(type) + ": must have kt >= 0!");
             }
-            auto const [sin_ktds, cos_ktds] = amrex::Math::sincos(m_kt * slice_ds);
-            m_cos_ktds = cos_ktds;
+
+            // Note: The convention here is m_kx[1/m] = sign(k)*sqrt(abs(k))
+            // while k[1/m^2] = m_kx*abs(m_kx) is in the usual quadrupole-like convention.
+            // Each plane is the harmonic block [[C, s*S], [-k*s*S, C]] with the
+            // focusing functions C, S of z = k * s^2 (k > 0 focusing, k < 0
+            // defocusing, k = 0 drift; see quad_functions), with s = slice_ds.
+            amrex::ParticleReal const kx2 = m_kx * std::abs(m_kx);
+            amrex::ParticleReal const ky2 = m_ky * std::abs(m_ky);
+            amrex::ParticleReal const kt2 = powi<2>(m_kt);
+            auto const fx = quad_functions(kx2 * powi<2>(slice_ds));
+            auto const fy = quad_functions(ky2 * powi<2>(slice_ds));
+            auto const ft = quad_functions(kt2 * powi<2>(slice_ds));
+
+            m_cos_kxds = fx.C;
+            m_const_x  = -kx2 * slice_ds * fx.S;
+            m_sincx    = slice_ds * fx.S;
+
+            m_cos_kyds = fy.C;
+            m_const_y  = -ky2 * slice_ds * fy.S;
+            m_sincy    = slice_ds * fy.S;
+
+            m_cos_ktds = ft.C;
             // In SP, this O(beta*gamma^2) coefficient pairs with the inverse-scaled term below.
-            m_const_t = -m_kt * betgam2 * sin_ktds;
-            // intermediate quantity - to avoid division by zero
-            amrex::ParticleReal const sinct = m_kt > 0 ? std::sin(m_kt * slice_ds) / m_kt : slice_ds;
+            m_const_t = -kt2 * betgam2 * slice_ds * ft.S;
             // In SP, the longitudinal (t, pt) block is the numerically sensitive part of ConstF.
-            m_const_pt = sinct / betgam2;
+            m_const_pt = slice_ds * ft.S / betgam2;
         }
 
         /** This pushes a single particle, relative to the reference particle
@@ -318,71 +290,35 @@ namespace impactx::elements
             // find beta*gamma^2
             amrex::ParticleReal const betgam2 = powi<2>(refpart.pt) - 1.0_prt;
 
-            // trigo
-            // Note: The convention here is m_kx[1/m] = sign(k)*sqrt(abs(k))
-            // while k[1/m^2] is in the usual quadrupole-like convention
-            amrex::ParticleReal sin_kxds, cos_kxds, const_x, sincx;
-            if (m_kx > 0_prt) {
-                std::tie(sin_kxds, cos_kxds) = amrex::Math::sincos(m_kx * slice_ds);
-                const_x = -m_kx * sin_kxds;
-                sincx   = sin_kxds / m_kx;
-            }
-            else if (m_kx < 0_prt) {
-                sin_kxds = std::sinh(-m_kx*slice_ds);
-                cos_kxds = std::cosh(-m_kx*slice_ds);
-                const_x  = -m_kx * sin_kxds;
-                sincx    = -sin_kxds / m_kx;
-            }
-            else { //m_kx == 0
-                cos_kxds = 1.0_prt;
-                const_x  = 0.0_prt;
-                sincx    = slice_ds;
-            }
-
-            amrex::ParticleReal sin_kyds, cos_kyds, const_y, sincy;
-            if (m_ky > 0_prt) {
-                std::tie(sin_kyds, cos_kyds) = amrex::Math::sincos(m_ky * slice_ds);
-                const_y = -m_ky * sin_kyds;
-                sincy   = sin_kyds / m_ky;
-            }
-            else if (m_ky < 0_prt) {
-                sin_kyds = std::sinh(-m_ky*slice_ds);
-                cos_kyds = std::cosh(-m_ky*slice_ds);
-                const_y  = -m_ky * sin_kyds;
-                sincy    = -sin_kyds / m_ky;
-            }
-            else { //m_ky == 0
-                cos_kyds = 1.0_prt;
-                const_y  = 0.0_prt;
-                sincy    = slice_ds;
-            }
-
             if (m_kt < 0_prt) {
                 throw std::invalid_argument(std::string(type) + ": must have kt >= 0!");
             }
-            auto const [sin_ktds, cos_ktds] = amrex::Math::sincos(m_kt * slice_ds);
-            amrex::ParticleReal const_t = -m_kt * betgam2 * sin_ktds;
-            // intermediate quantities - to avoid division by zero
-            amrex::ParticleReal const sinct = m_kt > 0 ? std::sin(m_kt * slice_ds) / m_kt : slice_ds;
-            amrex::ParticleReal const_pt = sinct / betgam2;
+
+            // focusing functions of each plane, see compute_constants()
+            amrex::ParticleReal const kx2 = m_kx * std::abs(m_kx);
+            amrex::ParticleReal const ky2 = m_ky * std::abs(m_ky);
+            amrex::ParticleReal const kt2 = powi<2>(m_kt);
+            auto const fx = quad_functions(kx2 * powi<2>(slice_ds));
+            auto const fy = quad_functions(ky2 * powi<2>(slice_ds));
+            auto const ft = quad_functions(kt2 * powi<2>(slice_ds));
 
             // assign linear map matrix elements
             Map6x6 R = Map6x6::Identity();
 
-            R(1,1) = cos_kxds;
-            R(1,2) = sincx;
-            R(2,1) = const_x;
-            R(2,2) = cos_kxds;
+            R(1,1) = fx.C;
+            R(1,2) = slice_ds * fx.S;
+            R(2,1) = -kx2 * slice_ds * fx.S;
+            R(2,2) = fx.C;
 
-            R(3,3) = cos_kyds;
-            R(3,4) = sincy;
-            R(4,3) = const_y;
-            R(4,4) = cos_kyds;
+            R(3,3) = fy.C;
+            R(3,4) = slice_ds * fy.S;
+            R(4,3) = -ky2 * slice_ds * fy.S;
+            R(4,4) = fy.C;
 
-            R(5,5) = cos_ktds;
-            R(5,6) = const_pt;
-            R(6,5) = const_t;
-            R(6,6) = cos_ktds;
+            R(5,5) = ft.C;
+            R(5,6) = slice_ds * ft.S / betgam2;
+            R(6,5) = -kt2 * betgam2 * slice_ds * ft.S;
+            R(6,6) = ft.C;
 
             // apply the transverse rotation (roll) alignment error
             return rotate_aligned_map(R);

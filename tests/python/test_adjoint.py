@@ -269,9 +269,9 @@ def test_arc_cell_gradcheck():
 def test_constf_gradcheck():
     """gradcheck of constant focusing w.r.t. state and kx, ky, kt, ds.
 
-    kx > 0 (focus, cos/sin) and ky < 0 (defocus, cosh/sinh) exercise both branches
-    of ConstF::compute_constants; the entire-function (cos/sinc of K*s^2) VJP
-    differentiates *through* that branch, so dL/dk* is smooth across it.
+    kx > 0 (focus, cos/sin) and ky < 0 (defocus, cosh/sinh) exercise both signs of
+    the focusing functions of K*s^2, which ConstF::compute_constants evaluates for
+    either sign without a branch, so dL/dk* is continuous across k* = 0.
     """
     from impactx import autograd as ixad
 
@@ -309,11 +309,10 @@ def test_constf_gradcheck():
 def test_chrquad_gradcheck(k):
     """gradcheck of a chromatic quadrupole w.r.t. state, ds and k -- including k=0.
 
-    ChrQuad's focusing is chromatic (omega depends on the particle's delta1), so the
-    VJP also carries the dL/dpt coupling through the focusing. The entire-function
-    form removes ChrQuad::operator()'s focus/defocus ternaries and the oscillatory/
-    hyperbolic plane swap in the longitudinal update, and cancels its 1/omega
-    prefactor, so the gradient stays smooth into the k=0 drift limit.
+    ChrQuad's focusing is chromatic (its strength k/delta1 depends on the particle's
+    delta1), so the VJP also carries the dL/dpt coupling through the focusing. The
+    focusing functions of z = (k/delta1)*s^2 are analytic in k, so the gradient stays
+    smooth into the k=0 drift limit.
     """
     from impactx import autograd as ixad
 
@@ -340,9 +339,8 @@ def test_chrquad_gradcheck(k):
 def test_quad_gradcheck(k):
     """gradcheck of a quadrupole w.r.t. state, ds and k -- including k=0.
 
-    The VJP recomputes the map as entire functions cos/sinc of z=k*s^2, which are
-    analytic in k, so the gradient is smooth across the focus/defocus/drift branch
-    of Quad::compute_constants (differentiating through it).
+    The map is written with the focusing functions of z=k*s^2, which are analytic
+    in k, so the gradient is smooth across focusing, defocusing and the drift k=0.
     """
     from impactx import autograd as ixad
 

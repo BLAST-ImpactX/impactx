@@ -6,9 +6,9 @@ finite-difference of the same symbolic forward map, on a handful of random
 states and random output-cotangents. This catches algebra mistakes in the
 hand-derived ``forward_maps.py`` derivative logic before any C++ is generated.
 
-(A second, complementary check — the symbolic forward map vs. the *compiled* C++
-``operator()`` — lives in the Python test suite, where the built extension is
-importable; it catches drift between the C++ pusher and this symbolic mirror.)
+It does not compare the symbolic map with the *compiled* C++ ``operator()``: the
+``gradcheck`` tests in ``tests/python/test_adjoint.py`` compare the generated VJPs with
+finite differences of the compiled push instead (see ``forward_maps.py``).
 """
 
 from __future__ import annotations
@@ -170,36 +170,8 @@ def validate_element(
     return max_err
 
 
-def validate_identities(families, *, rtol: float = 1e-12) -> bool:
-    """Check each function-family identity numerically, both sides at many arguments.
-
-    The arguments cover focusing (z > 0), defocusing (z < 0) and the series region
-    around z = 0 of the numpy implementations above.
-    """
-    z = sp.Symbol("z", real=True)
-    args = [-30.0, -2.5, -0.3, -1e-4, -1e-9, 0.0, 1e-9, 1e-4, 0.3, 2.5, 30.0]
-    ok = True
-    for family in families:
-        at_z = {f: f(z) for f in family.members}
-        for identity in family.identities:
-            for f, rewrite in identity.rewrite.items():
-                lhs = sp.lambdify([z], f(identity.scale * z), modules=_LAMBDIFY_MODULES)
-                rhs = sp.lambdify([z], rewrite(at_z), modules=_LAMBDIFY_MODULES)
-                err = max(abs(lhs(v) - rhs(v)) / max(abs(lhs(v)), 1.0) for v in args)
-                good = err < rtol
-                ok = ok and good
-                status = "OK " if good else "FAIL"
-                print(
-                    f"  [{status}] {f.__name__}({identity.scale}z) identity: "
-                    f"max rel error {err:.3e}"
-                )
-    return ok
-
-
 def validate_all(elements, *, rtol: float = 1e-5) -> bool:
-    from forward_maps import FUNCTION_FAMILIES
-
-    ok = validate_identities(FUNCTION_FAMILIES)
+    ok = True
     for el in elements:
         err = validate_element(el)
         status = "OK " if err < rtol else "FAIL"

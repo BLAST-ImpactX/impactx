@@ -59,8 +59,8 @@ data_in = np.loadtxt("Fwake.dat")
 z_wake = data_in[:, 0]
 
 # conversion of units:
-Z0 = scipy.constants.physical_constants["characteristic impedance of vacuum"][0]
-wake_z_data = data_in[:, 4] * Z0 * 1e3
+Z0 = scipy.constants.physical_constants['characteristic impedance of vacuum'][0]
+wake_z_data = data_in[:, 4] * Z0
 
 #   Focusing combined-function dipole element
 cfb = elements.ExactCFbend(

@@ -557,6 +557,42 @@ def test_element_without_vjp_raises_autograd():
         sim.finalize()
 
 
+@pytest.mark.parametrize("effect", ["csr", "isr", "short_range_wakefields"])
+def test_collective_effect_raises(effect):
+    """The C++ backward pass rejects active collective effects, before any state changes.
+
+    Collective effects have no VJP yet: ignoring them would differentiate another model
+    than the one that was tracked.
+    """
+    from impactx import autograd as ixad
+
+    cotangents = impactx_pybind.adjoint_cotangent_names
+
+    sim = _make_sim([elements.Drift(ds=0.5, nslice=1, name="d1")])
+    try:
+        adj = impactx_pybind.add_cotangent_components(sim, False)
+        sim.track_particles()
+        final = ixad.beam_state(sim)
+        ones = torch.ones_like(final[0])
+        ixad._scatter(sim, cotangents, [ones] * 6)
+
+        # the backward pass reads the run-time parameters when it starts, so the
+        # effect is enabled after the forward pass (which then needs no FFT support)
+        setattr(sim, effect, True)
+        with pytest.raises(RuntimeError, match="collective effects"):
+            impactx_pybind.track_particles_adjoint(sim, adj)
+
+        # nothing was reversed: primal and cotangents are unchanged
+        for a, b in zip(final, ixad.beam_state(sim)):
+            assert torch.equal(a, b)
+        for g in ixad._gather(sim, cotangents):
+            assert torch.equal(g, ones)
+    finally:
+        # a global run-time parameter: do not leak it into later tests
+        setattr(sim, effect, False)
+        sim.finalize()
+
+
 def test_identity_elements_pass_through():
     """Empty elements and markers need no VJP: gradients match the lattice without them."""
     from impactx import autograd as ixad

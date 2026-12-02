@@ -51,6 +51,9 @@ void init_adjoint (py::module& m)
             return sim.track_particles_adjoint(adj);
         },
         py::arg("sim"), py::arg("adj"),
+        // like track_particles: no Python callbacks run in the backward pass, and the
+        // returned gradients are converted after the guard has taken the GIL back
+        py::call_guard<py::gil_scoped_release>(),
         "Run the reverse-mode (VJP) tracking loop. The cotangent components must be "
         "seeded with the gradient w.r.t. the final beam state; on return they hold "
         "the gradient w.r.t. the initial beam state. Returns the per-element "

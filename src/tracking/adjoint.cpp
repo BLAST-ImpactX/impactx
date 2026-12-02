@@ -49,17 +49,22 @@ namespace impactx
                 "track_particles_adjoint: spin tracking VJP is not yet implemented.");
         }
 
-        // Collective effects (space charge, CSR, ISR) have no adjoint yet. The forward
-        // pass would have applied them, so ignoring them here would return gradients of
-        // a different model than the one that was tracked.
+        // Collective effects (space charge, CSR, ISR, short-range wakefields) have no
+        // adjoint yet. The forward pass would have applied them, so ignoring them here
+        // would return gradients of a different model than the one that was tracked.
+        // Same set as in track_particles.
         bool csr = false;
         pp_algo.query("csr", csr);
         bool isr = false;
         pp_algo.query("isr", isr);
-        if (get_space_charge_algo() != SpaceChargeAlgo::False || csr || isr) {
+        bool short_range_wakefields = false;
+        pp_algo.query("short_range_wakefields", short_range_wakefields);
+        if (get_space_charge_algo() != SpaceChargeAlgo::False || csr || isr ||
+            short_range_wakefields)
+        {
             throw std::runtime_error(
-                "track_particles_adjoint: collective effects (space charge, CSR, ISR) "
-                "do not yet provide a VJP (adjoint).");
+                "track_particles_adjoint: collective effects (space charge, CSR, ISR, "
+                "short-range wakefields) do not yet provide a VJP (adjoint).");
         }
 
         // Fail before the backward pass modifies any state: an element without a VJP

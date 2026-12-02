@@ -7,6 +7,7 @@
 # -*- coding: utf-8 -*-
 
 import numpy as np
+import scipy.constants
 from scipy.constants import eV
 
 from impactx import ImpactX, distribution, elements
@@ -52,25 +53,14 @@ sim.add_particles(bunch_charge_C, distr, npart)
 
 # design the accelerator lattice
 
-# access RF cavity on-axis field data
-data_in = np.loadtxt("onaxis_data.in")
-z = data_in[:, 0]
-ez_onaxis = data_in[:, 1]
-ncoef = 25
+# specify the short-range structure wake in the F-magnet bending dipoles using tabulated data
+# transverse wakefields are neglected for this test
+data_in = np.loadtxt("Fwake.dat")
+z_wake = data_in[:, 0]
 
-# specify the RF cavity short-range structure wake data using an expression
-zmin = (
-    0.0  # lower value of longitudinal separation used in the wake function (in meters)
-)
-zmax = (
-    0.01  # upper value of longitudinal separation used in the wake function (in meters)
-)
-nz = 5000  # number of longitudinal separation sampling points to be used
-K0 = 4.30355e13  # first fitted parameter
-s0 = 0.00175  # second fitted parameter (in meters)
-z_wake = np.linspace(zmin, zmax, nz)
-wake_z_data = K0 * np.exp(-np.sqrt(z_wake / s0))
-# This analytical functional form is fitted to the tabulated single-particle wake for a TESLA, 9-cell 1.3 GHz cavity as it appears in (https://github.com/impact-lbl/IMPACT-Z/tree/master/examples/Example3).
+# conversion of units:
+Z0 = scipy.constants.physical_constants['characteristic impedance of vacuum'][0]
+wake_z_data = data_in[:, 4] * Z0 * 1e3
 
 #   Focusing combined-function dipole element
 cfb = elements.ExactCFbend(

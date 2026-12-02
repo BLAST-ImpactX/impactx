@@ -38,7 +38,7 @@ def test_unroll_keeps_unnamed_elements_unnamed():
 def test_kick_element_string_arguments():
     """The unit argument of the Kicker element needs to be quoted.
     The default name value is None and should be retained as none.
-    The default value of unit is the string dimensionless. """
+    The default value of unit is the string dimensionless."""
 
     lattice = [elements.Kicker(xkick=0.01, ykick=-0.01)]
     source = synmadx.unroll_impactx_lattice(lattice)
@@ -50,6 +50,7 @@ def test_kick_element_string_arguments():
             assert not e.has_name
             assert e.to_dict()["name"] is None
             assert e.to_dict()["unit"] == "dimensionless"
+
 
 def test_beammonitor_element():
     """Test BeamMonitor elements now supported."""

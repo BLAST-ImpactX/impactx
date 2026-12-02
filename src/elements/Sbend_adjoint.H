@@ -43,7 +43,7 @@ namespace impactx::elements::mixin
         amrex::ParticleReal u_14;  //!< (1.0_prt/refpart.beta())*cos(m_ds/(m_rc*nslice()))/(m_rc*nslice())
         amrex::ParticleReal u_15;  //!< cos(m_ds/(m_rc*nslice()))/nslice()
         amrex::ParticleReal u_16;  //!< -(1.0_prt/refpart.beta())*sin(m_ds/(m_rc*nslice()))/nslice()
-        amrex::ParticleReal u_17;  //!< 1.0/(nslice())
+        amrex::ParticleReal u_17;  //!< 1.0_prt/(nslice())
         amrex::ParticleReal u_18;  //!< sin(m_ds/(m_rc*nslice()))/((m_rc)*(m_rc))
         amrex::ParticleReal u_19;  //!< m_ds*sin(m_ds/(m_rc*nslice()))/(((m_rc)*(m_rc))*nslice())
         amrex::ParticleReal u_20;  //!< m_ds*cos(m_ds/(m_rc*nslice()))/(((m_rc)*(m_rc)*(m_rc))*nslice())
@@ -75,8 +75,8 @@ namespace impactx::elements
         using namespace std;
 
         mixin::AdjointConstants<SbendGPU> adjc;
-        amrex::ParticleReal const cse_0 = 1.0/(m_rc);
-        amrex::ParticleReal const cse_1 = 1.0/(nslice());
+        amrex::ParticleReal const cse_0 = 1.0_prt/(m_rc);
+        amrex::ParticleReal const cse_1 = 1.0_prt/(nslice());
         amrex::ParticleReal const cse_2 = cse_1*m_ds;
         amrex::ParticleReal const cse_3 = cse_0*cse_2;
         amrex::ParticleReal const cse_4 = cos(cse_3);
@@ -87,7 +87,7 @@ namespace impactx::elements
         amrex::ParticleReal const cse_9 = (1.0_prt/refpart.beta())*(cse_4 - 1);
         amrex::ParticleReal const cse_10 = cse_9*m_rc;
         amrex::ParticleReal const cse_11 = (((1.0_prt/refpart.beta()))*((1.0_prt/refpart.beta())));
-        amrex::ParticleReal const cse_12 = (1.0/((m_rc)*(m_rc)));
+        amrex::ParticleReal const cse_12 = (1.0_prt/((m_rc)*(m_rc)));
         amrex::ParticleReal const cse_13 = cse_1*cse_4;
         amrex::ParticleReal const cse_14 = (1.0_prt/refpart.beta())*cse_0*cse_13;
         amrex::ParticleReal const cse_15 = cse_1*cse_6;

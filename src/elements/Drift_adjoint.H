@@ -28,7 +28,7 @@ namespace impactx::elements::mixin
     {
         amrex::ParticleReal u_0;  //!< m_ds/nslice()
         amrex::ParticleReal u_1;  //!< m_ds/(m_betgam2*nslice())
-        amrex::ParticleReal u_2;  //!< 1.0/(nslice())
+        amrex::ParticleReal u_2;  //!< 1.0_prt/(nslice())
         amrex::ParticleReal u_3;  //!< 1/(m_betgam2*nslice())
     };
 } // namespace impactx::elements::mixin
@@ -49,9 +49,9 @@ namespace impactx::elements
         using namespace std;
 
         mixin::AdjointConstants<DriftGPU> adjc;
-        amrex::ParticleReal const cse_0 = 1.0/(nslice());
+        amrex::ParticleReal const cse_0 = 1.0_prt/(nslice());
         amrex::ParticleReal const cse_1 = cse_0*m_ds;
-        amrex::ParticleReal const cse_2 = 1.0/(m_betgam2);
+        amrex::ParticleReal const cse_2 = 1.0_prt/(m_betgam2);
         adjc.u_0 = cse_1;
         adjc.u_1 = cse_1*cse_2;
         adjc.u_2 = cse_0;

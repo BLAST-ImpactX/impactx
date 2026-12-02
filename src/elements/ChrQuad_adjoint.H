@@ -32,16 +32,16 @@ namespace impactx::elements::mixin
         amrex::ParticleReal u_1;  //!< (m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*((m_ds)*(m_ds))*m_k/((nslice())*(nslice()))
         amrex::ParticleReal u_2;  //!< -4*(m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*m_ds*m_k/nslice()
         amrex::ParticleReal u_3;  //!< 4*(m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*m_ds*m_k/nslice()
-        amrex::ParticleReal u_4;  //!< (1.0/8.0)/refpart.beta()
+        amrex::ParticleReal u_4;  //!< (1.0_prt/8.0_prt)/refpart.beta()
         amrex::ParticleReal u_5;  //!< -(m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*m_ds*m_k/nslice()
         amrex::ParticleReal u_6;  //!< -(m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*((m_ds)*(m_ds))*m_k/((nslice())*(nslice()))
         amrex::ParticleReal u_7;  //!< (m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*m_ds*m_k/nslice()
         amrex::ParticleReal u_8;  //!< m_ds/nslice()
         amrex::ParticleReal u_9;  //!< -4*m_ds/nslice()
-        amrex::ParticleReal u_10;  //!< 1.0/(refpart.beta())
+        amrex::ParticleReal u_10;  //!< 1.0_prt/(refpart.beta())
         amrex::ParticleReal u_11;  //!< -(((m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt))*((m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)))*((m_ds)*(m_ds)*(m_ds))*((m_k)*(m_k))/((nslice())*(nslice())*(nslice()))
-        amrex::ParticleReal u_12;  //!< -1.0/2.0*(m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*((m_ds)*(m_ds))*m_k/((nslice())*(nslice()))
-        amrex::ParticleReal u_13;  //!< (1.0/2.0)*(m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*((m_ds)*(m_ds))*m_k/((nslice())*(nslice()))
+        amrex::ParticleReal u_12;  //!< -1.0_prt/2.0_prt*(m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*((m_ds)*(m_ds))*m_k/((nslice())*(nslice()))
+        amrex::ParticleReal u_13;  //!< (1.0_prt/2.0_prt)*(m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*((m_ds)*(m_ds))*m_k/((nslice())*(nslice()))
         amrex::ParticleReal u_14;  //!< -2*m_ds/nslice()
         amrex::ParticleReal u_15;  //!< (m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*m_k
         amrex::ParticleReal u_16;  //!< -(m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*m_k
@@ -63,17 +63,17 @@ namespace impactx::elements::mixin
         amrex::ParticleReal u_32;  //!< (m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*m_ds*m_k/((nslice())*(nslice()))
         amrex::ParticleReal u_33;  //!< -1/nslice()
         amrex::ParticleReal u_34;  //!< -2/nslice()
-        amrex::ParticleReal u_35;  //!< 1.0/(nslice())
+        amrex::ParticleReal u_35;  //!< 1.0_prt/(nslice())
         amrex::ParticleReal u_36;  //!< 8*(m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*((m_ds)*(m_ds))*m_k/((nslice())*(nslice())*(nslice()))
         amrex::ParticleReal u_37;  //!< -8*(m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*m_ds*m_k/((nslice())*(nslice()))
         amrex::ParticleReal u_38;  //!< 8*(m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*m_ds*m_k/((nslice())*(nslice()))
         amrex::ParticleReal u_39;  //!< 2*(m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*((m_ds)*(m_ds))*m_k/((nslice())*(nslice())*(nslice()))
         amrex::ParticleReal u_40;  //!< -2*(m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*((m_ds)*(m_ds))*m_k/((nslice())*(nslice())*(nslice()))
         amrex::ParticleReal u_41;  //!< -(m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*m_ds/nslice()
-        amrex::ParticleReal u_42;  //!< -1.0/2.0*(m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*((m_ds)*(m_ds))/((nslice())*(nslice()))
+        amrex::ParticleReal u_42;  //!< -1.0_prt/2.0_prt*(m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*((m_ds)*(m_ds))/((nslice())*(nslice()))
         amrex::ParticleReal u_43;  //!< -(((m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt))*((m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)))*((m_ds)*(m_ds)*(m_ds))*m_k/((nslice())*(nslice())*(nslice()))
         amrex::ParticleReal u_44;  //!< (m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*m_ds/nslice()
-        amrex::ParticleReal u_45;  //!< (1.0/2.0)*(m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*((m_ds)*(m_ds))/((nslice())*(nslice()))
+        amrex::ParticleReal u_45;  //!< (1.0_prt/2.0_prt)*(m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*((m_ds)*(m_ds))/((nslice())*(nslice()))
         amrex::ParticleReal u_46;  //!< (m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*((m_ds)*(m_ds)*(m_ds))/((nslice())*(nslice())*(nslice()))
         amrex::ParticleReal u_47;  //!< -(m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*((m_ds)*(m_ds)*(m_ds))/((nslice())*(nslice())*(nslice()))
         amrex::ParticleReal u_48;  //!< -(m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)
@@ -101,23 +101,23 @@ namespace impactx::elements
         using namespace std;
 
         mixin::AdjointConstants<ChrQuadGPU> adjc;
-        amrex::ParticleReal const cse_0 = 1.0/(refpart.beta());
+        amrex::ParticleReal const cse_0 = 1.0_prt/(refpart.beta());
         amrex::ParticleReal const cse_1 = ((m_ds)*(m_ds));
-        amrex::ParticleReal const cse_2 = (1.0/((nslice())*(nslice())));
+        amrex::ParticleReal const cse_2 = (1.0_prt/((nslice())*(nslice())));
         amrex::ParticleReal const cse_3 = (m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*m_k;
         amrex::ParticleReal const cse_4 = cse_2*cse_3;
         amrex::ParticleReal const cse_5 = cse_1*cse_4;
-        amrex::ParticleReal const cse_6 = 1.0/(nslice());
+        amrex::ParticleReal const cse_6 = 1.0_prt/(nslice());
         amrex::ParticleReal const cse_7 = cse_6*m_ds;
         amrex::ParticleReal const cse_8 = 4*cse_7;
         amrex::ParticleReal const cse_9 = cse_3*cse_8;
         amrex::ParticleReal const cse_10 = cse_3*cse_7;
         amrex::ParticleReal const cse_11 = ((m_k)*(m_k));
         amrex::ParticleReal const cse_12 = (((m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt))*((m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)));
-        amrex::ParticleReal const cse_13 = (1.0/((nslice())*(nslice())*(nslice())));
+        amrex::ParticleReal const cse_13 = (1.0_prt/((nslice())*(nslice())*(nslice())));
         amrex::ParticleReal const cse_14 = cse_13*((m_ds)*(m_ds)*(m_ds));
         amrex::ParticleReal const cse_15 = cse_12*cse_14;
-        amrex::ParticleReal const cse_16 = (1.0/2.0)*cse_5;
+        amrex::ParticleReal const cse_16 = (1.0_prt/2.0_prt)*cse_5;
         amrex::ParticleReal const cse_17 = 2*cse_7;
         amrex::ParticleReal const cse_18 = 2*cse_3;
         amrex::ParticleReal const cse_19 = cse_14*cse_3;
@@ -130,7 +130,7 @@ namespace impactx::elements
         amrex::ParticleReal const cse_26 = cse_18*cse_24;
         amrex::ParticleReal const cse_27 = (m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*cse_7;
         amrex::ParticleReal const cse_28 = (m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*cse_1*cse_2;
-        amrex::ParticleReal const cse_29 = (1.0/2.0)*cse_28;
+        amrex::ParticleReal const cse_29 = (1.0_prt/2.0_prt)*cse_28;
         amrex::ParticleReal const cse_30 = (m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*cse_14;
         amrex::ParticleReal const cse_31 = 4*cse_28;
         amrex::ParticleReal const cse_32 = (m_unit == 1 ? 1.0_prt/refpart.rigidity_Tm() : 1.0_prt)*cse_17;
@@ -138,7 +138,7 @@ namespace impactx::elements
         adjc.u_1 = cse_5;
         adjc.u_2 = -cse_9;
         adjc.u_3 = cse_9;
-        adjc.u_4 = (1.0/8.0)*cse_0;
+        adjc.u_4 = (1.0_prt/8.0_prt)*cse_0;
         adjc.u_5 = -cse_10;
         adjc.u_6 = -cse_5;
         adjc.u_7 = cse_10;
@@ -231,7 +231,7 @@ namespace impactx::elements
         T_Real const gpt_out = gpt;
 
         // input-state cotangents J^T g_out, and parameter gradients (+=)
-        T_Real const cse_0 = 1.0/sqrt(adjc.u_0*pt + ((pt)*(pt)) + 1);
+        T_Real const cse_0 = 1.0_prt/sqrt(adjc.u_0*pt + ((pt)*(pt)) + 1);
         T_Real const fz_0 = adjc.u_1*cse_0;
         T_Real const fz_1 = adjc.u_6*cse_0;
         auto const f_0 = quad_functions(fz_0);
@@ -242,7 +242,7 @@ namespace impactx::elements
         T_Real const cse_4 = f_0.S*x;
         T_Real const cse_5 = cse_4*f_0.C;
         T_Real const cse_6 = adjc.u_0*pt + ((pt)*(pt)) + 1;
-        T_Real const cse_7 = 1.0/(cse_6);
+        T_Real const cse_7 = 1.0_prt/(cse_6);
         T_Real const cse_8 = adjc.u_4*(pt*refpart.beta() - 1);
         T_Real const cse_9 = cse_7*cse_8;
         T_Real const cse_10 = cse_9*gt_out;
@@ -252,13 +252,13 @@ namespace impactx::elements
         T_Real const cse_14 = f_1.S*y;
         T_Real const cse_15 = cse_14*f_1.C;
         T_Real const cse_16 = sqrt(cse_6);
-        T_Real const cse_17 = 1.0/(cse_16);
+        T_Real const cse_17 = 1.0_prt/(cse_16);
         T_Real const cse_18 = adjc.u_8*cse_17;
         T_Real const cse_19 = adjc.u_9*px;
         T_Real const cse_20 = 2*cse_16;
         T_Real const cse_21 = cse_20*x;
         T_Real const cse_22 = f_0.C*f_0.S;
-        T_Real const cse_23 = 1.0/((cse_6)*sqrt(cse_6));
+        T_Real const cse_23 = 1.0_prt/((cse_6)*sqrt(cse_6));
         T_Real const cse_24 = cse_23*cse_8;
         T_Real const cse_25 = cse_24*gt_out;
         T_Real const cse_26 = adjc.u_9*py;
@@ -266,7 +266,7 @@ namespace impactx::elements
         T_Real const cse_28 = f_1.C*f_1.S;
         T_Real const cse_29 = adjc.u_10 - pt;
         T_Real const cse_30 = adjc.u_12*f_0.S;
-        T_Real const cse_31 = (1.0/((cse_6)*(cse_6)));
+        T_Real const cse_31 = (1.0_prt/((cse_6)*(cse_6)));
         T_Real const cse_32 = f_0.dS*px;
         T_Real const cse_33 = adjc.u_8*cse_23;
         T_Real const cse_34 = f_0.S*px;
@@ -306,7 +306,7 @@ namespace impactx::elements
         T_Real const cse_68 = 8*cse_15*py;
         T_Real const cse_69 = 8*cse_5*px;
         T_Real const cse_70 = adjc.u_10*(cse_16 - 1) + pt;
-        T_Real const cse_71 = (1.0/8.0)*gt_out;
+        T_Real const cse_71 = (1.0_prt/8.0_prt)*gt_out;
         T_Real const cse_72 = cse_17*cse_71;
         T_Real const cse_73 = f_0.dS*x;
         T_Real const cse_74 = f_1.dS*y;

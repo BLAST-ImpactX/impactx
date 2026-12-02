@@ -37,9 +37,9 @@ namespace impactx::elements::mixin
         amrex::ParticleReal u_8;  //!< m_const1*((refpart.gamma())*(refpart.gamma()))
         amrex::ParticleReal u_9;  //!< 3/m_beta
         amrex::ParticleReal u_10;  //!< -m_ds/nslice()
-        amrex::ParticleReal u_11;  //!< 1.0/(m_beta)
+        amrex::ParticleReal u_11;  //!< 1.0_prt/(m_beta)
         amrex::ParticleReal u_12;  //!< -1/nslice()
-        amrex::ParticleReal u_13;  //!< 1.0/(nslice())
+        amrex::ParticleReal u_13;  //!< 1.0_prt/(nslice())
     };
 } // namespace impactx::elements::mixin
 
@@ -59,8 +59,8 @@ namespace impactx::elements
         using namespace std;
 
         mixin::AdjointConstants<ChrDriftGPU> adjc;
-        amrex::ParticleReal const cse_0 = 1.0/(m_beta);
-        amrex::ParticleReal const cse_1 = 1.0/(nslice());
+        amrex::ParticleReal const cse_0 = 1.0_prt/(m_beta);
+        amrex::ParticleReal const cse_1 = 1.0_prt/(nslice());
         amrex::ParticleReal const cse_2 = cse_1*m_ds;
         amrex::ParticleReal const cse_3 = ((m_beta)*(m_beta));
         amrex::ParticleReal const cse_4 = ((refpart.gamma())*(refpart.gamma()));
@@ -124,10 +124,10 @@ namespace impactx::elements
         // input-state cotangents J^T g_out, and parameter gradients (+=)
         T_Real const cse_0 = ((pt)*(pt));
         T_Real const cse_1 = adjc.u_0*pt + cse_0 + 1;
-        T_Real const cse_2 = 1.0/sqrt(cse_1);
+        T_Real const cse_2 = 1.0_prt/sqrt(cse_1);
         T_Real const cse_3 = adjc.u_1*cse_2;
         T_Real const cse_4 = m_beta*pt - 1;
-        T_Real const cse_5 = 1.0/((cse_1)*sqrt(cse_1));
+        T_Real const cse_5 = 1.0_prt/((cse_1)*sqrt(cse_1));
         T_Real const cse_6 = cse_5*gt_out;
         T_Real const cse_7 = adjc.u_2*cse_4*cse_6;
         T_Real const cse_8 = adjc.u_5*(adjc.u_3*(2*cse_0 + ((px)*(px)) + ((py)*(py))) + adjc.u_4*pt + 2) - 2;

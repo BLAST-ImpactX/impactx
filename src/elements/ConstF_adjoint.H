@@ -52,12 +52,12 @@ namespace impactx::elements::mixin
         amrex::ParticleReal u_21;  //!< 2*((m_ds)*(m_ds))*m_kx*abs(m_kx)*quad_dsinc(((m_ds)*(m_ds))*m_kx*abs(m_kx)/((nslice())*(nslice())))/((nslice())*(nslice())*(nslice()))
         amrex::ParticleReal u_22;  //!< quad_sinc(((m_ds)*(m_ds))*m_ky*abs(m_ky)/((nslice())*(nslice())))/nslice()
         amrex::ParticleReal u_23;  //!< 2*((m_ds)*(m_ds))*m_ky*abs(m_ky)*quad_dsinc(((m_ds)*(m_ds))*m_ky*abs(m_ky)/((nslice())*(nslice())))/((nslice())*(nslice())*(nslice()))
-        amrex::ParticleReal u_24;  //!< -1.0/2.0*(((m_ds)*(m_ds))*m_kx*(((m_kx) > 0) - ((m_kx) < 0))/((nslice())*(nslice())) + ((m_ds)*(m_ds))*abs(m_kx)/((nslice())*(nslice())))*quad_sinc(((m_ds)*(m_ds))*m_kx*abs(m_kx)/((nslice())*(nslice())))
+        amrex::ParticleReal u_24;  //!< -1.0_prt/2.0_prt*(((m_ds)*(m_ds))*m_kx*(((m_kx) > 0) - ((m_kx) < 0))/((nslice())*(nslice())) + ((m_ds)*(m_ds))*abs(m_kx)/((nslice())*(nslice())))*quad_sinc(((m_ds)*(m_ds))*m_kx*abs(m_kx)/((nslice())*(nslice())))
         amrex::ParticleReal u_25;  //!< -m_ds*abs(m_kx)*quad_sinc(((m_ds)*(m_ds))*m_kx*abs(m_kx)/((nslice())*(nslice())))/nslice()
         amrex::ParticleReal u_26;  //!< -m_ds*m_kx*quad_sinc(((m_ds)*(m_ds))*m_kx*abs(m_kx)/((nslice())*(nslice())))*(((m_kx) > 0) - ((m_kx) < 0))/nslice()
         amrex::ParticleReal u_27;  //!< -m_ds*m_kx*(((m_ds)*(m_ds))*m_kx*(((m_kx) > 0) - ((m_kx) < 0))/((nslice())*(nslice())) + ((m_ds)*(m_ds))*abs(m_kx)/((nslice())*(nslice())))*abs(m_kx)*quad_dsinc(((m_ds)*(m_ds))*m_kx*abs(m_kx)/((nslice())*(nslice())))/nslice()
         amrex::ParticleReal u_28;  //!< m_ds*(((m_ds)*(m_ds))*m_kx*(((m_kx) > 0) - ((m_kx) < 0))/((nslice())*(nslice())) + ((m_ds)*(m_ds))*abs(m_kx)/((nslice())*(nslice())))*quad_dsinc(((m_ds)*(m_ds))*m_kx*abs(m_kx)/((nslice())*(nslice())))/nslice()
-        amrex::ParticleReal u_29;  //!< -1.0/2.0*(((m_ds)*(m_ds))*m_ky*(((m_ky) > 0) - ((m_ky) < 0))/((nslice())*(nslice())) + ((m_ds)*(m_ds))*abs(m_ky)/((nslice())*(nslice())))*quad_sinc(((m_ds)*(m_ds))*m_ky*abs(m_ky)/((nslice())*(nslice())))
+        amrex::ParticleReal u_29;  //!< -1.0_prt/2.0_prt*(((m_ds)*(m_ds))*m_ky*(((m_ky) > 0) - ((m_ky) < 0))/((nslice())*(nslice())) + ((m_ds)*(m_ds))*abs(m_ky)/((nslice())*(nslice())))*quad_sinc(((m_ds)*(m_ds))*m_ky*abs(m_ky)/((nslice())*(nslice())))
         amrex::ParticleReal u_30;  //!< -m_ds*abs(m_ky)*quad_sinc(((m_ds)*(m_ds))*m_ky*abs(m_ky)/((nslice())*(nslice())))/nslice()
         amrex::ParticleReal u_31;  //!< -m_ds*m_ky*quad_sinc(((m_ds)*(m_ds))*m_ky*abs(m_ky)/((nslice())*(nslice())))*(((m_ky) > 0) - ((m_ky) < 0))/nslice()
         amrex::ParticleReal u_32;  //!< -m_ds*m_ky*(((m_ds)*(m_ds))*m_ky*(((m_ky) > 0) - ((m_ky) < 0))/((nslice())*(nslice())) + ((m_ds)*(m_ds))*abs(m_ky)/((nslice())*(nslice())))*abs(m_ky)*quad_dsinc(((m_ds)*(m_ds))*m_ky*abs(m_ky)/((nslice())*(nslice())))/nslice()
@@ -92,7 +92,7 @@ namespace impactx::elements
         auto const f_0 = quad_functions(fz_0);
         auto const f_1 = quad_functions(fz_1);
         auto const f_2 = quad_functions(fz_2);
-        amrex::ParticleReal const cse_1 = 1.0/(nslice());
+        amrex::ParticleReal const cse_1 = 1.0_prt/(nslice());
         amrex::ParticleReal const cse_2 = cse_1*f_1.S;
         amrex::ParticleReal const cse_3 = cse_2*m_ds;
         amrex::ParticleReal const cse_4 = abs(m_kx);
@@ -105,11 +105,11 @@ namespace impactx::elements
         amrex::ParticleReal const cse_11 = cse_1*f_0.S;
         amrex::ParticleReal const cse_12 = (refpart.pt*refpart.pt - 1.0_prt)*cse_11;
         amrex::ParticleReal const cse_13 = cse_10*cse_12;
-        amrex::ParticleReal const cse_14 = 1.0/((refpart.pt*refpart.pt - 1.0_prt));
+        amrex::ParticleReal const cse_14 = 1.0_prt/((refpart.pt*refpart.pt - 1.0_prt));
         amrex::ParticleReal const cse_15 = cse_11*cse_14;
-        amrex::ParticleReal const cse_16 = (1.0/((nslice())*(nslice())));
+        amrex::ParticleReal const cse_16 = (1.0_prt/((nslice())*(nslice())));
         amrex::ParticleReal const cse_17 = cse_16*f_0.S;
-        amrex::ParticleReal const cse_18 = (1.0/((nslice())*(nslice())*(nslice())));
+        amrex::ParticleReal const cse_18 = (1.0_prt/((nslice())*(nslice())*(nslice())));
         amrex::ParticleReal const cse_19 = ((m_ds)*(m_ds));
         amrex::ParticleReal const cse_20 = 2*cse_18*cse_19;
         amrex::ParticleReal const cse_21 = cse_20*f_0.dS;
@@ -118,7 +118,7 @@ namespace impactx::elements
         amrex::ParticleReal const cse_24 = cse_20*f_2.dS;
         amrex::ParticleReal const cse_25 = m_kx*(((m_kx) > 0) - ((m_kx) < 0));
         amrex::ParticleReal const cse_26 = cse_25 + cse_4;
-        amrex::ParticleReal const cse_27 = (1.0/2.0)*cse_16*cse_19;
+        amrex::ParticleReal const cse_27 = (1.0_prt/2.0_prt)*cse_16*cse_19;
         amrex::ParticleReal const cse_28 = cse_18*((m_ds)*(m_ds)*(m_ds));
         amrex::ParticleReal const cse_29 = cse_26*cse_28*f_1.dS;
         amrex::ParticleReal const cse_30 = m_ky*(((m_ky) > 0) - ((m_ky) < 0));

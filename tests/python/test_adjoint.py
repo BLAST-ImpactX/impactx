@@ -200,41 +200,60 @@ def test_drift_nslice_gradcheck():
         sim.finalize()
 
 
-def test_sbend_gradcheck():
-    """gradcheck of a sector bend w.r.t. beam state, ds and bend radius rc."""
+@pytest.mark.parametrize("rc", [2.0, -2.0, 0.0], ids=["bend", "reverse", "straight"])
+def test_sbend_gradcheck(rc):
+    """gradcheck of a sector bend w.r.t. beam state, ds and curvature -- incl. straight.
+
+    The map is written with the half-angle focusing functions of the bend angle
+    curvature*ds, which are analytic in the curvature, so the gradient is smooth
+    through the straight element (curvature 0).
+    """
     from impactx import autograd as ixad
 
-    sim = _make_sim([elements.Sbend(ds=0.5, rc=2.0, nslice=1, name="b")])
+    sim = _make_sim([elements.Sbend(ds=0.5, rc=rc, nslice=1, name="b")])
     try:
         x, y, t, px, py, pt = ixad.beam_state(sim, requires_grad=True)
         ds = ixad.lattice_param(sim, 0, "ds", requires_grad=True)
-        rc = ixad.lattice_param(sim, 0, "rc", requires_grad=True)
+        h = ixad.lattice_param(sim, 0, "curvature", requires_grad=True)
 
-        def f(x, y, t, px, py, pt, ds, rc):
+        def f(x, y, t, px, py, pt, ds, h):
             out = ixad.track(
-                sim, x, y, t, px, py, pt, params={(0, "ds"): ds, (0, "rc"): rc}
+                sim, x, y, t, px, py, pt, params={(0, "ds"): ds, (0, "curvature"): h}
             )
             return torch.stack([(o**2).sum() for o in out]).sum()
 
         assert torch.autograd.gradcheck(
-            f, (x, y, t, px, py, pt, ds, rc), eps=1e-6, atol=1e-6, rtol=1e-3
+            f, (x, y, t, px, py, pt, ds, h), eps=1e-6, atol=1e-6, rtol=1e-3
         )
     finally:
         sim.finalize()
 
 
-def test_sbend_rc_property():
-    """Sbend.rc is the settable, signed parameter; signed_rc(ref) the orbit radius."""
-    sim = _make_sim([elements.Sbend(ds=1.0, rc=-3.0, nslice=1, name="b")])
+def test_sbend_rc_and_curvature_properties():
+    """Sbend.rc and Sbend.curvature = 1/rc are settable; 0 is straight for both."""
+    sim = _make_sim([elements.Sbend(ds=1.0, rc=-4.0, nslice=1, name="b")])
     try:
         bend = sim.lattice[0]
         ref = sim.beam.ref
-        assert bend.rc == -3.0
-        assert bend.signed_rc(ref) == -3.0
+        assert bend.rc == -4.0
+        assert bend.curvature == -0.25
+        assert bend.signed_rc(ref) == -4.0
 
         bend.rc = 2.5
         assert sim.lattice[0].rc == 2.5
+        assert bend.curvature == pytest.approx(0.4)
         assert bend.signed_rc(ref) == 2.5
+
+        bend.curvature = 0.5
+        assert bend.rc == 2.0
+        assert bend.to_dict()["rc"] == 2.0
+
+        # straight: rc = 0 and curvature = 0
+        bend.rc = 0.0
+        assert bend.curvature == 0.0
+        bend.curvature = 0.0
+        assert bend.rc == 0.0
+        assert bend.signed_rc(ref) == 0.0
 
         with pytest.raises(TypeError):
             bend.signed_rc()
@@ -243,7 +262,7 @@ def test_sbend_rc_property():
 
 
 def test_arc_cell_gradcheck():
-    """End-to-end gradcheck of a drift-bend-drift arc cell w.r.t. state and rc."""
+    """End-to-end gradcheck of a drift-bend-drift arc cell w.r.t. state and curvature."""
     from impactx import autograd as ixad
 
     sim = _make_sim(
@@ -255,14 +274,14 @@ def test_arc_cell_gradcheck():
     )
     try:
         x, y, t, px, py, pt = ixad.beam_state(sim, requires_grad=True)
-        rc = ixad.lattice_param(sim, 1, "rc", requires_grad=True)
+        h = ixad.lattice_param(sim, 1, "curvature", requires_grad=True)
 
-        def f(x, y, t, px, py, pt, rc):
-            out = ixad.track(sim, x, y, t, px, py, pt, params={(1, "rc"): rc})
+        def f(x, y, t, px, py, pt, h):
+            out = ixad.track(sim, x, y, t, px, py, pt, params={(1, "curvature"): h})
             return torch.stack([(o**2).sum() for o in out]).sum()
 
         assert torch.autograd.gradcheck(
-            f, (x, y, t, px, py, pt, rc), eps=1e-6, atol=1e-6, rtol=1e-3
+            f, (x, y, t, px, py, pt, h), eps=1e-6, atol=1e-6, rtol=1e-3
         )
     finally:
         sim.finalize()
@@ -447,14 +466,14 @@ def test_repeated_backward_restores_reference_particle():
     try:
         ref_entrance = _ref_values(sim.beam.ref)
         state = ixad.beam_state(sim, requires_grad=True)
-        rc = ixad.lattice_param(sim, 1, "rc", requires_grad=True)
-        out = ixad.track(sim, *state, params={(1, "rc"): rc})
+        h = ixad.lattice_param(sim, 1, "curvature", requires_grad=True)
+        out = ixad.track(sim, *state, params={(1, "curvature"): h})
         ref_exit = _ref_values(sim.beam.ref)
         # the bend moves the reference particle: a stale restore is detectable
         assert not np.allclose(ref_entrance, ref_exit)
 
         loss = torch.stack([(o**2).sum() for o in out]).sum()
-        inputs = (*state, rc)
+        inputs = (*state, h)
         grads = []
         for _ in range(2):
             grads.append(torch.autograd.grad(loss, inputs, retain_graph=True))
@@ -654,7 +673,7 @@ _MANY_PARTICLE_CASES = {
     "ExactDrift": (lambda: elements.ExactDrift(ds=0.5, nslice=2, name="e"), ["ds"]),
     "Sbend": (
         lambda: elements.Sbend(ds=1.0, rc=-3.0, nslice=2, name="e"),
-        ["ds", "rc"],
+        ["ds", "curvature"],
     ),
     "Quad": (lambda: elements.Quad(ds=0.3, k=1.7, nslice=2, name="e"), ["ds", "k"]),
     "ChrQuad": (
@@ -852,6 +871,10 @@ _PARITY_CASES = (
         ("ChrDrift", {"ds": 0.7}),
         ("ExactDrift", {"ds": 0.7}),
         ("Sbend", {"ds": 0.5, "rc": 3.0}),
+        ("Sbend", {"ds": 0.5, "rc": -3.0}),
+        ("Sbend", {"ds": 0.5, "rc": 0.0}),
+        # bend angle 5e-5: the series range of the half-angle functions
+        ("Sbend", {"ds": 0.5, "rc": 1.0e4}),
     ]
     + [
         (name, {"ds": 0.3, "k": k})

@@ -196,55 +196,6 @@ EXACTDRIFT = ElementMap(
 
 
 # ---------------------------------------------------------------------------
-# Sbend  (mirrors src/elements/Sbend.H operator() + compute_constants, bend branch)
-# ---------------------------------------------------------------------------
-#
-# Ideal sector bend: a linear map with cached matrix elements R_ij that depend on
-# the bend radius rc and slice length via the bend angle theta = slice_ds / rc.
-# Energy (pt) is unchanged. The forward push is left untouched; here we restate
-# the rc != 0 (real bend) branch so SymPy can differentiate w.r.t. rc and ds. The
-# state VJP is just R^T; the parameter VJP differentiates cos/sin(theta). 1/beta
-# (ibet) is recomputed from the reference particle in the generated kernel.
-
-_RC = sp.Symbol("rc", real=True)
-_IBET = sp.Symbol("ibet", positive=True)
-
-
-def _sbend_forward() -> dict[str, sp.Expr]:
-    slice_ds = _DS / NSLICE
-    theta = slice_ds / _RC
-    ct = sp.cos(theta)
-    st = sp.sin(theta)
-    return {
-        "x": ct * X + _RC * st * PX - _RC * _IBET * (1 - ct) * PT,
-        "px": -(st / _RC) * X + ct * PX - st * _IBET * PT,
-        "y": Y + slice_ds * PY,
-        "t": st * _IBET * X
-        + _RC * _IBET * (1 - ct) * PX
-        + T
-        + (-slice_ds + _RC * st * _IBET**2) * PT,
-        "py": PY,
-        "pt": PT,
-    }
-
-
-SBEND = ElementMap(
-    name="Sbend",
-    params=[("ds", _DS), ("rc", _RC)],
-    const_syms=[_IBET],
-    cxx_bindings={
-        "ds": "m_ds",
-        "rc": "m_rc",
-        "ibet": "(1.0_prt/refpart.beta())",
-        "nslice": "nslice()",
-    },
-    forward=_sbend_forward,
-    spin=None,  # Sbend spin VJP is deferred
-    mirrors="src/elements/Sbend.H operator() (ideal sector bend, rc != 0 branch)",
-)
-
-
-# ---------------------------------------------------------------------------
 # Focusing functions (mirror src/elements/mixin/quad_functions.H)
 # ---------------------------------------------------------------------------
 #
@@ -299,6 +250,63 @@ QUAD_FUNCTIONS = FunctionFamily(
 
 #: all function families the generator groups and rewrites
 FUNCTION_FAMILIES: list[FunctionFamily] = [QUAD_FUNCTIONS]
+
+
+# ---------------------------------------------------------------------------
+# Sbend  (mirrors src/elements/Sbend.H compute_constants() and operator())
+# ---------------------------------------------------------------------------
+#
+# Ideal sector bend: a linear map whose matrix elements compute_constants() caches.
+# The element stores the signed curvature h = 1/rc (0: straight), so the bend angle
+# theta = h*s and all matrix elements are entire functions of h, written with the
+# focusing functions of the half angle, (theta/2)^2 = z/4. Energy (pt) is unchanged.
+
+_CURVATURE = sp.Symbol("curvature", real=True)
+_IBET = sp.Symbol("ibet", positive=True)
+
+
+def _sbend_forward() -> dict[str, sp.Expr]:
+    s = _DS / NSLICE
+    h = _CURVATURE
+    theta = h * s
+    half_c, half_s = quad_cosc(theta**2 / 4), quad_sinc(theta**2 / 4)
+    sinc = half_s * half_c  # sin(theta)/theta
+    vers = half_s**2 / 2  # (1 - cos(theta))/theta^2
+
+    r11 = 1 - theta**2 * vers
+    r12 = s * sinc
+    r16 = -_IBET * h * s**2 * vers
+    r21 = -h * theta * sinc
+    r26 = -_IBET * theta * sinc
+    r34 = s
+    r56 = s * (_IBETAGAM2 * sinc + (sinc - 1))
+    return {
+        "x": r11 * X + r12 * PX + r16 * PT,
+        "px": r21 * X + r11 * PX + r26 * PT,
+        "y": Y + r34 * PY,
+        "t": -r26 * X - r16 * PX + T + r56 * PT,
+        "py": PY,
+        "pt": PT,
+    }
+
+
+SBEND = ElementMap(
+    name="Sbend",
+    params=[("ds", _DS), ("curvature", _CURVATURE)],
+    const_syms=[_IBET, _IBETAGAM2],
+    cxx_bindings={
+        "ds": "m_ds",
+        "curvature": "m_curvature",
+        "ibet": "(1.0_prt/refpart.beta())",
+        "ibetagam2": "(1.0_prt/(refpart.beta_gamma()*refpart.beta_gamma()))",
+        "nslice": "nslice()",
+    },
+    forward=_sbend_forward,
+    spin=None,  # Sbend spin VJP is deferred
+    extra_includes=["mixin/quad_functions.H"],
+    mirrors="src/elements/Sbend.H compute_constants() + operator() "
+    "(ideal sector bend; half-angle functions of the curvature)",
+)
 
 
 # ---------------------------------------------------------------------------

@@ -2541,7 +2541,7 @@ void init_elements(py::module& m)
              [](Sbend const & sbend) {
                  return element_name(
                      sbend,
-                     std::make_pair("rc", sbend.m_rc)
+                     std::make_pair("rc", Sbend::inverse_or_zero(sbend.m_curvature))
                  );
              }
         )
@@ -2549,7 +2549,7 @@ void init_elements(py::module& m)
             [](Sbend const & sbend) {
                 return element_dict(
                     sbend,
-                    std::make_pair("rc", sbend.m_rc)
+                    std::make_pair("rc", Sbend::inverse_or_zero(sbend.m_curvature))
                 );
             }
         )
@@ -2577,9 +2577,18 @@ void init_elements(py::module& m)
              "An ideal sector bend."
         )
         .def_property("rc",
-            [](Sbend & sbend) { return sbend.m_rc; },
-            [](Sbend & sbend, amrex::ParticleReal rc) { sbend.m_rc = rc; },
-            "Signed radius of curvature in m; the sign is the bend direction"
+            [](Sbend & sbend) { return Sbend::inverse_or_zero(sbend.m_curvature); },
+            [](Sbend & sbend, amrex::ParticleReal rc) {
+                sbend.m_curvature = Sbend::inverse_or_zero(rc);
+            },
+            "Signed radius of curvature in m; the sign is the bend direction, 0 is straight"
+        )
+        .def_property("curvature",
+            [](Sbend & sbend) { return sbend.m_curvature; },
+            [](Sbend & sbend, amrex::ParticleReal curvature) {
+                sbend.m_curvature = curvature;
+            },
+            "Signed curvature 1/rc in 1/m; the sign is the bend direction, 0 is straight"
         )
         .def("signed_rc", &Sbend::rc,
             py::arg("ref"),

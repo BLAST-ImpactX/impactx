@@ -19,6 +19,7 @@
 #include "mixin/thick.H"
 #include "mixin/nofinalize.H"
 #include "mixin/lineartransport.H"
+#include "mixin/quad_functions.H"
 #include "mixin/spintransport.H"
 #include "mixin/synchrotronradiation.H"
 
@@ -54,7 +55,8 @@ namespace impactx::elements
         /** An ideal sector bend
          *
          * @param ds Segment length in m.
-         * @param rc Radius of curvature in m.
+         * @param rc Signed radius of curvature in m; 0 is a straight element.
+         *           The element stores the signed curvature 1/rc (0 when straight).
          * @param dx horizontal translation error in m
          * @param dy vertical translation error in m
          * @param rotation_degree rotation error in the transverse plane [degrees]
@@ -75,19 +77,32 @@ namespace impactx::elements
         : Thick(ds, nslice),
           Alignment(dx, dy, rotation_degree),
           PipeAperture(aperture_x, aperture_y),
-          m_rc(rc)
+          m_curvature(inverse_or_zero(rc))
         {
         }
 
+        /** 1/x, and 0 for x = 0
+         *
+         * Converts between the signed radius of curvature rc and the signed curvature
+         * 1/rc, in either direction: a straight element has rc = 0 and curvature 0.
+         */
+        AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+        static amrex::ParticleReal
+        inverse_or_zero (amrex::ParticleReal x)
+        {
+            using namespace amrex::literals; // for _rt and _prt
+
+            return x == 0_prt ? 0_prt : 1_prt / x;
+        }
+
+        /** Signed radius of curvature of the reference orbit in m, 0 if straight */
         AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
         amrex::ParticleReal
         rc ([[maybe_unused]] RefPart const & refpart) const
         {
-            using namespace amrex::literals; // for _rt and _prt
-
             // TODO: as in ExactSbend
             // return m_B != 0_prt ? refpart.rigidity_Tm() / m_B : m_ds / m_phi;
-            return m_rc;
+            return inverse_or_zero(m_curvature);
         }
 
         /** Reverse the element (negate ds) */
@@ -117,22 +132,30 @@ namespace impactx::elements
             amrex::ParticleReal const ibet = 1.0_prt / refpart.beta();
             amrex::ParticleReal const ibetagam2 = 1_prt / powi<2>(refpart.beta_gamma());
 
-            // compute intermediate constants (curvature, bend angle, trigonometry)
-            amrex::ParticleReal const h = (m_rc == 0_prt) ? 0_prt : 1_prt/m_rc;
+            // bend angle of the slice, from the signed curvature h (0: straight)
+            amrex::ParticleReal const h = m_curvature;
             amrex::ParticleReal const theta = h * slice_ds;
-            auto const [sin_theta, cos_theta] = amrex::Math::sincos(theta);
 
-            // nonvanishing linear matrix elements (if h = 0, this is equivalent to a drift)
-            m_R11 = (h == 0_prt) ? 1_prt : cos_theta;
-            m_R12 = (h == 0_prt) ? slice_ds : m_rc * sin_theta;
-            m_R16 = (h == 0_prt) ? 0_prt : -m_rc * ibet * (1_prt - cos_theta);
-            m_R21 = (h == 0_prt) ? 0_prt :-sin_theta * h;
+            // Focusing functions of the half angle (see quad_functions): with
+            // z = theta^2, C(z/4) = cos(theta/2) and S(z/4) = sin(theta/2)/(theta/2).
+            // They give sinc = sin(theta)/theta and vers = (1 - cos(theta))/theta^2,
+            // which are smooth through the straight element (theta = 0).
+            auto const half = quad_functions(powi<2>(theta) / 4_prt);
+            amrex::ParticleReal const sinc = half.S * half.C;
+            amrex::ParticleReal const vers = powi<2>(half.S) / 2_prt;
+
+            // nonvanishing linear matrix elements (h = 0 is a drift)
+            m_R11 = 1_prt - powi<2>(theta) * vers;
+            m_R12 = slice_ds * sinc;
+            m_R16 = -ibet * h * powi<2>(slice_ds) * vers;
+            m_R21 = -h * theta * sinc;
             // m_R22 = m_R11
-            m_R26 = (h == 0_prt) ? 0_prt : -sin_theta * ibet;
-            m_R34 = (h == 0_prt) ? slice_ds : m_rc * theta;
+            m_R26 = -ibet * theta * sinc;
+            m_R34 = slice_ds;
             // m_R51 = -m_R26
             // m_R52 = -m_R16
-            m_R56 = (h == 0_prt) ? slice_ds * ibetagam2 : m_rc * (-theta + sin_theta * ibet * ibet);
+            // ibet^2 * sinc - 1, without the cancellation of ibet^2 - 1
+            m_R56 = slice_ds * (ibetagam2 * sinc + (sinc - 1_prt));
 
             // access reference particle values for spin calculation
             amrex::ParticleReal G = refpart.gyromagnetic_anomaly;
@@ -149,9 +172,9 @@ namespace impactx::elements
 
             // elements of the spin-orbit coupling matrix
             m_A14 = (gamma - 1_prt)/gamma * (1_prt - cos_Gtheta);
-            m_A21 = -gyro_const * h * sin_theta;
-            m_A22 = -gyro_const * (1_prt - cos_theta);
-            m_A26 = -gyro_const * ibet * sin_theta + G * beta * gamma * theta;
+            m_A21 = -gyro_const * h * theta * sinc;
+            m_A22 = -gyro_const * powi<2>(theta) * vers;
+            m_A26 = -gyro_const * ibet * theta * sinc + G * beta * gamma * theta;
             m_A34 = (gamma - 1_prt)/gamma * sin_Gtheta;
 
         }
@@ -252,36 +275,29 @@ namespace impactx::elements
             // length of the current slice
             amrex::ParticleReal const slice_ds = m_ds / nslice();
 
-            // treat the special case of zero field (drift)
-            if (m_rc == 0.0_prt) {
-               // advance position and momentum (drift)
-               amrex::ParticleReal const step = slice_ds /std::sqrt(powi<2>(pt)-1.0_prt);
-               refpart.x = x + step*px;
-               refpart.y = y + step*py;
-               refpart.z = z + step*pz;
-               refpart.t = t - step*pt;
+            // bend angle of the slice and its half-angle functions, see compute_constants
+            amrex::ParticleReal const theta = m_curvature * slice_ds;
+            auto const half = quad_functions(powi<2>(theta) / 4_prt);
+            amrex::ParticleReal const sinc = half.S * half.C;
+            amrex::ParticleReal const vers = powi<2>(half.S) / 2_prt;
+            amrex::ParticleReal const sin_theta = theta * sinc;
+            amrex::ParticleReal const one_minus_cos = powi<2>(theta) * vers;
 
-            } else {
+            // path length per unit momentum (the drift step if straight)
+            amrex::ParticleReal const step = slice_ds / std::sqrt(powi<2>(pt) - 1.0_prt);
 
-               // assign intermediate parameter
-               amrex::ParticleReal const theta = slice_ds/m_rc;
-               amrex::ParticleReal const B = std::sqrt(powi<2>(pt)-1.0_prt)/m_rc;
+            // advance position and momentum (bend; a drift if straight)
+            refpart.px = px - px*one_minus_cos - pz*sin_theta;
+            refpart.py = py;
+            refpart.pz = pz - pz*one_minus_cos + px*sin_theta;
+            refpart.pt = pt;
 
-               // calculate expensive terms once
-               auto const [sin_theta, cos_theta] = amrex::Math::sincos(theta);
-
-               // advance position and momentum (bend)
-               refpart.px = px*cos_theta - pz*sin_theta;
-               refpart.py = py;
-               refpart.pz = pz*cos_theta + px*sin_theta;
-               refpart.pt = pt;
-
-               refpart.x = x + (refpart.pz - pz)/B;
-               refpart.y = y + (theta/B)*py;
-               refpart.z = z - (refpart.px - px)/B;
-               refpart.t = t - (theta/B)*pt;
-
-            }
+            // the position changes by sin(theta)/h and (1 - cos(theta))/h times the
+            // momenta over p; with step = slice_ds/p, these are step*sinc and step*theta*vers
+            refpart.x = x + step * (px*sinc - pz*theta*vers);
+            refpart.y = y + step * py;
+            refpart.z = z + step * (pz*sinc + px*theta*vers);
+            refpart.t = t - step * pt;
 
             // advance integrated path length
             refpart.s = s + slice_ds;
@@ -313,31 +329,25 @@ namespace impactx::elements
             // initialize linear map matrix elements
             Map6x6 R = Map6x6::Identity();
 
-            // treat the special case of zero field
-            if (m_rc==0.0_prt) {
-               R(1,2) = slice_ds;
-               R(3,4) = slice_ds;
-               R(5,6) = slice_ds / betgam2;
+            // bend angle of the slice and its half-angle functions, see compute_constants
+            amrex::ParticleReal const h = m_curvature;
+            amrex::ParticleReal const theta = h * slice_ds;
+            auto const half = quad_functions(powi<2>(theta) / 4_prt);
+            amrex::ParticleReal const sinc = half.S * half.C;
+            amrex::ParticleReal const vers = powi<2>(half.S) / 2_prt;
 
-            } else {
-
-               // calculate expensive terms once
-               amrex::ParticleReal const theta = slice_ds/m_rc;
-               auto const [sin_theta, cos_theta] = amrex::Math::sincos(theta);
-
-               // assign linear map matrix elements
-               R(1,1) = cos_theta;
-               R(1,2) = m_rc*sin_theta;
-               R(1,6) = - (m_rc/bet)*(1.0_prt - cos_theta);
-               R(2,1) = -sin_theta/m_rc;
-               R(2,2) = cos_theta;
-               R(2,6) = - sin_theta/bet;
-               R(3,4) = m_rc*theta;
-               R(5,1) = sin_theta/bet;
-               R(5,2) = m_rc/bet*(1.0_prt - cos_theta);
-               R(5,6) = m_rc*(-theta+sin_theta/(bet*bet));
-
-            }
+            // assign linear map matrix elements (h = 0 is a drift)
+            R(1,1) = 1.0_prt - powi<2>(theta) * vers;
+            R(1,2) = slice_ds * sinc;
+            R(1,6) = -(h / bet) * powi<2>(slice_ds) * vers;
+            R(2,1) = -h * theta * sinc;
+            R(2,2) = R(1,1);
+            R(2,6) = -theta * sinc / bet;
+            R(3,4) = slice_ds;
+            R(5,1) = theta * sinc / bet;
+            R(5,2) = (h / bet) * powi<2>(slice_ds) * vers;
+            // 1/bet^2 * sinc - 1, without the cancellation of 1/bet^2 - 1
+            R(5,6) = slice_ds * (sinc / betgam2 + (sinc - 1.0_prt));
 
             // apply the transverse rotation (roll) alignment error
             return rotate_aligned_map(R);
@@ -400,11 +410,11 @@ namespace impactx::elements
             (*this)(x, y, t, px, py, pt, idcpu, refpart);
         }
 
-        amrex::ParticleReal m_rc; //! bend radius in m
+        amrex::ParticleReal m_curvature; //! signed curvature 1/rc in 1/m (0: straight)
 
 #ifdef ImpactX_ADJOINT
         /** Differentiable float parameters, in grad_* order (autograd glue). */
-        static constexpr std::array<char const *, 2> adjoint_param_names = {"ds", "rc"};
+        static constexpr std::array<char const *, 2> adjoint_param_names = {"ds", "curvature"};
         IMPACTX_DECLARE_ADJOINT_MEMBERS(SbendGPU)
 #endif // ImpactX_ADJOINT
 

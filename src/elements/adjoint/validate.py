@@ -58,7 +58,7 @@ _DEFAULTS = {
     "ibetagam2": 1.0 / (_BETA * _GAMMA) ** 2,
     "ds": 0.25,
     "k": 1.7,
-    "rc": 2.0,
+    "curvature": 0.5,
     # ConstF focusing frequencies: kx > 0 (focus), ky < 0 (defocus), kt >= 0
     # exercise both the cos/sin and cosh/sinh branches of the entire functions
     "kx": 0.7,

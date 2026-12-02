@@ -6,9 +6,10 @@ finite-difference of the same symbolic forward map, on a handful of random
 states and random output-cotangents. This catches algebra mistakes in the
 hand-derived ``forward_maps.py`` derivative logic before any C++ is generated.
 
-It does not compare the symbolic map with the *compiled* C++ ``operator()``: the
-``gradcheck`` tests in ``tests/python/test_adjoint.py`` compare the generated VJPs with
-finite differences of the compiled push instead (see ``forward_maps.py``).
+It does not compare the symbolic map with the *compiled* C++ push:
+``test_forward_map_parity`` in ``tests/python/test_adjoint.py`` does, and the
+``gradcheck`` tests there compare the generated VJPs with finite differences of the
+compiled push (see ``forward_maps.py``).
 """
 
 from __future__ import annotations

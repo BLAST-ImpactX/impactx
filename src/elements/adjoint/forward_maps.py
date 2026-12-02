@@ -6,14 +6,15 @@ Each entry restates an element's per-particle phase-space map symbolically,
 The adjoint generator (``generate_adjoints.py``) differentiates these to produce
 the per-element VJP kernels in ``src/elements/<Name>_adjoint.H``.
 
-IMPORTANT: these maps are a hand-maintained mirror of the C++ pushers. Two checks
+IMPORTANT: these maps are a hand-maintained mirror of the C++ pushers. Three checks
 cover them: (1) ``validate.py`` compares the symbolic VJP with central finite
 differences of the symbolic forward map, which checks the differentiation but not
-the map itself; (2) the ``gradcheck`` tests in ``tests/python/test_adjoint.py``
-compare the generated VJPs with finite differences of the compiled C++ push, at the
-sampled beam states and parameters. A map whose Jacobian differs from the C++ one
-fails (2). No check compares the values of the symbolic and C++ maps directly. The
-comment above every map names the ``<Name>.H`` code it mirrors.
+the map itself; (2) ``test_forward_map_parity`` in ``tests/python/test_adjoint.py``
+compares the values of each map (40 digits) and of the compiled C++ push on the same
+particles, within a few eps; (3) the ``gradcheck`` tests there compare the generated
+VJPs with finite differences of the compiled C++ push, at the sampled beam states and
+parameters. A new element needs a case in (2). The comment above every map names the
+``<Name>.H`` code it mirrors.
 
 Conventions
 -----------
@@ -25,7 +26,7 @@ Conventions
   cached C++ members via ``cxx_bindings``.
 * Only the forward map is needed: the backward pass recovers the primal with the
   element's own C++ inverse push (``reverse()`` + ``push``), so the maps here only
-  have to agree with the C++ forward, which the gradient checks verify.
+  have to agree with the C++ forward, which checks (2) and (3) above verify.
 """
 
 from __future__ import annotations

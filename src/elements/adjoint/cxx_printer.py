@@ -81,6 +81,15 @@ class CxxPrinter(C99CodePrinter):
         # fall back to pow() for anything exotic
         return super()._print_Pow(expr)
 
+    def _print_Piecewise(self, expr: sp.Piecewise) -> str:
+        # one line of nested ternaries (uniform conditions, e.g. a unit setting)
+        if expr.args[-1].cond != sp.true:
+            raise ValueError("Piecewise without a default (otherwise) branch")
+        out = self._print(expr.args[-1].expr)
+        for e, c in reversed(expr.args[:-1]):
+            out = f"(({self._print(c)}) ? ({self._print(e)}) : ({out}))"
+        return out
+
     def _print_Rational(self, expr: sp.Rational) -> str:
         # emit as a floating-point ratio of the particle precision, e.g. 1/2 ->
         # 1.0_prt/2.0_prt (evaluated at compile time)

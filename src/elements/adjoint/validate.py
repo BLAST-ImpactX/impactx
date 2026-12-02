@@ -3,13 +3,14 @@
 
 Cross-checks each element's symbolic vector-Jacobian product against a central
 finite-difference of the same symbolic forward map, on a handful of random
-states and random output-cotangents. This catches algebra mistakes in the
-hand-derived ``forward_maps.py`` derivative logic before any C++ is generated.
+states and random output-cotangents. This catches errors in the symbolic
+differentiation (e.g. a derivative of a helper function in ``forward_maps.py``)
+before any C++ is generated.
 
 It does not compare the symbolic map with the *compiled* C++ push:
-``test_forward_map_parity`` in ``tests/python/test_adjoint.py`` does, and the
-``gradcheck`` tests there compare the generated VJPs with finite differences of the
-compiled push (see ``forward_maps.py``).
+``test_forward_map_parity`` in ``tests/python/test_adjoint_generator.py`` does, and
+the ``gradcheck`` tests in ``tests/python/test_adjoint.py`` compare the generated
+VJPs with finite differences of the compiled push (see ``forward_maps.py``).
 """
 
 from __future__ import annotations
@@ -44,35 +45,57 @@ _LAMBDIFY_MODULES = [
 ]
 
 
-# representative numeric values for the constant/param symbols (self-consistent so
-# that radicands like ExactDrift's pz stay positive for small phase-space values)
-_BETA = 0.99
+# representative values: a reference particle (ImpactX convention pt = -gamma), the
+# differentiable parameters, and the other members the maps read
 _GAMMA = 7.0888
-_DEFAULTS = {
-    "betgam2": (_BETA * _GAMMA) ** 2,
-    "beta": _BETA,
-    "gamma": _GAMMA,
-    "const1": 1.0 / (2.0 * _BETA**3 * _GAMMA**2),
-    "ibeta": 1.0 / _BETA,
-    "ibet": 1.0 / _BETA,
-    "ibetagam2": 1.0 / (_BETA * _GAMMA) ** 2,
+_BETA = (1.0 - 1.0 / _GAMMA**2) ** 0.5
+_REFERENCE = {
+    "refpart_pt": -_GAMMA,
+    "refpart_beta": _BETA,
+    "refpart_gamma": _GAMMA,
+    "refpart_beta_gamma": _BETA * _GAMMA,
+    "refpart_rigidity_Tm": 3.3,
+    "refpart_gyromagnetic_anomaly": 0.00116,
+}
+_PARAMETERS = {
     "ds": 0.25,
     "k": 1.7,
-    "curvature": 0.5,
     # ConstF focusing frequencies: kx > 0 (focus), ky < 0 (defocus), kt >= 0
     # exercise both the cos/sin and cosh/sinh branches of the entire functions
     "kx": 0.7,
     "ky": -0.5,
     "kt": 0.4,
-    # ChrQuad unit conversion d(g)/d(k): 1 for the native 1/m^2 convention (m_unit == 0)
-    "dgdk": 1.0,
+    "curvature": 0.5,
+}
+_MEMBERS = {
+    "m_unit": 0,  # ChrQuad: quadrupole strength in 1/m^2 (MAD-X convention)
 }
 
 
-def _const_value(name: str) -> float:
-    if name in _DEFAULTS:
-        return _DEFAULTS[name]
-    raise KeyError(f"validate.py: no default numeric value for symbol '{name}'")
+def _constant_values(el: ElementMap) -> dict:
+    """Values of the map's constants; cached members from their definitions."""
+    values = {}
+    for sym in el.const_syms:
+        if sym.name in _REFERENCE:
+            values[sym] = _REFERENCE[sym.name]
+        elif sym.name in _MEMBERS:
+            values[sym] = _MEMBERS[sym.name]
+    for sym, definition in el.definitions.items():
+        subs = {
+            s: _REFERENCE.get(s.name, _MEMBERS.get(s.name))
+            for s in definition.free_symbols
+        }
+        if None in subs.values():
+            raise KeyError(
+                f"validate.py: no value for a symbol of {sym} = {definition}"
+            )
+        values[sym] = float(definition.xreplace(subs))
+    missing = [s.name for s in el.const_syms if s not in values]
+    if missing:
+        raise KeyError(
+            f"validate.py: no value for the constants {missing} of {el.name}"
+        )
+    return values
 
 
 def validate_element(
@@ -102,9 +125,9 @@ def validate_element(
     ]
 
     # numeric substitution context
-    const_subs = {s: _const_value(s.name) for s in el.const_syms}
+    const_subs = _constant_values(el)
     const_subs[NSLICE] = 1
-    param_vals = {s: _const_value(name) for name, s in el.params}
+    param_vals = {s: _PARAMETERS[name] for name, s in el.params}
 
     all_syms = list(PHASE) + list(g_out) + param_syms + el.const_syms + [NSLICE]
     fwd_fns = [sp.lambdify(all_syms, e, modules=_LAMBDIFY_MODULES) for e in out_exprs]
@@ -184,6 +207,6 @@ def validate_all(elements, *, rtol: float = 1e-5) -> bool:
 if __name__ == "__main__":
     import sys
 
-    from forward_maps import ALL_ELEMENTS
+    from generate_adjoints import main
 
-    sys.exit(0 if validate_all(ALL_ELEMENTS) else 1)
+    sys.exit(main(["--validate", *sys.argv[1:]]))

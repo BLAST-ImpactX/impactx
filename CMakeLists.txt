@@ -63,6 +63,13 @@ option(ImpactX_SYNMADX       "Standalone MAD-X lattice parser (needs Boost)" OFF
 # adjoints) for differentiable beam dynamics. Compiles the per-element *_adjoint.H
 # kernels, the adjoint tracking loop and (with ImpactX_PYTHON) the PyTorch glue.
 option(ImpactX_ADJOINT       "Reverse-mode AD (per-element VJP) infrastructure" ON)
+# The VJP generator (src/elements/adjoint/) reads the element pushers with libclang,
+# with the compile flags of a configured build: export them (compile_commands.json),
+# unless the user set CMAKE_EXPORT_COMPILE_COMMANDS (project() leaves it empty).
+if(ImpactX_ADJOINT AND "$CACHE{CMAKE_EXPORT_COMPILE_COMMANDS}" STREQUAL "")
+    set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL
+        "Enable/Disable output of compile commands during generation." FORCE)
+endif()
 
 # Specialize the particle push into branch-free paths for aligned vs. misaligned
 # elements (selected at runtime). This doubles the compile time of the element

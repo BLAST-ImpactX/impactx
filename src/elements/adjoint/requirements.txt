@@ -1,0 +1,5 @@
+# dev/CI-only dependencies of the VJP generator (generate_adjoints.py)
+# Both are pinned: the generated *_adjoint.H depend on the SymPy version
+# (simplification, common subexpressions); regenerate them when changing a pin.
+libclang==18.1.1
+sympy==1.13.3

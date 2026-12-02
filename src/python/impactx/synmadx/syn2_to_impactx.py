@@ -162,8 +162,8 @@ def cnv_sbend(elem, order):
         # just a normal bend, use ExactSbend
         main_bend_elem = impactx.elements.ExactSbend(
             ds=ds, phi=phi, name=nm, nslice=ns, rotation=rot
-            )
-    else: # yes cf
+        )
+    else:  # yes cf
         knormal = []
         kskew = []
 
@@ -171,11 +171,11 @@ def cnv_sbend(elem, order):
         if order == Order.linear:
             # linear order requested. Just use moments
             # up to quadrupole
-                knormal = [1 / radius_of_curvature, k1]
-                kskew = [0.0, k1s]
+            knormal = [1 / radius_of_curvature, k1]
+            kskew = [0.0, k1s]
         else:
             # all moments
-            if  k1s == 0.0 and k2 == 0.0:
+            if k1s == 0.0 and k2 == 0.0:
                 # can do first order
                 knormal = [1 / radius_of_curvature, k1]
                 kskew = [0.0, k1s]
@@ -186,15 +186,15 @@ def cnv_sbend(elem, order):
 
         # create bending element
         main_bend_elem = impactx.elements.ExactCFbend(
-                ds=length,
-                k_normal=knormal,
-                k_skew=kskew,
-                int_order=6,
-                mapsteps=6,
-                nslice=ns,
-                name=nm,
-                rotation=rot,
-            )
+            ds=length,
+            k_normal=knormal,
+            k_skew=kskew,
+            int_order=6,
+            mapsteps=6,
+            nslice=ns,
+            name=nm,
+            rotation=rot,
+        )
 
     # collect the pieces
     ixelem = []
@@ -283,8 +283,8 @@ def cnv_rbend(elem, order):
         # just a normal bend, use ExactSbend
         main_bend_elem = impactx.elements.ExactSbend(
             ds=ds, phi=phi, name=nm, nslice=ns, rotation=rot
-            )
-    else: # yes cf
+        )
+    else:  # yes cf
         knormal = []
         kskew = []
 
@@ -292,8 +292,8 @@ def cnv_rbend(elem, order):
         if order == Order.linear:
             # linear order requested. Just use moments
             # up to quadrupole
-                knormal = [1 / radius_of_curvature, k1]
-                kskew = [0.0, k1s]
+            knormal = [1 / radius_of_curvature, k1]
+            kskew = [0.0, k1s]
         else:
             # all moments
             if k1s == 0.0 and k2 == 0.0:
@@ -307,15 +307,15 @@ def cnv_rbend(elem, order):
 
         # create bending element
         main_bend_elem = impactx.elements.ExactCFbend(
-                ds=length,
-                k_normal=knormal,
-                k_skew=kskew,
-                int_order=6,
-                mapsteps=6,
-                nslice=ns,
-                name=nm,
-                rotation=rot,
-            )
+            ds=length,
+            k_normal=knormal,
+            k_skew=kskew,
+            int_order=6,
+            mapsteps=6,
+            nslice=ns,
+            name=nm,
+            rotation=rot,
+        )
 
     # collect the pieces
     ixelem = []

@@ -66,6 +66,7 @@ def test_beammonitor_element():
             gotit = True
     assert gotit
 
+
 rbend_fixture = """
 rb: rbend, l=1.0, angle=0.1, k1=0.01, k1s=0.001;
 machine: sequence, l=1.0;
@@ -98,6 +99,7 @@ endsequence;
 beam, particle=proton, pc=0.7;
 """
 
+
 def test_rbend_dipedge():
     """Test that the dipedges on RBEND elements have the correct location."""
 
@@ -115,6 +117,7 @@ def test_rbend_dipedge():
     assert dipedges[0].to_dict()["location"] == "entry"
     assert dipedges[1].to_dict()["location"] == "exit"
 
+
 def test_sbend_linear_k1s():
     """Test that the k1s attribute comes out in linear order."""
 
@@ -129,14 +132,15 @@ def test_sbend_linear_k1s():
         if elem.to_dict()["type"] == "ExactCFbend":
             got_sbend = elem
             break
-        
+
     # I should have found the ExactCFbend
     assert got_sbend
     assert hasattr(got_sbend, "k_skew")
     k_skew = got_sbend.k_skew
     # linear order should truncate sextupole component
     assert len(k_skew) == 2
-    assert k_skew[1] == 1/32
+    assert k_skew[1] == 1 / 32
+
 
 def test_tilted_linear_rbend():
     """Test that a tilted rbend in linear made has a rotated impactx element"""
@@ -145,22 +149,25 @@ def test_tilted_linear_rbend():
     reader.parse(tilted_rbend_fixture)
     synlattice = reader.get_lattice("machine")
 
-    ixlattice = impactx.synmadx.syn2_to_impactx(synlattice, order=impactx.synmadx.Order.linear)
+    ixlattice = impactx.synmadx.syn2_to_impactx(
+        synlattice, order=impactx.synmadx.Order.linear
+    )
 
     got_rbend = None
     for elem in ixlattice:
         if elem.to_dict()["type"] == "ExactCFbend":
             got_rbend = elem
             break
-        
+
     # I should have found the ExactCFbend
     assert got_rbend
     # The k_normal and k_skew elements should be length 2
-    assert len(got_rbend.to_dict()['k_normal']) == 2
-    assert len(got_rbend.to_dict()['k_skew']) == 2
-    
+    assert len(got_rbend.to_dict()["k_normal"]) == 2
+    assert len(got_rbend.to_dict()["k_skew"]) == 2
+
     # It should have a correct rotation specified
-    assert got_rbend.to_dict()['rotation'] == pytest.approx(45.0)
+    assert got_rbend.to_dict()["rotation"] == pytest.approx(45.0)
+
 
 def test_tilted_linear_sbend():
     """Test that a tilted sbend in linear made has a rotated impactx element"""
@@ -169,23 +176,25 @@ def test_tilted_linear_sbend():
     reader.parse(tilted_sbend_fixture)
     synlattice = reader.get_lattice("machine")
 
-    ixlattice = impactx.synmadx.syn2_to_impactx(synlattice, order=impactx.synmadx.Order.linear)
+    ixlattice = impactx.synmadx.syn2_to_impactx(
+        synlattice, order=impactx.synmadx.Order.linear
+    )
 
     got_sbend = None
     for elem in ixlattice:
         if elem.to_dict()["type"] == "ExactCFbend":
             got_sbend = elem
             break
-        
+
     # I should have found the ExactCFbend
     assert got_sbend
     # The k_normal and k_skew elements should be length 2
-    assert len(got_sbend.to_dict()['k_normal']) == 2
-    assert len(got_sbend.to_dict()['k_skew']) == 2
-    
+    assert len(got_sbend.to_dict()["k_normal"]) == 2
+    assert len(got_sbend.to_dict()["k_skew"]) == 2
+
     # It should have a correct rotation specified
-    assert got_sbend.to_dict()['rotation'] == pytest.approx(45.0)
+    assert got_sbend.to_dict()["rotation"] == pytest.approx(45.0)
+
 
 if __name__ == "__main__":
     test_tilted_linear_rbend()
-

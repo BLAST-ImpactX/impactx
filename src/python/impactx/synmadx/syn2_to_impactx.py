@@ -37,6 +37,7 @@ ET = synmadx.element_type
 # nslice_by_elem_type = {
 #     "drift": 1,
 #     "sbend": 6,
+#     "rbend": 6,
 #     "quadrupole": 8,
 #     "sextupole": 1,
 #     "octupole": 1,
@@ -45,6 +46,7 @@ ET = synmadx.element_type
 # }
 nslice_by_elem_type = {
     "drift": 1,
+    "rbend": 1,
     "sbend": 1,
     "quadrupole": 1,
     "sextupole": 1,
@@ -154,36 +156,36 @@ def cnv_sbend(elem, order):
 
     ns = nslice_by_elem_type["sbend"]
     ds = length
+    phi = bendangle * 180 / np.pi
 
     if not cf:
-        # normal bend, no higher order moments
-        # What kind of screwy program accepts angles in degrees?
+        # just a normal bend, use ExactSbend
+        main_bend_elem = impactx.elements.ExactSbend(
+            ds=ds, phi=phi, name=nm, nslice=ns, rotation=rot
+            )
+    else: # yes cf
+        knormal = []
+        kskew = []
 
+        # is CF, use ExactCFbend
         if order == Order.linear:
-            main_bend_elem = impactx.elements.Sbend(
-                ds=ds, rc=radius_of_curvature, name=nm, nslice=ns, rotation=rot
-            )
+            # linear order requested. Just use moments
+            # up to quadrupole
+                knormal = [1 / radius_of_curvature, k1]
+                kskew = [0.0, k1s]
         else:
-            phi = bendangle * 180 / np.pi
-            main_bend_elem = impactx.elements.ExactSbend(
-                ds=ds, phi=phi, nslice=ns, rotation=rot, name=nm
-            )
-    else:
-        if order == Order.linear:
-            # only do first order bend
-            main_bend_elem = impactx.elements.CFbend(
-                ds=ds, rc=radius_of_curvature, k=k1, nslice=ns, name=nm, rotation=rot
-            )
-        else:
-            # CF bend
-            if k2 == 0.0:
+            # all moments
+            if  k1s == 0.0 and k2 == 0.0:
+                # can do first order
                 knormal = [1 / radius_of_curvature, k1]
                 kskew = [0.0, k1s]
             else:
+                # need second order
                 knormal = [1 / radius_of_curvature, k1, k2]
                 kskew = [0.0, k1s, 0.0]
 
-            main_bend_elem = impactx.elements.ExactCFbend(
+        # create bending element
+        main_bend_elem = impactx.elements.ExactCFbend(
                 ds=length,
                 k_normal=knormal,
                 k_skew=kskew,
@@ -273,45 +275,43 @@ def cnv_rbend(elem, order):
     if elem.get_double_attribute("h2", 0.0) != 0.0:
         print("h2 attribute not supported for sbend in ImpactX")
 
-    ns = nslice_by_elem_type["sbend"]
+    ns = nslice_by_elem_type["rbend"]
     ds = length
+    phi = bendangle * 180 / np.pi
 
     if not cf:
-        # normal bend, no higher order moments
-        # What kind of screwy program accepts angles in degrees?
+        # just a normal bend, use ExactSbend
+        main_bend_elem = impactx.elements.ExactSbend(
+            ds=ds, phi=phi, name=nm, nslice=ns, rotation=rot
+            )
+    else: # yes cf
+        knormal = []
+        kskew = []
 
+        # is CF, use ExactCFbend
         if order == Order.linear:
-            main_bend_elem = impactx.elements.Sbend(
-                ds=ds, rc=radius_of_curvature, name=nm, nslice=ns, rotation=rot
-            )
+            # linear order requested. Just use moments
+            # up to quadrupole
+                knormal = [1 / radius_of_curvature, k1]
+                kskew = [0.0, k1s]
         else:
-            phi = bendangle * 180 / np.pi
-            main_bend_elem = impactx.elements.ExactSbend(
-                ds=ds, phi=phi, nslice=ns, name=nm, rotation=rot
-            )
-
-    else:
-        # CF bend
-
-        if order == Order.linear:
-            # only do linear bend
-            main_bend_elem = impactx.elements.CFbend(
-                ds=ds, rc=radius_of_curvature, k=k1, nslice=ns, name=nm
-            )
-        else:
-            # full CF bend
-            if k2 == 0.0:
+            # all moments
+            if k1s == 0.0 and k2 == 0.0:
+                # can do a first order
                 knormal = [1 / radius_of_curvature, k1]
                 kskew = [0.0, k1s]
             else:
+                # need second order
                 knormal = [1 / radius_of_curvature, k1, k2]
                 kskew = [0.0, k1s, 0.0]
 
-            main_bend_elem = impactx.elements.ExactCFbend(
+        # create bending element
+        main_bend_elem = impactx.elements.ExactCFbend(
                 ds=length,
                 k_normal=knormal,
                 k_skew=kskew,
-                int_order=2,
+                int_order=6,
+                mapsteps=6,
                 nslice=ns,
                 name=nm,
                 rotation=rot,

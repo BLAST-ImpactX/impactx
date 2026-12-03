@@ -110,16 +110,17 @@ namespace impactx::particles::wakefields
                     // Check the order of quantum corrections
                     amrex::ParticleReal g = 0_prt;
                     amrex::ParticleReal h = 0_prt;
-                    if (isr_order == 1) {
+                    amrex::ParticleReal chi_max = 0.02_prt;
+                    if (isr_order == 1 && chi < chi_max) {
                        g = g0;
                        h = h1*chi;
-                    } else if (isr_order == 2) {
+                    } else if (isr_order == 2 && chi < chi_max) {
                        g = g0 + g1*chi;
                        h = h1*chi + h2*powi<2>(chi);
-                    } else if (isr_order == 3) {
+                    } else if (isr_order == 3 && chi < chi_max) {
                        g = g0 + g1*chi + g2*powi<2>(chi);
                        h = h1*chi + h2*powi<2>(chi) + h3*powi<3>(chi);
-                    } else if (isr_order > 3) {
+                    } else {
                        g = (chi < 0_rt || chi > 2_rt)? 0_rt : InterpolateLinear1D(chi, g_ptr, chi_nbins, 0_rt, 1_rt / chi_bin_size);
                        amrex::ParticleReal h_inv_chi2 = (chi < 0_rt || chi > 2_rt)? 0_rt : InterpolateLinear1D(chi, h_ptr, chi_nbins, 0_rt, 1_rt / chi_bin_size);
                        h = h_inv_chi2 * powi<2>(chi);

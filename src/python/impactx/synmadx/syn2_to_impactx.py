@@ -191,7 +191,7 @@ def cnv_sbend(elem, order):
             kskew = [0.0, k1s]
         else:
             # all moments
-            if k1s == 0.0 and k2 == 0.0:
+            if k2 == 0.0:
                 # can do first order
                 knormal = [1 / radius_of_curvature, k1]
                 kskew = [0.0, k1s]
@@ -327,7 +327,7 @@ def cnv_rbend(elem, order):
             kskew = [0.0, k1s]
         else:
             # all moments
-            if k1s == 0.0 and k2 == 0.0:
+            if k2 == 0.0:
                 # can do a first order
                 knormal = [1 / radius_of_curvature, k1]
                 kskew = [0.0, k1s]

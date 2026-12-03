@@ -732,9 +732,9 @@ def unroll_impactx_lattice(lattice):
             # if the parameter has value None, output it that way
             if edict.get(pname) is None:
                 output_elem = output_elem + f"{pname}=None"
-            # in general if the type of the parameter is a string enclose it in quotes
+            # in general if the type of the parameter is a string, quote and escape it
             elif type(edict.get(pname)) is str:
-                output_elem = output_elem + f'{pname}="{edict.get(pname)}"'
+                output_elem = output_elem + f"{pname}={edict.get(pname)!r}"
             else:
                 # just output the parameter and value using the default repr
                 output_elem = output_elem + f"{pname}={edict.get(pname)}"

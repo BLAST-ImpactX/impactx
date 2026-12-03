@@ -7,12 +7,14 @@
 #
 # -*- coding: utf-8 -*-
 
-"""Exact drift map of field-free exact elements, down to low energy.
+"""Drift maps of field-free elements, down to low energy.
 
 The longitudinal momentum of the exact drift is
 pz = sqrt(1 - 2 pt/beta + pt^2 - px^2 - py^2), so particles that move with the
 reference particle (px = py = pt = 0) keep their coordinates, and the arrival time t
-of other particles slips by ds * ((1/beta - pt)/pz - 1/beta).
+of other particles slips by ds * ((1/beta - pt)/pz - 1/beta). The chromatic drift
+expands pz to second order in px and py around the total momentum
+delta + 1 = sqrt(1 - 2 pt/beta + pt^2).
 """
 
 from decimal import Decimal, localcontext
@@ -36,15 +38,25 @@ PARTICLES = np.array(
     ]
 )
 
-# elements in field-free configurations, which apply the exact drift map
+# elements in field-free configurations, which apply the exact or the chromatic drift map
 ELEMENTS = {
-    "ExactDrift": lambda: elements.ExactDrift(ds=DS),
-    "ExactQuad": lambda: elements.ExactQuad(ds=DS, k=0.0),
-    "ExactMultipole": lambda: elements.ExactMultipole(
-        ds=DS, k_normal=[0.0, 0.0], k_skew=[0.0, 0.0]
+    "ExactDrift": (lambda: elements.ExactDrift(ds=DS), "exact"),
+    "ExactQuad": (lambda: elements.ExactQuad(ds=DS, k=0.0), "exact"),
+    "ExactMultipole": (
+        lambda: elements.ExactMultipole(ds=DS, k_normal=[0.0, 0.0], k_skew=[0.0, 0.0]),
+        "exact",
     ),
-    "ExactSbend": lambda: elements.ExactSbend(ds=DS, phi=0.0),
-    "ExactCFbend": lambda: elements.ExactCFbend(ds=DS, k_normal=[0.0], k_skew=[0.0]),
+    "ExactSbend": (lambda: elements.ExactSbend(ds=DS, phi=0.0), "exact"),
+    "ExactCFbend": (
+        lambda: elements.ExactCFbend(ds=DS, k_normal=[0.0], k_skew=[0.0]),
+        "exact",
+    ),
+    "ChrSoftQuadrupole": (
+        lambda: elements.ChrSoftQuadrupole(
+            ds=DS, gscale=0.0, cos_coefficients=[2.0], sin_coefficients=[0.0]
+        ),
+        "chromatic",
+    ),
 }
 
 COLUMNS = [
@@ -76,6 +88,31 @@ def exact_drift(beta, ds, particle):
         return [float(v) for v in out]
 
 
+def chromatic_drift(beta, ds, particle):
+    """Chromatic drift map, evaluated with 50 significant digits"""
+    with localcontext() as ctx:
+        ctx.prec = 50
+        x, y, t, px, py, pt = (Decimal(float(v)) for v in particle)
+        ibeta = 1 / Decimal(beta)
+        ds = Decimal(ds)
+        delta1 = (1 - 2 * pt * ibeta + pt * pt).sqrt()
+        out = (
+            x + ds * px / delta1,
+            y + ds * py / delta1,
+            t
+            + ds * ((ibeta - pt) / delta1 - ibeta)
+            + ds * (ibeta - pt) * (px * px + py * py) / (2 * delta1**3),
+            px,
+            py,
+            pt,
+        )
+        return [float(v) for v in out]
+
+
+# reference maps, by their name in ELEMENTS
+DRIFT_MAPS = {"exact": exact_drift, "chromatic": chromatic_drift}
+
+
 def coordinates(beam):
     """Particle coordinates in the order of insertion"""
     df = beam.to_df(local=True).reset_index(drop=True).sort_values("idcpu")
@@ -84,8 +121,8 @@ def coordinates(beam):
 
 @pytest.mark.parametrize("element_name", ELEMENTS.keys())
 @pytest.mark.parametrize("kin_energy_MeV", [1.0e-3, 1.0e3], ids=["1keV", "1GeV"])
-def test_exact_drift_low_energy(element_name, kin_energy_MeV):
-    """Field-free exact elements reproduce the exact drift map.
+def test_drift_low_energy(element_name, kin_energy_MeV):
+    """Field-free elements reproduce their drift map.
 
     At 1 keV, the proton beta is 1.46e-3, so 1/beta^2 and 1/(beta*gamma)^2
     are 4.7e5 and differ by exactly 1.
@@ -116,7 +153,8 @@ def test_exact_drift_low_energy(element_name, kin_energy_MeV):
     initial = coordinates(beam)
     beta = ref.beta
 
-    element = ELEMENTS[element_name]()
+    make_element, drift_map = ELEMENTS[element_name]
+    element = make_element()
     ds = element.ds
     element.push(beam)
 
@@ -124,7 +162,7 @@ def test_exact_drift_low_energy(element_name, kin_energy_MeV):
     sim.finalize()
 
     assert final.shape == (n, 6)
-    expected = np.array([exact_drift(beta, ds, p) for p in initial])
+    expected = np.array([DRIFT_MAPS[drift_map](beta, ds, p) for p in initial])
 
     # the momenta do not change, and co-moving particles keep all coordinates
     np.testing.assert_array_equal(final[:, 3:6], initial[:, 3:6])

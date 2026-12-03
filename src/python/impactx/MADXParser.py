@@ -628,14 +628,16 @@ class MADXExpressionParser:
         """Parse one expression, leaving the next token for the caller."""
         return self._parse_additive()
 
-    def parse_complete_expression(self) -> Expression:
-        """Parse an expression and reject any unused tokens."""
+    def parse_complete_expression(self, hint: str = "missing operator?") -> Expression:
+        """Parse an expression and reject any unused tokens.
+
+        :param hint: the likely cause of an unused token, for the message
+        """
         expr = self.parse_expression()
         token = self._current()
         if token.type != TokenType.EOF:
             raise MADXInputError(
-                f"Unexpected token {token.value!r} after expression "
-                "(missing comma or operator?)",
+                f"Unexpected token {token.spelling!r} after expression ({hint})",
                 token.line,
                 file=token.file or self.file,
             )
@@ -1830,6 +1832,10 @@ class MADXParser:
                 return ">="
             self._advance()
             return ">"
+        if tok.type == TokenType.EQUALS:
+            raise self._error(
+                "Use == for a comparison: MAD-X reads a condition with = as false"
+            )
         return None
 
     def _parse_condition_operand(self) -> Expression:
@@ -1852,13 +1858,8 @@ class MADXParser:
                 # Stop at logical operators
                 if tok.type in (TokenType.AND, TokenType.OR):
                     break
-                # Stop at comparison operators: ==, <>, <, <=, >, >=
-                if tok.type == TokenType.LT or tok.type == TokenType.GT:
-                    break
-                if (
-                    tok.type == TokenType.EQUALS
-                    and self._peek(1).type == TokenType.EQUALS
-                ):
+                # Stop at comparison operators: ==, <>, <, <=, >, >=, and at =
+                if tok.type in (TokenType.LT, TokenType.GT, TokenType.EQUALS):
                     break
             self.pos += 1
 
@@ -2102,8 +2103,8 @@ class MADXParser:
             attributes.update(parent.attributes)
             attribute_exprs.update(parent.attribute_exprs)
 
-        # Parse attributes
-        # MAD-X allows commas between attributes but they are optional
+        # Parse attributes. As in MAD-X, a comma is optional before an attribute with a
+        # value, but a number or an expression runs to the next comma.
         while True:
             has_comma = False
             if self._current().type == TokenType.COMMA:
@@ -2523,6 +2524,8 @@ class MADXParser:
             elif self._current().type == TokenType.LBRACE:
                 brace_depth += 1
             elif self._current().type == TokenType.RBRACE:
+                if brace_depth == 0:
+                    break  # the end of an IF or WHILE block
                 brace_depth -= 1
                 if array and brace_depth == 0:
                     self.pos += 1
@@ -2544,7 +2547,8 @@ class MADXParser:
         ):
             end = start + 1
 
-        expr = self._expression_parser(start, end).parse_complete_expression()
+        hint = "missing comma or operator?" if attribute else "missing operator?"
+        expr = self._expression_parser(start, end).parse_complete_expression(hint)
         self.pos = end
         return expr
 

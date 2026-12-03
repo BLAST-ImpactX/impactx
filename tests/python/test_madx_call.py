@@ -1333,19 +1333,21 @@ def test_use_skips_an_unknown_sequence(statement, skipped):
 
 
 @pytest.mark.parametrize(
-    "statement, line",
+    "statement, line, message",
     [
-        ("X = 2 3*-1;", 2),
-        ("Q: QUADRUPOLE, L=1 K1=2;", 2),
-        ("Q: QUADRUPOLE, K1=1.0\n K1S:=0.0;", 3),
-        ("OPTION, FDSTEP=1E-3 WARN;", 2),
-        ("IF (V > 2 3) { V=1; };", 2),
-        ('ADD2EXPR, VAR=V, EXPR="2 3";', 2),
+        ("X = 2 3*-1;", 2, "token '3' after expression (missing operator?)"),
+        ("Q: QUADRUPOLE, L=1 K1=2;", 2, "token 'K1' after expression (missing comma"),
+        ("Q: QUADRUPOLE, K1=1.0\n K1S:=0.0;", 3, "token 'K1S'"),
+        ("OPTION, FDSTEP=1E-3 WARN;", 2, "token 'WARN'"),
+        ("IF (V > 2 3) { V=1; };", 2, "token '3' after expression (missing operator?)"),
+        ("IF (V = 3) { V=1; };", 2, "Use == for a comparison"),
+        ("IF (V > 2) { V=1 };", 2, "Expected SEMICOLON, got RBRACE"),
+        ('ADD2EXPR, VAR=V, EXPR="2 3";', 2, "token '3'"),
     ],
 )
-def test_trailing_expression_tokens(tmp_madx, statement, line):
+def test_trailing_expression_tokens(tmp_madx, statement, line, message):
     path = tmp_madx("lattice.madx", f"V := 3;\n{statement}\n")
-    with pytest.raises(MADXInputError, match="after expression") as excinfo:
+    with pytest.raises(MADXInputError, match=re.escape(message)) as excinfo:
         MADXParser().parse(path)
     assert excinfo.value.file == path
     assert excinfo.value.line_number == line

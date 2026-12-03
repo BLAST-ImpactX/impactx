@@ -12,6 +12,7 @@
 # This probably has to be called after all the ImpactX initialization with
 # the reference particle.
 
+import warnings
 from enum import Enum
 
 import numpy as np
@@ -181,6 +182,11 @@ def cnv_sbend(elem, order):
         if order == Order.linear:
             # no linear bend model has a skew quadrupole: use moments
             # up to quadrupole in ExactCFbend
+            warnings.warn(
+                f"{nm}: K1S of a bend needs ExactCFbend, also with Order.linear. "
+                "Its linear map (envelope tracking, transfer maps) ignores K1S.",
+                stacklevel=2,
+            )
             knormal = [1 / radius_of_curvature, k1]
             kskew = [0.0, k1s]
         else:
@@ -312,6 +318,11 @@ def cnv_rbend(elem, order):
         if order == Order.linear:
             # no linear bend model has a skew quadrupole: use moments
             # up to quadrupole in ExactCFbend
+            warnings.warn(
+                f"{nm}: K1S of a bend needs ExactCFbend, also with Order.linear. "
+                "Its linear map (envelope tracking, transfer maps) ignores K1S.",
+                stacklevel=2,
+            )
             knormal = [1 / radius_of_curvature, k1]
             kskew = [0.0, k1s]
         else:

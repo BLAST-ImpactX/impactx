@@ -7,6 +7,16 @@ This guide covers the changes that need attention when moving an existing script
 build to a newer ImpactX version: changed behavior, replaced APIs, and raised
 requirements. Newest release first.
 
+Next release
+------------
+
+MAD-X expressions with trailing input
+"""""""""""""""""""""""""""""""""""""
+
+When loading a MAD-X file, ImpactX raises an ``MADXInputError`` at the first token following a complete value.
+For example, ``Q: QUADRUPOLE, L=1 K1=2;`` previously discarded the quadrupole strength.
+Separate the attributes with a comma (``L=1, K1=2``) and put an operator between adjacent operands in arithmetic expressions.
+
 26.11
 -----
 

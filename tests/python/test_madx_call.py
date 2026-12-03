@@ -440,6 +440,7 @@ def test_sequence_refer_typo_raises():
 def test_option_flags_without_commas():
     """MAD-X reads options that follow each other without a comma"""
     parser = MADXParser()
+    parser.parse_string("OPTION, -THIN_FOC;\n")
     parser.parse_string("OPTION, -ECHO, WARN, -INFO -DEBUG, RBARC=FALSE THIN_FOC;\n")
     assert parser.getOption("echo") == 0.0
     assert parser.getOption("warn") == 1.0
@@ -1328,14 +1329,31 @@ def test_use_skips_an_unknown_sequence(statement, skipped):
     assert parser.sequence["name"] == "a"
 
 
-def test_lenient_commas():
-    """Test that missing commas in element and LINE definitions are tolerated."""
+@pytest.mark.parametrize(
+    "statement, line",
+    [
+        ("X = 2 3*-1;", 2),
+        ("Q: QUADRUPOLE, L=1 K1=2;", 2),
+        ("Q: QUADRUPOLE, K1=1.0\n K1S:=0.0;", 3),
+        ("IF (V > 2 3) { V=1; };", 2),
+        ('ADD2EXPR, VAR=V, EXPR="2 3";', 2),
+    ],
+)
+def test_trailing_expression_tokens(tmp_madx, statement, line):
+    path = tmp_madx("lattice.madx", f"V := 3;\n{statement}\n")
+    with pytest.raises(MADXInputError, match="after expression") as excinfo:
+        MADXParser().parse(path)
+    assert excinfo.value.file == path
+    assert excinfo.value.line_number == line
+
+
+def test_lenient_line_commas():
+    """LINE allows whitespace between element names."""
     parser = MADXParser()
     parser.parse_string(
         """\
 BEAM, PARTICLE=PROTON, ENERGY=7000.0;
-! Missing comma between K1 and K1S attributes
-QSS01: QUADRUPOLE, L=0.5, K1=1.0 K1S:=0.0;
+QSS01: QUADRUPOLE, L=0.5, K1=1.0, K1S:=0.0;
 D1: DRIFT, L=1.0;
 ! Missing comma between LINE elements
 MYLINE: LINE=(QSS01 D1 QSS01);

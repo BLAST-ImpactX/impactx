@@ -614,8 +614,21 @@ class MADXExpressionParser:
         return self._advance()
 
     def parse_expression(self) -> Expression:
-        """Parse an expression (entry point)."""
+        """Parse one expression, leaving the next token for the caller."""
         return self._parse_additive()
+
+    def parse_complete_expression(self) -> Expression:
+        """Parse an expression and reject any unused tokens."""
+        expr = self.parse_expression()
+        token = self._current()
+        if token.type != TokenType.EOF:
+            raise MADXInputError(
+                f"Unexpected token {token.value!r} after expression "
+                "(missing comma or operator?)",
+                token.line,
+                file=token.file or self.file,
+            )
+        return expr
 
     def _reject_sign(self, op: Token, leading: bool = False):
         """Raise if a sign directly follows the operator or leading sign ``op``."""
@@ -1644,13 +1657,13 @@ class MADXParser:
                 if self._current().type == TokenType.STRING:
                     expr_string = self._advance()
                     expr_tokens = MADXLexer(
-                        expr_string.value + ";",
+                        expr_string.value,
                         file=expr_string.file,
                         line=expr_string.line,
                     ).tokenize()
                     add_expr = MADXExpressionParser(
                         expr_tokens, file=expr_string.file
-                    ).parse_expression()
+                    ).parse_complete_expression()
                 else:
                     add_expr = self._parse_expression()
             else:
@@ -1837,7 +1850,7 @@ class MADXParser:
         end = self.pos
         self.pos = start
 
-        expr = self._expression_parser(start, end).parse_expression()
+        expr = self._expression_parser(start, end).parse_complete_expression()
         self.pos = end
         return expr
 
@@ -2480,11 +2493,8 @@ class MADXParser:
             self.tokens[start:end] + [eof], file=last.file or self._current_file
         )
 
-    def _parse_expression(self, complete: bool = False) -> Expression:
-        """Parse an expression using the expression parser.
-
-        :param complete: raise if tokens follow the expression before the next comma
-        """
+    def _parse_expression(self, *, option_value: bool = False) -> Expression:
+        """Parse a delimited expression, or a value followed by an OPTION flag."""
         # Find the extent of the expression (until comma, semicolon, or rparen at depth 0)
         start = self.pos
         paren_depth = 0
@@ -2513,14 +2523,12 @@ class MADXParser:
         self.pos = start
 
         expr_parser = self._expression_parser(start, end)
-        expr = expr_parser.parse_expression()
-
-        if complete and expr_parser._current().type != TokenType.EOF:
-            raise self._error("Expected a comma after the value")
-
-        # Advance past the expression tokens
-        self.pos = end
-
+        if option_value:
+            expr = expr_parser.parse_expression()
+            self.pos = start + expr_parser.pos
+        else:
+            expr = expr_parser.parse_complete_expression()
+            self.pos = end
         return expr
 
     def _parse_variable_assignment(self, integer: bool = False):
@@ -2627,7 +2635,7 @@ class MADXParser:
             elif attr_name == "sequence":
                 sequence_name = self._parse_beam_name()
             else:
-                exprs[attr_name] = self._parse_expression(complete=True)
+                exprs[attr_name] = self._parse_expression()
 
         self._expect(TokenType.SEMICOLON)
 
@@ -2911,7 +2919,7 @@ class MADXParser:
 
             if self._current().type in (TokenType.EQUALS, TokenType.COLON_EQUALS):
                 self._advance()
-                expr = self._parse_expression()
+                expr = self._parse_expression(option_value=True)
                 value = self.context.evaluate(expr)
             else:
                 # Bare flag means "set true" unless explicitly negated.

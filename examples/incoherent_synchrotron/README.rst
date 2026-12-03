@@ -107,7 +107,9 @@ We run the following script to analyze correctness:
 A Single Bend with ISR, Charge and Mass Scaling
 ===============================================
 
-This test illustrates the effects of incoherent synchrotron radiation (ISR) on a charged-particle bunch in a bending dipole.  It is identical to examples-bend-isr (which uses an electron bunch), except that the particle charge and mass are modified.  The purpose is to verify the expected scaling of ISR-induced energy loss and energy spread on the particle charge and mass.
+This test illustrates the effects of incoherent synchrotron radiation (ISR) on a charged-particle bunch in a bending dipole.  It is identical to :ref:`<examples-bend_isr>` (which uses an electron bunch), except that the particle charge and mass are modified.  The purpose is to verify the expected scaling of ISR-induced energy loss and energy spread on the particle charge and mass.
+
+For simplicity, this scaling is checked for fixed bend curvature radius and fixed relativistic gamma.  A different scaling applies if the beam energy is held fixed.
 
 In this test, the values of :math:`\langle{p_x\rangle}`, :math:`\langle{p_y\rangle}`, :math:`\langle{p_t\rangle}`, :math:`\sigma_{p_x}`, :math:`\sigma_{p_y}`, and :math:`\sigma_{p_t}` must agree with nominal values.
 

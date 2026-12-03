@@ -20,7 +20,7 @@
 #include "mixin/nofinalize.H"
 #include "mixin/lineartransport.H"
 #include "mixin/spintransport.H"
-#include "helper/ExactDriftSlopes.H"
+#include "helper/Kinematics.H"
 
 #include <AMReX_Extension.H>
 #include <AMReX_Math.H>
@@ -303,15 +303,15 @@ namespace impactx::elements
             T_Real const t = particle(5);
             T_Real const pt = particle(6);
 
-            // slopes of the exact drift, the linear part of which is in map1
-            auto const drift = exact_drift_slopes(px, py, pt, m_ibeta);
+            // kinematic terms of the exact drift, the linear part of which is in map1
+            auto const kin = kinematic_terms(px, py, pt, m_ibeta);
 
             // The momenta are not affected.
-            particle(1) = x + tau * px * drift.inv_pz_m1;
+            particle(1) = x + tau * px * kin.inv_pz_m1;
             particle(2) = px;
-            particle(3) = y + tau * py * drift.inv_pz_m1;
+            particle(3) = y + tau * py * kin.inv_pz_m1;
             particle(4) = py;
-            particle(5) = t + tau * (drift.dt_ds - m_ibetgam2 * pt);
+            particle(5) = t + tau * (kin.dt_ds - m_ibetgam2 * pt);
             particle(6) = pt;
 
             zeval += tau;

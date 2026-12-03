@@ -16,7 +16,7 @@
 #include "mixin/alignment.H"
 #include "mixin/beamoptic.H"
 #include "helper/ArrayValidation.H"
-#include "helper/ExactDriftSlopes.H"
+#include "helper/Kinematics.H"
 #include "mixin/lineartransport.H"
 #include "mixin/spintransport.H"
 #include "mixin/pipeaperture.H"
@@ -229,15 +229,15 @@ namespace impactx::elements
             T_Real tout = t;
             T_Real ptout = pt;
 
-            // slopes of the exact drift
-            auto const drift = exact_drift_slopes(px, py, pt, m_ibeta);
+            // kinematic terms of the exact drift
+            auto const kin = kinematic_terms(px, py, pt, m_ibeta);
 
             // advance position and momentum (exact drift)
-            xout = x + tau * px * drift.inv_pz;
+            xout = x + tau * px * kin.inv_pz;
             // pxout = px;
-            yout = y + tau * py * drift.inv_pz;
+            yout = y + tau * py * kin.inv_pz;
             // pyout = py;
-            tout = t + tau * drift.dt_ds;
+            tout = t + tau * kin.dt_ds;
             // ptout = pt;
 
             // push particle coordinates

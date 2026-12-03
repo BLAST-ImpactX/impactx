@@ -16,7 +16,7 @@
 #include "mixin/alignment.H"
 #include "mixin/beamoptic.H"
 #include "helper/ArrayValidation.H"
-#include "helper/ExactDriftSlopes.H"
+#include "helper/Kinematics.H"
 #include "mixin/lineartransport.H"
 #include "mixin/spintransport.H"
 #include "mixin/pipeaperture.H"
@@ -235,13 +235,13 @@ namespace impactx::elements
 
             // treat the special case of zero field
             if (m_rc==0_prt) {
-               // slopes of the exact drift
-               auto const drift = exact_drift_slopes(px, py, pt, m_ibeta);
+               // kinematic terms of the exact drift
+               auto const kin = kinematic_terms(px, py, pt, m_ibeta);
 
                // advance position and momentum (exact drift)
-               xout = x + tau * px * drift.inv_pz;
-               yout = y + tau * py * drift.inv_pz;
-               tout = t + tau * drift.dt_ds;
+               xout = x + tau * px * kin.inv_pz;
+               yout = y + tau * py * kin.inv_pz;
+               tout = t + tau * kin.dt_ds;
 
                // assign updated momenta
                pxout = px;

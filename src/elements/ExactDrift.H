@@ -19,7 +19,7 @@
 #include "mixin/lineartransport.H"
 #include "mixin/spintransport.H"
 #include "mixin/nofinalize.H"
-#include "helper/ExactDriftSlopes.H"
+#include "helper/Kinematics.H"
 
 #include <AMReX_Extension.H>
 #include <AMReX_Math.H>
@@ -135,15 +135,15 @@ namespace impactx::elements
             // T_Real const pyout = py;
             // T_Real const ptout = pt;
 
-            // slopes of the exact drift
-            auto const drift = exact_drift_slopes(px, py, pt, m_ibeta);
+            // kinematic terms of the exact drift
+            auto const kin = kinematic_terms(px, py, pt, m_ibeta);
 
             // advance position and momentum (exact drift)
-            x = xout + m_slice_ds * px * drift.inv_pz;
+            x = xout + m_slice_ds * px * kin.inv_pz;
             // pxout = px;
-            y = yout + m_slice_ds * py * drift.inv_pz;
+            y = yout + m_slice_ds * py * kin.inv_pz;
             // pyout = py;
-            t = tout + m_slice_ds * drift.dt_ds;
+            t = tout + m_slice_ds * kin.dt_ds;
             // ptout = pt;
 
             // assign updated momenta

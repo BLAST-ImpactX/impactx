@@ -127,6 +127,12 @@ class Token:
     line: int
     column: int
     file: Optional[str] = None  # input file of the token, for messages
+    text: Optional[str] = None  # source spelling, e.g., "K1" or "3" for value 3.0
+
+    @property
+    def spelling(self) -> str:
+        """The token as written in the input."""
+        return self.text if self.text is not None else str(self.value)
 
     def __repr__(self):
         return f"Token({self.type.name}, {self.value!r}, line={self.line})"
@@ -310,6 +316,8 @@ class MADXLexer:
             char = self._peek()
             start_line = self.line
             start_col = self.column
+            start_pos = self.pos
+            count = len(tokens)
 
             # Number
             if char.isdigit() or (
@@ -429,6 +437,9 @@ class MADXLexer:
                 raise MADXInputError(
                     f"Unexpected character: {char!r}", start_line, file=self.file
                 )
+
+            if len(tokens) > count:
+                tokens[-1].text = self.text[start_pos : self.pos]
 
         tokens.append(Token(TokenType.EOF, None, self.line, self.column))
         for token in tokens:
@@ -1308,14 +1319,17 @@ class MADXParser:
         self.pos = 0
         self._current_file = None
         self._root_dir: Optional[str] = None
-        # Element attributes that are semantically string-valued in MAD-X.
-        # These can appear as bare identifiers (unquoted), e.g. APERTYPE=ellipse.
+        # The string attributes of MAD-X elements (`src/mad_dict.c`), which can be
+        # unquoted, e.g. APERTYPE=ellipse.
         self._string_element_attributes = {
             "apertype",
             "type",
             "rbend_length",
             "comments",
             "from",
+            "lfile",
+            "tfile",
+            "f3string",
         }
 
     def _current(self) -> Token:
@@ -1582,10 +1596,15 @@ class MADXParser:
             self._skip_until_semicolon()
             return
 
-        # Parse comma-separated attribute assignments.
-        while self._current().type == TokenType.COMMA:
-            self._advance()
-            if self._current().type != TokenType.IDENTIFIER:
+        # Parse the attributes, with optional commas as in an element definition.
+        while True:
+            has_comma = self._current().type == TokenType.COMMA
+            if has_comma:
+                self._advance()
+            if self._current().type != TokenType.IDENTIFIER or (
+                not has_comma
+                and self._peek(1).type not in (TokenType.EQUALS, TokenType.COLON_EQUALS)
+            ):
                 break
 
             attr_name = self._advance().value.lower()
@@ -1598,22 +1617,11 @@ class MADXParser:
             is_deferred = self._current().type == TokenType.COLON_EQUALS
             self._advance()
 
-            if (
-                attr_name in self._string_element_attributes
-                and self._current().type == TokenType.IDENTIFIER
-            ):
-                value = self._advance().value
-                elem.attributes[attr_name] = value
-                elem.attribute_exprs.pop(attr_name, None)
-            elif (
-                attr_name in self._string_element_attributes
-                and self._current().type == TokenType.STRING
-            ):
-                value = self._advance().value
-                elem.attributes[attr_name] = value
+            if self._is_string_value(attr_name):
+                elem.attributes[attr_name] = self._parse_string_value()
                 elem.attribute_exprs.pop(attr_name, None)
             else:
-                expr = self._parse_expression()
+                expr = self._parse_expression(attribute=True)
                 if is_deferred:
                     elem.attribute_exprs[attr_name] = expr
                     elem.attributes[attr_name] = None
@@ -1650,7 +1658,7 @@ class MADXParser:
                 if self._current().type == TokenType.IDENTIFIER:
                     var_name = self._advance().value.lower()
                 else:
-                    expr = self._parse_expression()
+                    expr = self._parse_expression(attribute=True)
                     var_name = str(self.context.evaluate(expr)).lower()
             elif attr_name == "expr":
                 # Accept both expression syntax and quoted expression text.
@@ -1661,14 +1669,21 @@ class MADXParser:
                         file=expr_string.file,
                         line=expr_string.line,
                     ).tokenize()
+                    # MAD-X reads "VAR := ... + EXPR;" as input (mad_cmd.c,
+                    # exec_add_expression), so a semicolon can end EXPR
+                    while (
+                        len(expr_tokens) > 1
+                        and expr_tokens[-2].type == TokenType.SEMICOLON
+                    ):
+                        del expr_tokens[-2]
                     add_expr = MADXExpressionParser(
                         expr_tokens, file=expr_string.file
                     ).parse_complete_expression()
                 else:
-                    add_expr = self._parse_expression()
+                    add_expr = self._parse_expression(attribute=True)
             else:
                 # Unknown attribute, consume expression and ignore.
-                self._parse_expression()
+                self._parse_expression(attribute=True)
 
         self._expect(TokenType.SEMICOLON)
 
@@ -2111,26 +2126,16 @@ class MADXParser:
             # Check for = or :=
             if self._current().type == TokenType.COLON_EQUALS:
                 self._advance()
-                expr = self._parse_expression()
+                expr = self._parse_expression(attribute=True)
                 attribute_exprs[attr_name] = expr
                 # := means deferred evaluation; don't evaluate now
                 attributes[attr_name] = None
             elif self._current().type == TokenType.EQUALS:
                 self._advance()
-                # MAD-X supports unquoted identifiers for string-like attributes,
-                # e.g. APERTYPE=ellipse. Treat such identifiers as string literals.
-                if (
-                    attr_name in self._string_element_attributes
-                    and self._current().type == TokenType.IDENTIFIER
-                ):
-                    attributes[attr_name] = self._advance().value
-                elif (
-                    attr_name in self._string_element_attributes
-                    and self._current().type == TokenType.STRING
-                ):
-                    attributes[attr_name] = self._advance().value
+                if self._is_string_value(attr_name):
+                    attributes[attr_name] = self._parse_string_value()
                 else:
-                    expr = self._parse_expression()
+                    expr = self._parse_expression(attribute=True)
                     attributes[attr_name] = self.context.evaluate(expr)
             else:
                 # Boolean flag
@@ -2198,12 +2203,14 @@ class MADXParser:
                     # REFER value is an identifier: centre, entry, or exit
                     if self._current().type == TokenType.IDENTIFIER:
                         refer = self._advance().value.lower()
-                    else:
-                        self._parse_expression()  # consume unexpected form
+                    else:  # consume unexpected form
+                        self._parse_expression(attribute=True)
                 elif attr_name == "l":
-                    length = self.context.evaluate(self._parse_expression())
+                    length = self.context.evaluate(
+                        self._parse_expression(attribute=True)
+                    )
                 else:
-                    self._parse_expression()  # consume but discard
+                    self._parse_expression(attribute=True)  # consume but discard
             # else: boolean flag, ignore
 
         # MAD-X places elements by their entry or exit only for ENTRY and EXIT, else
@@ -2277,9 +2284,9 @@ class MADXParser:
                             if self._current().type == TokenType.IDENTIFIER:
                                 from_elem = self._advance().value
                             else:
-                                self._parse_expression()  # consume
+                                self._parse_expression(attribute=True)  # consume
                         else:
-                            expr = self._parse_expression()
+                            expr = self._parse_expression(attribute=True)
                             if attr_name == "at":
                                 at_pos = self.context.evaluate(expr)
                 self._expect(TokenType.SEMICOLON)
@@ -2493,10 +2500,16 @@ class MADXParser:
             self.tokens[start:end] + [eof], file=last.file or self._current_file
         )
 
-    def _parse_expression(self, *, option_value: bool = False) -> Expression:
-        """Parse a delimited expression, or a value followed by an OPTION flag."""
+    def _parse_expression(self, *, attribute: bool = False) -> Expression:
+        """Parse a value up to the next comma or semicolon.
+
+        :param attribute: the value of a command or element attribute. As in MAD-X
+            (mad_cmdpar.c, decode_par), TRUE, FALSE and a {...} array end there, so
+            that the next attribute can follow without a comma.
+        """
         # Find the extent of the expression (until comma, semicolon, or rparen at depth 0)
         start = self.pos
+        array = attribute and self._current().type == TokenType.LBRACE
         paren_depth = 0
         brace_depth = 0
 
@@ -2511,6 +2524,9 @@ class MADXParser:
                 brace_depth += 1
             elif self._current().type == TokenType.RBRACE:
                 brace_depth -= 1
+                if array and brace_depth == 0:
+                    self.pos += 1
+                    break
             elif (
                 self._current().type in (TokenType.COMMA, TokenType.SEMICOLON)
                 and paren_depth == 0
@@ -2520,16 +2536,46 @@ class MADXParser:
             self.pos += 1
 
         end = self.pos
-        self.pos = start
+        first = self.tokens[start]
+        if (
+            attribute
+            and first.type == TokenType.IDENTIFIER
+            and first.value in ("true", "false")
+        ):
+            end = start + 1
 
-        expr_parser = self._expression_parser(start, end)
-        if option_value:
-            expr = expr_parser.parse_expression()
-            self.pos = start + expr_parser.pos
-        else:
-            expr = expr_parser.parse_complete_expression()
-            self.pos = end
+        expr = self._expression_parser(start, end).parse_complete_expression()
+        self.pos = end
         return expr
+
+    def _is_string_value(self, attr_name: str) -> bool:
+        """Whether the value of an element attribute is a string."""
+        return (
+            attr_name in self._string_element_attributes
+            and self._current().type
+            in (
+                TokenType.IDENTIFIER,
+                TokenType.STRING,
+                TokenType.NUMBER,
+            )
+        )
+
+    def _parse_string_value(self) -> str:
+        """Parse the value of a string attribute, as in MAD-X: quoted, or lowercase
+        text up to a space, comma or semicolon, e.g., ``TYPE=MB-2A``."""
+        token = self._advance()
+        if token.type == TokenType.STRING:
+            return token.value
+        text = token.spelling
+        while (
+            self._current().type
+            not in (TokenType.COMMA, TokenType.SEMICOLON, TokenType.EOF)
+            and self._current().line == token.line
+            and self._current().column == token.column + len(token.spelling)
+        ):
+            token = self._advance()
+            text += token.spelling
+        return text.lower()
 
     def _parse_variable_assignment(self, integer: bool = False):
         """Parse a variable assignment."""
@@ -2635,7 +2681,7 @@ class MADXParser:
             elif attr_name == "sequence":
                 sequence_name = self._parse_beam_name()
             else:
-                exprs[attr_name] = self._parse_expression()
+                exprs[attr_name] = self._parse_expression(attribute=True)
 
         self._expect(TokenType.SEMICOLON)
 
@@ -2880,7 +2926,7 @@ class MADXParser:
             else:
                 if self._current().type == TokenType.EQUALS:
                     self._advance()
-                    self._parse_expression()
+                    self._parse_expression(attribute=True)
 
         self._expect(TokenType.SEMICOLON)
 
@@ -2891,10 +2937,11 @@ class MADXParser:
             OPTION, RBARC=true, THIN_FOC=false;
             OPTION, ECHO;
             OPTION, -WARN;
-            OPTION, -INFO -DEBUG;
+            OPTION, -INFO -DEBUG, RBARC=FALSE -WARN;
 
         As in MAD-X, options need no comma between them: its command scanner
-        (mad_cmdin.c, scan_in_cmd) skips commas instead of requiring them.
+        (mad_cmdin.c, scan_in_cmd) skips commas instead of requiring them. Only a
+        number, as in FDSTEP=1E-3, needs a comma after it.
         """
         self._advance()  # skip 'option'
 
@@ -2919,7 +2966,7 @@ class MADXParser:
 
             if self._current().type in (TokenType.EQUALS, TokenType.COLON_EQUALS):
                 self._advance()
-                expr = self._parse_expression(option_value=True)
+                expr = self._parse_expression(attribute=True)
                 value = self.context.evaluate(expr)
             else:
                 # Bare flag means "set true" unless explicitly negated.
@@ -2970,7 +3017,7 @@ class MADXParser:
                 # Unknown attribute, skip its value
                 if self._current().type == TokenType.EQUALS:
                     self._advance()
-                    self._parse_expression()
+                    self._parse_expression(attribute=True)
 
         self._expect(TokenType.SEMICOLON)
 

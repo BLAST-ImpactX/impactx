@@ -440,13 +440,16 @@ def test_sequence_refer_typo_raises():
 def test_option_flags_without_commas():
     """MAD-X reads options that follow each other without a comma"""
     parser = MADXParser()
-    parser.parse_string("OPTION, -THIN_FOC;\n")
-    parser.parse_string("OPTION, -ECHO, WARN, -INFO -DEBUG, RBARC=FALSE THIN_FOC;\n")
+    parser.parse_string("OPTION, -THIN_FOC, TRACE;\n")
+    parser.parse_string(
+        "OPTION, -ECHO, WARN, -INFO -DEBUG, RBARC=FALSE -TRACE THIN_FOC;\n"
+    )
     assert parser.getOption("echo") == 0.0
     assert parser.getOption("warn") == 1.0
     assert parser.getOption("info") == 0.0
     assert parser.getOption("debug") == 0.0
     assert parser.getOption("rbarc") == 0.0
+    assert parser.getOption("trace") == 0.0
     assert parser.getOption("thin_foc") == 1.0
 
 
@@ -1085,7 +1088,7 @@ TOTAL_NONE = BEAM%NOSUCH->ENERGY;
         ),
         ("BEAM, RADIATE;", None, {"radiate": 1.0, "bunched": 1.0}),
         ("BEAM, -RADIATE, -BUNCHED;", None, {"radiate": 0.0, "bunched": 0.0}),
-        ("BEAM, RADIATE=TRUE, BUNCHED=FALSE;", None, {"radiate": 1.0, "bunched": 0.0}),
+        ("BEAM, RADIATE=TRUE BUNCHED=FALSE;", None, {"radiate": 1.0, "bunched": 0.0}),
         # a quoted sequence name keeps its case, so `a` keeps the default beam
         (
             'BEAM, PARTICLE=ELECTRON, ENERGY=2; BEAM, SEQUENCE="A", PARTICLE=PROTON, ENERGY=5;',
@@ -1335,6 +1338,7 @@ def test_use_skips_an_unknown_sequence(statement, skipped):
         ("X = 2 3*-1;", 2),
         ("Q: QUADRUPOLE, L=1 K1=2;", 2),
         ("Q: QUADRUPOLE, K1=1.0\n K1S:=0.0;", 3),
+        ("OPTION, FDSTEP=1E-3 WARN;", 2),
         ("IF (V > 2 3) { V=1; };", 2),
         ('ADD2EXPR, VAR=V, EXPR="2 3";', 2),
     ],
@@ -1347,13 +1351,16 @@ def test_trailing_expression_tokens(tmp_madx, statement, line):
     assert excinfo.value.line_number == line
 
 
-def test_lenient_line_commas():
-    """LINE allows whitespace between element names."""
+def test_lenient_commas():
+    """As in MAD-X, no comma is needed after TRUE, FALSE, a {...} array or a string
+    value, and between LINE members."""
     parser = MADXParser()
     parser.parse_string(
         """\
 BEAM, PARTICLE=PROTON, ENERGY=7000.0;
-QSS01: QUADRUPOLE, L=0.5, K1=1.0, K1S:=0.0;
+QSS01: QUADRUPOLE, L=0.5, THICK=TRUE K1=1.0, TYPE=2A K1S:=0.0;
+M: MULTIPOLE, KNL={0, 0.1} KSL={0, 0.2};
+M, KNL={0, 0.3} KSL={0, 0.4};
 D1: DRIFT, L=1.0;
 ! Missing comma between LINE elements
 MYLINE: LINE=(QSS01 D1 QSS01);
@@ -1361,10 +1368,11 @@ USE, SEQUENCE=MYLINE;
 """
     )
     beamline = parser.getBeamline()
-    assert len(beamline) == 3
-    assert beamline[0]["type"] == "quadrupole"
-    assert beamline[1]["type"] == "drift"
-    assert beamline[2]["type"] == "quadrupole"
+    assert [e["type"] for e in beamline] == ["quadrupole", "drift", "quadrupole"]
+    assert beamline[0]["k1"] == 1.0
+    assert parser.getElement("qss01").attributes["type"] == "2a"
+    multipole = parser.getElement("m").attributes
+    assert (multipole["knl"], multipole["ksl"]) == ([0.0, 0.3], [0.0, 0.4])
 
 
 def test_exist_function():
@@ -1896,13 +1904,14 @@ WHILE (-(N+1)^2 > -10) { N = N + 1; };
 
 
 def test_power_sign_add2expr():
-    """A quoted ``ADD2EXPR`` expression uses the same grammar as other input."""
+    """A quoted ``ADD2EXPR`` expression uses the same grammar as other input, and
+    can end in a semicolon as in MAD-X."""
     parser = MADXParser()
     parser.parse_string(
         """\
 A = 2;
 X := 1;
-ADD2EXPR, VAR=X, EXPR="-A^2";
+ADD2EXPR, VAR=X, EXPR="-a^2;";
 """
     )
     assert parser.getVariable("x") == tight_approx(-3.0)

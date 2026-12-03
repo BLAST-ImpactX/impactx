@@ -1143,6 +1143,7 @@ class ImpactX:
         | elements.ChrDrift
         | elements.ChrPlasmaLens
         | elements.ChrQuad
+        | elements.ChrSoftQuadrupole
         | elements.ConstF
         | elements.BeamMonitor
         | elements.DipEdge
@@ -1324,6 +1325,7 @@ def push(
     | elements.ChrDrift
     | elements.ChrPlasmaLens
     | elements.ChrQuad
+    | elements.ChrSoftQuadrupole
     | elements.ConstF
     | elements.BeamMonitor
     | elements.DipEdge
@@ -1372,6 +1374,7 @@ def push(
     | elements.ChrDrift
     | elements.ChrPlasmaLens
     | elements.ChrQuad
+    | elements.ChrSoftQuadrupole
     | elements.ConstF
     | elements.BeamMonitor
     | elements.DipEdge
@@ -1416,6 +1419,7 @@ def reverse(
     | elements.ChrDrift
     | elements.ChrPlasmaLens
     | elements.ChrQuad
+    | elements.ChrSoftQuadrupole
     | elements.ConstF
     | elements.BeamMonitor
     | elements.DipEdge

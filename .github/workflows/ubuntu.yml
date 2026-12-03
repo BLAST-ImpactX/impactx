@@ -49,6 +49,8 @@ jobs:
     - name: install dependencies
       run: |
         .github/workflows/dependencies/gcc-openmpi.sh
+        # oldest supported GCC (the default GCC 11 is too old)
+        sudo apt-get install -y g++-12
 
     - name: install optimizer dependencies (covers optional tests)
       run: |
@@ -73,6 +75,7 @@ jobs:
 
     - name: build ImpactX
       run: |
+        export CC=gcc-12 CXX=g++-12
         cmake -S . -B build            \
           -DBUILDNAME=Linux-GCC-DP-MPI-Debug \
           -DSITE=GitHub                \
@@ -239,7 +242,7 @@ jobs:
         python3 examples/fodo/run_fodo.py
 
     - name: Python CodSpeedHQ Benchmarks
-      uses: CodSpeedHQ/action@78102a468f96d8e0ccb92d0ec49425753fc42062 # v5.6.0
+      uses: CodSpeedHQ/action@b1f28b5eccf7cb5bfe6a2a89cb3053eb67f1150c # v5.8.0
       env:
         OMP_NUM_THREADS: 1
         IS_CODESPEED_CPU_SIMULATION: 1

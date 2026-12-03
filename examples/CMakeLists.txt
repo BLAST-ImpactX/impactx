@@ -2310,3 +2310,11 @@ add_impactx_test(bend-isr-scaling.py
     examples/incoherent_synchrotron/analysis_bend_isr_scaling.py
     OFF  # no plot script yet
 )
+
+# Scaling Test for a Chromatic Soft-Edge Quadrupole ###########
+add_impactx_test(quad-softedge-chromatic.py
+    examples/quadrupole_softedge/run_quadrupole_softedge_chromatic.py
+    ON    # ImpactX MPI-parallel
+    OFF  # analysis in situ in run script
+    OFF  # no plot script yet
+)

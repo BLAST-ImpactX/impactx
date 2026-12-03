@@ -143,4 +143,3 @@ We run the following script to analyze correctness:
    .. literalinclude:: analysis_bend_isr_scaling.py
       :language: python3
       :caption: You can copy this file from ``examples/incoherent_synchrotron/analysis_bend_isr_scaling.py``.
-

@@ -6,8 +6,9 @@
 #
 # -*- coding: utf-8 -*-
 
-from impactx import ImpactX, distribution, elements
 from scipy import constants
+
+from impactx import ImpactX, distribution, elements
 
 sim = ImpactX()
 
@@ -27,7 +28,9 @@ bunch_charge_C = 1.0e-12  # used with space charge
 npart = 100000  # number of macro particles
 
 # electron rest energy for scaling tests
-electron_rest_energy_MeV = constants.physical_constants['electron mass energy equivalent in MeV'][0]
+electron_rest_energy_MeV = constants.physical_constants[
+    "electron mass energy equivalent in MeV"
+][0]
 
 # mass and charge scaling
 charge_scale = 2.0
@@ -35,7 +38,9 @@ mass_scale = 3.0
 
 charge_qe = charge_scale * -1
 mass_MeV = mass_scale * electron_rest_energy_MeV
-kin_energy_MeV = mass_scale * electron_kin_energy_MeV  # we scale energy to keep gamma fixed
+kin_energy_MeV = (
+    mass_scale * electron_kin_energy_MeV
+)  # we scale energy to keep gamma fixed
 
 #   reference particle
 ref = sim.beam.ref

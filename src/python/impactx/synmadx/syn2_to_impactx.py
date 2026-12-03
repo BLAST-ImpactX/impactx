@@ -158,7 +158,17 @@ def cnv_sbend(elem, order):
     ds = length
     phi = bendangle * 180 / np.pi
 
-    if not cf:
+    if order == Order.linear and k1s == 0.0:
+        # linear models, the sextupole component is dropped
+        if not cf:
+            main_bend_elem = impactx.elements.Sbend(
+                ds=ds, rc=radius_of_curvature, name=nm, nslice=ns, rotation=rot
+            )
+        else:
+            main_bend_elem = impactx.elements.CFbend(
+                ds=ds, rc=radius_of_curvature, k=k1, name=nm, nslice=ns, rotation=rot
+            )
+    elif not cf:
         # just a normal bend, use ExactSbend
         main_bend_elem = impactx.elements.ExactSbend(
             ds=ds, phi=phi, name=nm, nslice=ns, rotation=rot
@@ -169,8 +179,8 @@ def cnv_sbend(elem, order):
 
         # is CF, use ExactCFbend
         if order == Order.linear:
-            # linear order requested. Just use moments
-            # up to quadrupole
+            # no linear bend model has a skew quadrupole: use moments
+            # up to quadrupole in ExactCFbend
             knormal = [1 / radius_of_curvature, k1]
             kskew = [0.0, k1s]
         else:
@@ -279,7 +289,17 @@ def cnv_rbend(elem, order):
     ds = length
     phi = bendangle * 180 / np.pi
 
-    if not cf:
+    if order == Order.linear and k1s == 0.0:
+        # linear models, the sextupole component is dropped
+        if not cf:
+            main_bend_elem = impactx.elements.Sbend(
+                ds=ds, rc=radius_of_curvature, name=nm, nslice=ns, rotation=rot
+            )
+        else:
+            main_bend_elem = impactx.elements.CFbend(
+                ds=ds, rc=radius_of_curvature, k=k1, name=nm, nslice=ns, rotation=rot
+            )
+    elif not cf:
         # just a normal bend, use ExactSbend
         main_bend_elem = impactx.elements.ExactSbend(
             ds=ds, phi=phi, name=nm, nslice=ns, rotation=rot
@@ -290,8 +310,8 @@ def cnv_rbend(elem, order):
 
         # is CF, use ExactCFbend
         if order == Order.linear:
-            # linear order requested. Just use moments
-            # up to quadrupole
+            # no linear bend model has a skew quadrupole: use moments
+            # up to quadrupole in ExactCFbend
             knormal = [1 / radius_of_curvature, k1]
             kskew = [0.0, k1s]
         else:

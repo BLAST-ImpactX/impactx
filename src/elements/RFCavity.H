@@ -531,7 +531,7 @@ namespace impactx::elements
          * @param cos_coef TODO
          * @param sin_coef TODO
          * @param z_data Optional longitudinal positions of the single-particle wake function in m,
-         *               ascending from 0 in uniform steps
+         *               strictly increasing
          * @param wake_x_data Optional horizontal single-particle wake function data: not yet
          *                    implemented, has to be absent or empty
          * @param wake_y_data Optional vertical single-particle wake function data: not yet

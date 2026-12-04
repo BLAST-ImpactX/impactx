@@ -137,6 +137,28 @@ namespace impactx
                 "Differentiable tracking: the following lattice elements do not provide "
                 "a VJP (adjoint) and are not identity elements:" + unsupported);
         }
+
+        // the backward pass inverts each element with reverse(), which for a LinearMap
+        // needs a symplectic transport map: check before the pass changes any state
+        std::string not_symplectic;
+        for (std::size_t i = 0; i < lattice.size(); ++i)
+        {
+            auto const * linear_map = elements::get_if<elements::LinearMap>(lattice[i]);
+            if (linear_map != nullptr && !linear_map->symplectic())
+            {
+                not_symplectic += "\n  element " + std::to_string(i);
+                if (elements::has_name(lattice[i])) {
+                    not_symplectic += " '" + elements::name(lattice[i]) + "'";
+                }
+            }
+        }
+        if (!not_symplectic.empty())
+        {
+            throw std::runtime_error(
+                "Differentiable tracking: the transport map of the following LinearMap "
+                "elements is not symplectic, so the backward pass cannot invert them:"
+                + not_symplectic);
+        }
     }
 #endif // ImpactX_ADJOINT
 

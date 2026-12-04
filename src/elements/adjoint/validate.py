@@ -67,8 +67,36 @@ _PARAMETERS = {
     "kt": 0.4,
     "curvature": 0.5,
 }
+
+
+def _coupled_symplectic_map() -> np.ndarray:
+    """A fixed, fully coupled symplectic 6x6 map in (x, px, y, py, t, pt) order.
+
+    A thin lens, a drift with a longitudinal slip, a roll coupling x and y, and a
+    dispersive shear (x += eta pt, t += eta px).
+    """
+    lens = np.diag([1.0] * 6)
+    lens[1, 0], lens[3, 2] = -0.7, 0.4
+    drift = np.diag([1.0] * 6)
+    drift[0, 1], drift[2, 3], drift[4, 5] = 1.3, 1.3, 0.2
+    c, s = np.cos(0.3), np.sin(0.3)
+    roll = np.diag([1.0] * 6)
+    roll[np.ix_([0, 2], [0, 2])] = roll[np.ix_([1, 3], [1, 3])] = [[c, s], [-s, c]]
+    shear = np.diag([1.0] * 6)
+    shear[0, 5], shear[4, 1] = 0.25, 0.25
+    R = shear @ roll @ drift @ lens
+    omega = np.kron(np.eye(3), [[0.0, 1.0], [-1.0, 0.0]])
+    assert np.allclose(R.T @ omega @ R, omega), "not symplectic"
+    return R
+
+
 _MEMBERS = {
     "m_unit": 0,  # ChrQuad: quadrupole strength in 1/m^2 (MAD-X convention)
+    # LinearMap: the entries of its transport map
+    **{
+        f"m_transport_map_{i + 1}_{j + 1}": v
+        for (i, j), v in np.ndenumerate(_coupled_symplectic_map())
+    },
 }
 
 

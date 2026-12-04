@@ -10,6 +10,11 @@ place and accumulating gradients w.r.t. both the initial beam state and the
 elements' float parameters. Only the final beam and reference particle are kept
 for the backward pass, which can therefore be run more than once.
 
+A ``LinearMap`` is inverted with the symplectic inverse of its transport map, so the
+map must be symplectic; tracking checks this before it starts. The recovered state
+is then exact up to the symplecticity of the stored map, which the check accepts to
+1e-10 in double and 1e-4 in single precision.
+
 Requires ImpactX to be built with ``-DImpactX_ADJOINT=ON`` (the default) and
 PyTorch to be importable.
 

@@ -233,7 +233,9 @@ def _build(el: ElementMap):
     return cg_pairs, used_phase, hoist.constants
 
 
-def _signature(el: ElementMap, method: str, spin: bool, used_phase) -> str:
+def _signature(
+    el: ElementMap, method: str, spin: bool, used_phase, writes_grads: bool = True
+) -> str:
     C = "T_Real const & AMREX_RESTRICT"
     R = "T_Real & AMREX_RESTRICT"
     unused = "[[maybe_unused]] "
@@ -244,7 +246,10 @@ def _signature(el: ElementMap, method: str, spin: bool, used_phase) -> str:
     if spin:
         args += [f"{unused}{R} gsx", f"{unused}{R} gsy", f"{unused}{R} gsz"]
     if el.params:
-        args.append("T_Real * AMREX_RESTRICT grad_params")
+        # unused if every parameter gradient is zero (e.g. LinearMap's ds)
+        args.append(
+            f"{'' if writes_grads else unused}T_Real * AMREX_RESTRICT grad_params"
+        )
     args.append(
         f"[[maybe_unused]] mixin::AdjointConstants<{el.gpu_class}> const & AMREX_RESTRICT adjc"
     )
@@ -370,7 +375,16 @@ def generate_header(el: ElementMap) -> str:
     )
     out.append("     * accumulate the per-particle parameter gradients (+=).")
     out.append("     */")
-    out.append(_signature(el, "phasespace_adjoint", spin=False, used_phase=used_phase))
+    writes_grads = any(lhs.startswith("grad_params") for lhs, _ in cg_pairs)
+    out.append(
+        _signature(
+            el,
+            "phasespace_adjoint",
+            spin=False,
+            used_phase=used_phase,
+            writes_grads=writes_grads,
+        )
+    )
     out.append("    {")
     out.append("        using namespace amrex::literals; // for _prt")
     out.append("        using namespace std; // unqualified math for SIMD ADL")

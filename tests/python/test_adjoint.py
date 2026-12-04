@@ -382,6 +382,106 @@ def test_quad_gradcheck(k):
         sim.finalize()
 
 
+def _coupled_linear_map(*, ds=0.5, name="lm"):
+    """A LinearMap whose symplectic transport map couples the planes: a rolled
+    quadrupole, a bend and a solenoid."""
+    from impactx import Map6x6, RefPart
+
+    ref = RefPart()
+    ref.set_species("electron").set_kin_energy_MeV(100.0)
+    total = np.eye(6)
+    for el in (
+        elements.Quad(ds=0.3, k=2.0, rotation=30.0),
+        elements.Sbend(ds=0.5, rc=3.0),
+        elements.Sol(ds=0.4, ks=1.5),
+    ):
+        total = np.array(el.transfer_map(ref).to_numpy()) @ total
+    R = Map6x6.identity()
+    for (i, j), v in np.ndenumerate(total):
+        R[i + 1, j + 1] = float(v)
+    return elements.LinearMap(R=R, ds=ds, name=name)
+
+
+def test_linearmap_gradcheck():
+    """gradcheck of a LinearMap w.r.t. the state and ds; the map does not depend on
+    ds, so its gradient is zero."""
+    from impactx import autograd as ixad
+
+    sim = _make_sim([_coupled_linear_map()])
+    try:
+        x, y, t, px, py, pt = ixad.beam_state(sim, requires_grad=True)
+        ds = ixad.lattice_param(sim, 0, "ds", requires_grad=True)
+
+        def f(x, y, t, px, py, pt, ds):
+            out = ixad.track(sim, x, y, t, px, py, pt, params={(0, "ds"): ds})
+            return torch.stack([(o**2).sum() for o in out]).sum()
+
+        assert torch.autograd.gradcheck(
+            f, (x, y, t, px, py, pt, ds), eps=1e-6, atol=1e-6, rtol=1e-3
+        )
+        f(x, y, t, px, py, pt, ds).backward()
+        assert float(ds.grad) == 0.0
+    finally:
+        sim.finalize()
+
+
+def test_linearmap_between_quads_gradcheck():
+    """Gradients pass through a LinearMap: gradcheck w.r.t. the state and the k of
+    the quadrupoles before and after it."""
+    from impactx import autograd as ixad
+
+    sim = _make_sim(
+        [
+            elements.Quad(ds=0.3, k=1.5, nslice=1, name="q1"),
+            _coupled_linear_map(),
+            elements.Quad(ds=0.3, k=-1.2, nslice=1, name="q2"),
+        ]
+    )
+    try:
+        state = ixad.beam_state(sim, requires_grad=True)
+        k1 = ixad.lattice_param(sim, 0, "k", requires_grad=True)
+        k2 = ixad.lattice_param(sim, 2, "k", requires_grad=True)
+
+        def f(x, y, t, px, py, pt, k1, k2):
+            params = {(0, "k"): k1, (2, "k"): k2}
+            out = ixad.track(sim, x, y, t, px, py, pt, params=params)
+            return torch.stack([(o**2).sum() for o in out]).sum()
+
+        assert torch.autograd.gradcheck(
+            f, (*state, k1, k2), eps=1e-6, atol=1e-6, rtol=1e-3
+        )
+    finally:
+        sim.finalize()
+
+
+def test_linearmap_not_symplectic_raises():
+    """The backward pass inverts a LinearMap with its symplectic inverse: a transport
+    map that is not symplectic is rejected before tracking (track) and before the
+    backward pass (track_particles_adjoint), with the beam and lattice unchanged."""
+    from impactx import Map6x6
+    from impactx import autograd as ixad
+
+    R = Map6x6.identity()
+    R[1, 1] = 2.0
+    sim = _make_sim([elements.LinearMap(R=R, ds=0.5, name="stretch")])
+    try:
+        state = ixad.beam_state(sim, requires_grad=True)
+        with pytest.raises(RuntimeError, match="not symplectic"):
+            ixad.track(sim, *state)
+
+        sim.track_particles()  # the forward push needs no inverse
+        final = [_np(s).copy() for s in ixad.beam_state(sim)]
+        adj = impactx_pybind.add_cotangent_components(sim, False)
+        with pytest.raises(RuntimeError, match="not symplectic"):
+            impactx_pybind.track_particles_adjoint(sim, adj)
+        for a, b in zip(ixad.beam_state(sim), final):
+            np.testing.assert_array_equal(_np(a), b)
+        element = sim.lattice[0]
+        assert element.R[1, 1] == 2.0 and element.ds == 0.5  # not reversed
+    finally:
+        sim.finalize()
+
+
 def test_no_grad_identity():
     """autograd.track must reproduce the plain gradient-free track_particles output."""
     from impactx import autograd as ixad
@@ -762,6 +862,7 @@ def test_adjoint_param_names_are_settable_properties():
         "ConstF",
         "Drift",
         "ExactDrift",
+        "LinearMap",
         "Quad",
         "Sbend",
     }
@@ -793,6 +894,7 @@ _MANY_PARTICLE_CASES = {
         lambda: elements.ConstF(ds=0.4, kx=1.2, ky=-0.8, kt=5e-4, nslice=2, name="e"),
         ["ds", "kx", "ky", "kt"],
     ),
+    "LinearMap": (lambda: _coupled_linear_map(name="e"), ["ds"]),
 }
 
 

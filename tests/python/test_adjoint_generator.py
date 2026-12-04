@@ -23,6 +23,7 @@ import importlib
 import math
 import os
 import pathlib
+import re
 import sys
 
 import numpy as np
@@ -422,7 +423,7 @@ def _mp_sinc(z):
 def _map_functions(compile_commands, name):
     """An element's translated map as mpmath functions of (state, params, constants).
 
-    Returns (parameter names, constant names, {coordinate: function}).
+    Returns (parameter names, the constants' C++ bindings, {coordinate: function}).
     """
     import sympy as sp
 
@@ -437,17 +438,59 @@ def _map_functions(compile_commands, name):
     args = [*forward_maps.PHASE, *params, *consts, forward_maps.NSLICE]
     modules = [{"quad_cosc": _mp_cosc, "quad_sinc": _mp_sinc}, "mpmath"]
     fns = {k: sp.lambdify(args, e, modules=modules) for k, e in fwd.items()}
-    return translator.param_names, [c.name for c in consts], fns
+    return translator.param_names, [translator.bindings[c] for c in consts], fns
 
 
-def _constant_value(name, ref, element):
-    """The value of a constant of a translated map: refpart_<x> is ref.x, m_<x> is
-    the element property x."""
-    if name.startswith("refpart_"):
-        return getattr(ref, name.removeprefix("refpart_"))
-    if name.startswith("m_"):
-        return getattr(element, name.removeprefix("m_"))
-    raise KeyError(f"no value for the constant {name}")
+# C++ members of matrix type -> the element's Python property of the same matrix
+_MATRIX_PROPERTIES = {"m_transport_map": "R"}
+
+
+def _constant_value(cxx, ref, element):
+    """The value of a constant of a translated map, from its C++ binding:
+    refpart.<x> or refpart.<x>() is the property ref.<x>, m_<x> the element property
+    <x>, and m_<matrix>(i,j) an entry of the element's matrix property."""
+    if m := re.fullmatch(r"refpart\.(\w+)(?:\(\))?", cxx):
+        return getattr(ref, m[1])
+    if m := re.fullmatch(r"(m_\w+)\((\d+)(?:,(\d+))?\)", cxx):
+        matrix = getattr(element, _MATRIX_PROPERTIES[m[1]])
+        return matrix[int(m[2]), int(m[3])] if m[3] else matrix[int(m[2])]
+    if m := re.fullmatch(r"m_(\w+)", cxx):
+        return getattr(element, m[1])
+    raise KeyError(f"no value for the constant {cxx}")
+
+
+def _linear_map_matrix(kind):
+    """A symplectic transport map for LinearMap, as a Map6x6: "identity", "quad" (a
+    quadrupole), or "coupled" (a rolled quadrupole, a bend, a solenoid and the
+    fully coupled map of validate.py, so that no entry is zero)."""
+    from impactx import Map6x6, RefPart
+
+    _, _, _, validate = _generator()
+    ref = RefPart()
+    ref.set_species("electron").set_kin_energy_MeV(100.0)
+    total = np.eye(6)
+    if kind in ("quad", "coupled"):
+        rotation = 30.0 if kind == "coupled" else 0.0
+        maps = [elements.Quad(ds=0.3, k=2.0, rotation=rotation)]
+        if kind == "coupled":
+            maps += [elements.Sbend(ds=0.5, rc=3.0), elements.Sol(ds=0.4, ks=1.5)]
+        for el in maps:
+            total = np.array(el.transfer_map(ref).to_numpy()) @ total
+    if kind == "coupled":
+        total = validate._coupled_symplectic_map() @ total
+    R = Map6x6.identity()
+    for (i, j), v in np.ndenumerate(total):
+        R[i + 1, j + 1] = float(v)
+    return R
+
+
+def _make_element(name, params):
+    """The element of a parity case, unsliced; for a LinearMap, "R" names a
+    _linear_map_matrix (it has no slices)."""
+    if name == "LinearMap":
+        params = dict(params, R=_linear_map_matrix(params["R"]))
+        return elements.LinearMap(name="e", **params)
+    return getattr(elements, name)(name="e", nslice=1, **params)
 
 
 # (element, parameters): every element with a VJP; for the focusing elements both
@@ -472,6 +515,7 @@ _PARITY_CASES = (
         ("ConstF", {"ds": 0.4, "kx": kx, "ky": ky, "kt": kt})
         for kx, ky, kt in ((1.2, -0.8, 5e-4), (0.0, 0.0, 0.0), (-3e-3, 3e-3, 2e-2))
     ]
+    + [("LinearMap", {"R": R, "ds": 0.5}) for R in ("identity", "quad", "coupled")]
 )
 
 
@@ -494,7 +538,12 @@ def test_forward_map_parity_covers_all_elements():
     "name,params",
     _PARITY_CASES,
     ids=[
-        name + "-" + "-".join(f"{k}={v:g}" for k, v in params.items())
+        name
+        + "-"
+        + "-".join(
+            f"{k}={v:g}" if isinstance(v, float) else f"{k}={v}"
+            for k, v in params.items()
+        )
         for name, params in _PARITY_CASES
     ],
 )
@@ -512,8 +561,8 @@ def test_forward_map_parity(name, params, reverse):
     _generator()
     import mpmath as mp
 
-    param_names, const_names, fns = _map_functions(compile_commands, name)
-    element = getattr(elements, name)(name="e", nslice=1, **params)
+    param_names, const_bindings, fns = _map_functions(compile_commands, name)
+    element = _make_element(name, params)
     if reverse:
         element.reverse()
     sim = _make_sim([element])
@@ -522,7 +571,7 @@ def test_forward_map_parity(name, params, reverse):
         ref = sim.beam.ref
         # the parameter values as stored (rounded to the particle precision)
         values = [mp.mpf(getattr(element, n)) for n in param_names]
-        consts = [mp.mpf(_constant_value(n, ref, element)) for n in const_names]
+        consts = [mp.mpf(_constant_value(c, ref, element)) for c in const_bindings]
         sim.track_particles()
         after = _phase_space(sim)
     finally:

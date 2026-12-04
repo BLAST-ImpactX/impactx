@@ -11,6 +11,7 @@
 #define IMPACTX_ELEMENT_LINEAR_MAP_H
 
 #include "particles/ImpactXParticleContainer.H"
+#include "mixin/adjoint.H"
 #include "mixin/gpuelement.H"
 #include "mixin/alignment.H"
 #include "mixin/beamoptic.H"
@@ -24,6 +25,7 @@
 #include <AMReX_REAL.H>
 #include <AMReX_SIMD.H>
 
+#include <array>
 #include <cmath>
 #include <stdexcept>
 #include <type_traits>
@@ -37,6 +39,9 @@ namespace impactx::elements
       public mixin::PipeAperture,
       public mixin::SpinTransport,
       public mixin::NoFinalize,
+#ifdef ImpactX_ADJOINT
+      public mixin::Adjoint<LinearMapGPU>,
+#endif
       public amrex::simd::Vectorized<amrex::simd::native_simd_size_particlereal>
     {
         static constexpr auto type = "LinearMap";
@@ -290,6 +295,12 @@ namespace impactx::elements
             return rotate_aligned_map(R);
         }
 
+#ifdef ImpactX_ADJOINT
+        /** Differentiable float parameters, in grad_* order (autograd glue). */
+        static constexpr std::array<char const *, 1> adjoint_param_names = {"ds"};
+        IMPACTX_DECLARE_ADJOINT_MEMBERS(LinearMapGPU)
+#endif // ImpactX_ADJOINT
+
         Map6x6 m_transport_map;  // 6x6 transport map
         amrex::ParticleReal m_ds;  // finite ds allowed for bookkeeping, but we do not allow slicing
     };
@@ -298,6 +309,9 @@ namespace impactx::elements
     using LinearMap = Element<LinearMapGPU>;
 
 } // namespace impactx
+
+// auto-generated per-element VJP definitions (guarded by ImpactX_ADJOINT inside)
+#include "LinearMap_adjoint.H"
 
 IMPACTX_PUSH_EXTERN_TEMPLATE(impactx::elements::LinearMapGPU)
 

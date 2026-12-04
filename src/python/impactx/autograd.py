@@ -88,6 +88,8 @@ def _gather(sim, comps):
 
     The tensors live on the device of the particle data and do not alias it.
     """
+    if not comps:
+        return ()
     parts = {c: [] for c in comps}
     for real in _tiles(sim):
         for c in comps:
@@ -100,6 +102,8 @@ def _gather(sim, comps):
 
 def _scatter(sim, comps, values):
     """Copy 1-D tensors (in the order of :func:`_gather`) into particle components."""
+    if not comps:
+        return
     offset = 0
     for real in _tiles(sim):
         count = len(real[comps[0]])
@@ -109,6 +113,18 @@ def _scatter(sim, comps, values):
                 torch.as_tensor(value).detach()[offset : offset + count]
             )
         offset += count
+
+
+def _fill(sim, comps, value):
+    """Set particle components to a value in place, without allocating a tensor.
+
+    Writes through torch, like :func:`_scatter`, so both run on the same stream.
+    """
+    if not comps:
+        return
+    for real in _tiles(sim):
+        for c in comps:
+            torch.as_tensor(real[c]).fill_(value)
 
 
 def beam_state(sim, *, requires_grad: bool = False, dtype=None):
@@ -211,6 +227,9 @@ if torch is not None:
 
             ctx.sim = sim
             ctx.manifest = manifest
+            # the cotangent of an output the loss does not use arrives as None, not
+            # as a tensor of zeros (backward sets it to zero in place)
+            ctx.set_materialize_grads(False)
             ctx.n_params = len(param_values)
             # each parameter gradient matches its tensor's dtype and device
             ctx.param_meta = [(p.dtype, p.device) for p in param_values]
@@ -233,14 +252,9 @@ if torch is not None:
             sim = ctx.sim
             grads_out = [gx, gy, gt, gpx, gpy, gpt]
 
-            # torch may pass undefined (None) cotangents for unused outputs; treat
-            # them as zeros sized to the beam (all-None means nothing to do).
-            present = [g for g in grads_out if g is not None]
-            if not present:
+            # the cotangents of the outputs the loss does not use are None (zero)
+            if all(g is None for g in grads_out):
                 return (None, None) + (None,) * 6 + (None,) * ctx.n_params
-            seed = [
-                g if g is not None else torch.zeros_like(present[0]) for g in grads_out
-            ]
 
             # The reverse pass recovers the primal by inverse-pushing the beam and
             # the reference particle in place, so restore both to the saved final
@@ -249,17 +263,30 @@ if torch is not None:
             sim.beam.set_ref_particle(ctx.final_ref)
             _scatter(sim, _PS_COMPS, ctx.saved_tensors)
 
-            # set up + seed the cotangents with dL/d(final state)
+            # set up + seed the cotangents with dL/d(final state): copy the given
+            # ones, set the others to zero in place (the components still hold the
+            # previous backward pass's values)
             adj = _cxx.add_cotangent_components(sim, False)
-            _scatter(sim, _cxx.adjoint_cotangent_names, seed)
+            names = _cxx.adjoint_cotangent_names
+            _scatter(
+                sim,
+                [n for n, g in zip(names, grads_out) if g is not None],
+                [g for g in grads_out if g is not None],
+            )
+            _fill(sim, [n for n, g in zip(names, grads_out) if g is None], 0.0)
 
             # reverse-mode pass: returns per-element parameter gradients, and the
             # cotangents now hold dL/d(initial state)
             param_grads = _cxx.track_particles_adjoint(sim, adj)
 
+            # dL/d(initial state) for the state inputs that need it (inputs 2-7 of
+            # forward): copies, since the next backward pass overwrites the
+            # cotangent components and torch may keep a returned tensor as .grad
+            wanted = ctx.needs_input_grad[2:8]
+            gathered = iter(_gather(sim, [n for n, w in zip(names, wanted) if w]))
             grad_state = tuple(
-                g.to(dtype=ctx.dtype, device=ctx.device)
-                for g in _gather(sim, _cxx.adjoint_cotangent_names)
+                next(gathered).to(dtype=ctx.dtype, device=ctx.device) if w else None
+                for w in wanted
             )
             grad_params = tuple(
                 torch.tensor(

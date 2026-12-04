@@ -486,6 +486,115 @@ def test_repeated_backward_restores_reference_particle():
         sim.finalize()
 
 
+def _drift_chrquad():
+    """A drift and a chromatic quadrupole: k at (1, "k") couples all coordinates."""
+    return [
+        elements.Drift(ds=0.3, nslice=2, name="d"),
+        elements.ChrQuad(ds=0.2, k=3.0, nslice=2, name="q"),
+    ]
+
+
+def _gradients(loss_of, *, state_grads=(True,) * 6):
+    """Gradients of loss_of(outputs) w.r.t. the initial state and k of _drift_chrquad.
+
+    state_grads: which state components require a gradient. Returns the six state
+    gradients (None where not required) and the gradient of k.
+    """
+    from impactx import autograd as ixad
+
+    sim = _make_sim(_drift_chrquad())
+    try:
+        state = ixad.beam_state(sim)
+        for s, wanted in zip(state, state_grads):
+            s.requires_grad_(wanted)
+        k = ixad.lattice_param(sim, 1, "k")
+        out = ixad.track(sim, *state, params={(1, "k"): k})
+        loss_of(out).backward()
+        return [s.grad for s in state], k.grad
+    finally:
+        sim.finalize()
+
+
+def test_state_gradients_only_where_required():
+    """Only the required state gradients are returned; the others and the parameter
+    gradient are those of a run that requires all state gradients."""
+    loss_of = lambda out: torch.stack([(o**2).sum() for o in out]).sum()  # noqa: E731
+    some = (False, True, False, True, False, False)
+
+    reference, k_reference = _gradients(loss_of)
+    for state_grads in ((False,) * 6, some):
+        grads, k_grad = _gradients(loss_of, state_grads=state_grads)
+        assert torch.equal(k_grad, k_reference)
+        for g, g_ref, wanted in zip(grads, reference, state_grads):
+            if wanted:
+                assert torch.equal(g, g_ref)
+            else:
+                assert g is None
+
+
+@pytest.mark.parametrize(
+    "used", [(0,), (0, 1), (0, 1, 2, 3, 4, 5)], ids=["x", "x-y", "all"]
+)
+def test_unused_outputs_have_zero_cotangents(used):
+    """An output the loss does not use has a zero cotangent: the gradients equal
+    those of the same loss with explicit zero terms of the other outputs."""
+
+    def loss_of(out):
+        return torch.stack([(out[i] ** 2).sum() for i in used]).sum()
+
+    def loss_with_zero_terms(out):
+        zero_terms = [(0.0 * out[i]).sum() for i in range(6) if i not in used]
+        return torch.stack([loss_of(out), *zero_terms]).sum()
+
+    grads, k_grad = _gradients(loss_of)
+    grads_zero, k_grad_zero = _gradients(loss_with_zero_terms)
+    assert torch.equal(k_grad, k_grad_zero)
+    for g, g_zero in zip(grads, grads_zero):
+        assert torch.equal(g, g_zero)
+
+
+def test_expanded_cotangent():
+    """The cotangent of out.sum() is an expanded tensor (no memory per particle); it
+    seeds the backward pass like the same values in memory."""
+    grads, k_grad = _gradients(lambda out: out[0].sum())
+    grads_full, k_grad_full = _gradients(
+        lambda out: (out[0] * torch.ones_like(out[0])).sum()
+    )
+    assert torch.equal(k_grad, k_grad_full)
+    for g, g_full in zip(grads, grads_full):
+        assert torch.equal(g, g_full)
+
+
+def test_backward_independent_of_earlier_backward():
+    """Each backward pass seeds all cotangents: the gradients of a loss on x alone do
+    not depend on an earlier backward pass of a loss on all outputs, and gradients
+    returned earlier stay unchanged (copies, not views of the beam)."""
+    from impactx import autograd as ixad
+
+    sim = _make_sim(_drift_chrquad())
+    try:
+        ref0 = sim.beam.ref.copy()
+        state = ixad.beam_state(sim, requires_grad=True)
+
+        def gradients(loss_of):
+            sim.beam.set_ref_particle(ref0)
+            for s in state:
+                s.grad = None
+            loss_of(ixad.track(sim, *state)).backward()
+            return [s.grad for s in state]
+
+        x_only = lambda out: (out[0] ** 2).sum()  # noqa: E731
+        reference = [g.clone() for g in gradients(x_only)]
+        earlier = gradients(lambda out: torch.stack([(o**2).sum() for o in out]).sum())
+        earlier_values = [g.clone() for g in earlier]
+        for g, g_ref in zip(gradients(x_only), reference):
+            assert torch.equal(g, g_ref)
+        for g, g_value in zip(earlier, earlier_values):
+            assert torch.equal(g, g_value)
+    finally:
+        sim.finalize()
+
+
 def test_shared_element_param_grad_finite_difference():
     """An element at several lattice positions is one parameter: its gradient sums them."""
     from impactx import autograd as ixad

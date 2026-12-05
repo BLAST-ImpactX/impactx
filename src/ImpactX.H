@@ -131,31 +131,27 @@ namespace impactx
 #ifdef ImpactX_ADJOINT
         /** Run the reverse-mode (adjoint / VJP) tracking loop.
          *
-         * Walks the lattice (and the reference particle) backward by the exact
-         * inverse maps, with no taped state. Expects the per-particle cotangent
-         * runtime components (see @see add_cotangent_components) to be seeded with
-         * the loss gradient w.r.t. the final beam state; on return they hold the
-         * gradient w.r.t. the initial beam state and the particle container holds
-         * the recovered initial primal.
+         * Walks the lattice and the reference particle backward with the inverse
+         * maps, with no taped state. The beam's cotangent components
+         * (@see add_cotangent_components) must hold the loss gradient w.r.t. the final
+         * beam state. On return, the beam and the reference particle hold the
+         * recovered initial state, and the cotangent components the gradient w.r.t.
+         * it. MPI collective.
          *
-         * @param[in] adj the cotangent component indices
-         * @param[in] param_elements lattice positions whose parameter gradients are
-         *            needed; the other elements only propagate the state cotangents
-         *            and report zeros. Without it, all parameter gradients are computed.
-         * @return per-element parameter gradients, in forward lattice order; entry
-         *         @c i has @c n_adjoint_params() values (empty for elements without
-         *         a VJP). An element that occupies several lattice positions reports
-         *         the same, summed gradient at each of them. Already reduced across
-         *         MPI ranks.
-         * @throws std::runtime_error if spin tracking or a collective effect is
-         *         active, or if a lattice element provides no VJP; the beam state is
-         *         then unchanged
+         * @param[in] param_elements lattice positions (0-based) whose parameter
+         *            gradients are needed; the other elements only propagate the
+         *            state cotangents. Default: none.
+         * @return per lattice position, in forward order: the element's parameter
+         *         gradients, @c n_adjoint_params() values (zeros where not
+         *         requested), summed over the MPI ranks
+         * @throws std::runtime_error if the cotangent components are missing, if
+         *         spin tracking or a collective effect is active, if an element
+         *         provides no VJP, or if a LinearMap is not symplectic;
+         *         std::out_of_range for a position outside the lattice. The beam
+         *         state is then unchanged.
          */
         std::vector<std::vector<amrex::ParticleReal>>
-        track_particles_adjoint (
-            AdjointState const & adj,
-            std::optional<std::vector<int>> const & param_elements = std::nullopt
-        );
+        track_particles_adjoint (std::vector<int> const & param_elements = {});
 #endif
 
         /** Run the envelope tracking simulation loop

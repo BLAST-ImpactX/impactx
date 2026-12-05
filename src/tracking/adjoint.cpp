@@ -23,7 +23,6 @@
 #include <AMReX_REAL.H>
 
 #include <cstddef>
-#include <optional>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -34,9 +33,7 @@
 namespace impactx
 {
     std::vector<std::vector<amrex::ParticleReal>>
-    ImpactX::track_particles_adjoint (
-        AdjointState const & adj,
-        std::optional<std::vector<int>> const & param_elements)
+    ImpactX::track_particles_adjoint (std::vector<int> const & param_elements)
     {
         BL_PROFILE("ImpactX::track_particles_adjoint");
 
@@ -74,6 +71,18 @@ namespace impactx
         // would otherwise leave the beam and reference particle partially reversed.
         validate_adjoint_lattice(lattice);
 
+        // the cotangents the caller seeded with dL/d(final state)
+        for (auto const & name : adjoint_detail::adjoint_ps_comp_names) {
+            if (!pc.HasRealComp(name)) {
+                throw std::runtime_error(
+                    "track_particles_adjoint: the beam has no cotangent component "
+                    + std::string(name) + ". Add the cotangent components with "
+                    "add_cotangent_components and set them to the loss gradient w.r.t. "
+                    "the final beam state first.");
+            }
+        }
+        AdjointState const adj = add_cotangent_components(pc, false);  // their indices
+
         // Parameter-gradient accumulators, one per physical element. The same element
         // can occupy several lattice positions (shared handles), and its parameters
         // then act at every one of them: the gradient w.r.t. such a parameter is the
@@ -87,20 +96,18 @@ namespace impactx
                 amrex::ParticleReal(0));
         }
 
-        // The elements whose parameter gradients are needed (all, if not given): the
-        // others only propagate the state cotangents, without the per-slice reduction.
-        // A requested element counts at all its lattice positions.
+        // The elements whose parameter gradients are needed: the others only propagate
+        // the state cotangents, without the per-slice reduction. A requested element
+        // counts at all its lattice positions.
         std::unordered_set<void const *> wanted;
-        if (param_elements) {
-            for (int const i : *param_elements) {
-                if (i < 0 || i >= static_cast<int>(lattice.size())) {
-                    throw std::out_of_range(
-                        "track_particles_adjoint: param_elements has the position "
-                        + std::to_string(i) + ", the lattice has "
-                        + std::to_string(lattice.size()) + " elements");
-                }
-                wanted.insert(elements::address(lattice[static_cast<std::size_t>(i)]));
+        for (int const i : param_elements) {
+            if (i < 0 || i >= static_cast<int>(lattice.size())) {
+                throw std::out_of_range(
+                    "track_particles_adjoint: param_elements has the position "
+                    + std::to_string(i) + ", the lattice has "
+                    + std::to_string(lattice.size()) + " elements");
             }
+            wanted.insert(elements::address(lattice[static_cast<std::size_t>(i)]));
         }
 
         // no collective effects are active (checked above), so this is never called
@@ -126,7 +133,7 @@ namespace impactx
             if (is_adjoint_identity(element_variant)) { return; }
 
             void const * const address = elements::address(element_variant);
-            bool const param_grads = !param_elements || wanted.count(address) > 0;
+            bool const param_grads = wanted.count(address) > 0;
             auto & grad = grads_by_element.at(address);
             push_adjoint(pc, adj, element_variant, grad.data(), step, period, param_grads);
         };

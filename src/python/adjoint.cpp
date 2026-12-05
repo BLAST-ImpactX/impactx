@@ -49,21 +49,46 @@ void init_adjoint (py::module& m)
     );
 
     m.def("track_particles_adjoint",
-        [](ImpactX & sim, AdjointState const & adj,
-           std::optional<std::vector<int>> const & param_elements) {
-            return sim.track_particles_adjoint(adj, param_elements);
+        [](ImpactX & sim, std::optional<std::vector<int>> const & param_elements) {
+            return sim.track_particles_adjoint(param_elements.value_or(std::vector<int>{}));
         },
-        py::arg("sim"), py::arg("adj"), py::arg("param_elements") = py::none(),
+        py::arg("sim"), py::arg("param_elements") = py::none(),
         // like track_particles: no Python callbacks run in the backward pass, and the
         // returned gradients are converted after the guard has taken the GIL back
         py::call_guard<py::gil_scoped_release>(),
-        "Run the reverse-mode (VJP) tracking loop. The cotangent components must be "
-        "seeded with the gradient w.r.t. the final beam state; on return they hold "
-        "the gradient w.r.t. the initial beam state. Returns the per-element "
-        "parameter gradients (forward lattice order; reduced over MPI ranks): of "
-        "all elements, or of the lattice positions in param_elements only (the other "
-        "elements report zeros and skip the parameter-gradient reduction). An "
-        "element at several lattice positions reports its summed gradient at each."
+        R"doc(Run the reverse-mode (VJP, adjoint) tracking loop.
+
+Before the call, add the cotangent components to the beam with
+``add_cotangent_components(sim)`` and set them, per particle, to the gradient of the
+loss w.r.t. the final beam state: the components named in
+``adjoint_cotangent_names`` (``adj_g_x``, ``adj_g_y``, ``adj_g_t``, ``adj_g_px``,
+``adj_g_py``, ``adj_g_pt``).
+
+The call walks the lattice and the reference particle backward with the inverse maps,
+without a tape. On return, the beam and its reference particle hold the recovered
+initial state (the state before the forward tracking), and the cotangent components
+hold the gradient w.r.t. it.
+
+:param sim: the simulation, holding the beam after the forward tracking
+:param param_elements: lattice positions (0-based) whose parameter gradients are
+    needed. ``None`` (the default) computes none, which is cheapest: the elements then
+    only propagate the cotangents. For all: ``range(len(sim.lattice))``. An element at
+    several lattice positions counts at all of them.
+:return: one list per lattice position, in forward order: the gradients of the
+    element's parameters (``adjoint_param_names``; a matrix parameter has
+    ``adjoint_param_sizes`` values, in row-major order), zeros where not requested,
+    empty for elements without parameters. An element at several lattice positions
+    reports its summed gradient at each.
+
+MPI: a collective call, every rank calls it. The parameter gradients are summed over
+all ranks; the cotangents are those of each rank's own particles.
+
+:raises RuntimeError: if the cotangent components are missing, if spin tracking or a
+    collective effect is active, if an element provides no VJP, or if the transport
+    map of a LinearMap is not symplectic
+:raises IndexError: for a position outside the lattice
+
+The beam is unchanged when the call raises.)doc"
     );
 
     // names of the phase-space cotangent runtime components, in (x,y,t,px,py,pt) order

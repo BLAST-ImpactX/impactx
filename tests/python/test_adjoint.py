@@ -471,9 +471,9 @@ def test_linearmap_not_symplectic_raises():
 
         sim.track_particles()  # the forward push needs no inverse
         final = [_np(s).copy() for s in ixad.beam_state(sim)]
-        adj = impactx_pybind.add_cotangent_components(sim, False)
+        impactx_pybind.add_cotangent_components(sim, False)
         with pytest.raises(RuntimeError, match="not symplectic"):
-            impactx_pybind.track_particles_adjoint(sim, adj)
+            impactx_pybind.track_particles_adjoint(sim)
         for a, b in zip(ixad.beam_state(sim), final):
             np.testing.assert_array_equal(_np(a), b)
         element = sim.lattice[0]
@@ -559,14 +559,14 @@ def _mixed_lattice():
 
 
 def test_param_elements_skip_unrequested_gradients():
-    """With param_elements, only the listed lattice positions compute parameter
-    gradients; the others report zeros, and the state cotangents and the listed
+    """Only the lattice positions in param_elements compute parameter gradients (by
+    default none); the others report zeros, and the state cotangents and the listed
     gradients are those of a run that computes all of them."""
     from impactx import autograd as ixad
 
     sim = _make_sim(_mixed_lattice())
     try:
-        adj = impactx_pybind.add_cotangent_components(sim, False)
+        impactx_pybind.add_cotangent_components(sim, False)
         names = impactx_pybind.adjoint_cotangent_names
         state0 = ixad.beam_state(sim)
         ref0 = sim.beam.ref.copy()
@@ -577,21 +577,40 @@ def test_param_elements_skip_unrequested_gradients():
             sim.track_particles()
             ones = torch.ones_like(ixad.beam_state(sim)[0])
             ixad._scatter(sim, names, [ones] * 6)
-            grads = impactx_pybind.track_particles_adjoint(sim, adj, param_elements)
+            grads = impactx_pybind.track_particles_adjoint(sim, param_elements)
             return grads, [_np(g).copy() for g in ixad._gather(sim, names)]
 
-        grads_all, cot_all = backward(None)
+        grads_all, cot_all = backward(list(range(len(sim.lattice))))
         grads_0, cot_0 = backward([0])
+        grads_none, cot_none = backward(None)
         tol = 1e-12 if state0[0].dtype == torch.float64 else 1e-5
         np.testing.assert_allclose(grads_0[0], grads_all[0], rtol=tol)
-        for g in grads_0[1:]:
+        for g in grads_0[1:] + grads_none:
             assert not np.any(g), g
         assert np.any(grads_all[2])  # the LinearMap's R gradients were computed
-        for a, b in zip(cot_0, cot_all):
-            np.testing.assert_allclose(a, b, rtol=tol, atol=tol * np.abs(b).max())
+        for cot in (cot_0, cot_none):
+            for a, b in zip(cot, cot_all):
+                np.testing.assert_allclose(a, b, rtol=tol, atol=tol * np.abs(b).max())
 
         with pytest.raises(IndexError, match="param_elements"):
             backward([4])
+    finally:
+        sim.finalize()
+
+
+def test_missing_cotangents_raise():
+    """The backward pass needs the cotangent components, seeded by the caller: without
+    them it raises, with the beam unchanged."""
+    from impactx import autograd as ixad
+
+    sim = _make_sim([elements.Drift(ds=0.5, nslice=1, name="d")])
+    try:
+        sim.track_particles()
+        final = [_np(s).copy() for s in ixad.beam_state(sim)]
+        with pytest.raises(RuntimeError, match="add_cotangent_components"):
+            impactx_pybind.track_particles_adjoint(sim)
+        for a, b in zip(ixad.beam_state(sim), final):
+            np.testing.assert_array_equal(_np(a), b)
     finally:
         sim.finalize()
 
@@ -896,7 +915,7 @@ def test_element_without_vjp_raises():
 
     sim = _make_sim(lattice)
     try:
-        adj = impactx_pybind.add_cotangent_components(sim, False)
+        impactx_pybind.add_cotangent_components(sim, False)
         sim.track_particles()
         final = ixad.beam_state(sim)
         ones = torch.ones_like(final[0])
@@ -904,7 +923,7 @@ def test_element_without_vjp_raises():
 
         # calling the C++ adjoint loop directly (no Python-side guard)
         with pytest.raises(RuntimeError, match=r"element 1: ExactQuad 'qx'"):
-            impactx_pybind.track_particles_adjoint(sim, adj)
+            impactx_pybind.track_particles_adjoint(sim)
 
         # nothing was reversed: primal and cotangents are unchanged
         for a, b in zip(final, ixad.beam_state(sim)):
@@ -941,7 +960,7 @@ def test_collective_effect_raises(effect):
 
     sim = _make_sim([elements.Drift(ds=0.5, nslice=1, name="d1")])
     try:
-        adj = impactx_pybind.add_cotangent_components(sim, False)
+        impactx_pybind.add_cotangent_components(sim, False)
         sim.track_particles()
         final = ixad.beam_state(sim)
         ones = torch.ones_like(final[0])
@@ -951,7 +970,7 @@ def test_collective_effect_raises(effect):
         # effect is enabled after the forward pass (which then needs no FFT support)
         setattr(sim, effect, True)
         with pytest.raises(RuntimeError, match="collective effects"):
-            impactx_pybind.track_particles_adjoint(sim, adj)
+            impactx_pybind.track_particles_adjoint(sim)
 
         # nothing was reversed: primal and cotangents are unchanged
         for a, b in zip(final, ixad.beam_state(sim)):

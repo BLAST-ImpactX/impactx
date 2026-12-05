@@ -327,7 +327,7 @@ if torch is not None:
             # set up + seed the cotangents with dL/d(final state): copy the given
             # ones, set the others to zero in place (the components still hold the
             # previous backward pass's values)
-            adj = _cxx.add_cotangent_components(sim, False)
+            _cxx.add_cotangent_components(sim, False)
             names = _cxx.adjoint_cotangent_names
             _scatter(
                 sim,
@@ -340,7 +340,7 @@ if torch is not None:
             # parameters were passed (the others only propagate the cotangents), and the
             # cotangents now hold dL/d(initial state)
             param_grads = _cxx.track_particles_adjoint(
-                sim, adj, sorted({entry[0] for entry in ctx.manifest})
+                sim, sorted({entry[0] for entry in ctx.manifest})
             )
 
             # dL/d(initial state) for the state inputs that need it (inputs 2-7 of

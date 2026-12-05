@@ -463,6 +463,7 @@ CMake Option                    Default & Values                             Des
 ``CMAKE_INSTALL_PREFIX``        system-dependent path                        `Install path prefix <https://cmake.org/cmake/help/latest/variable/CMAKE_INSTALL_PREFIX.html>`__
 ``CMAKE_VERBOSE_MAKEFILE``      ON/**OFF**                                   `Print all compiler commands to the terminal during build <https://cmake.org/cmake/help/latest/variable/CMAKE_VERBOSE_MAKEFILE.html>`__
 ``ImpactX_APP``                 **ON**/OFF                                   Build the ImpactX executable application
+``ImpactX_CLAD``                ON/**OFF**                                   Gradient of the envelope matching objective by clad (needs a Clang compiler)
 ``ImpactX_COMPUTE``             NOACC/**OMP**/CUDA/SYCL/HIP                  On-node, accelerated computing backend
 ``ImpactX_FASTMATH``            ON/**OFF**                                   Enable fast-math optimizations
 ``ImpactX_FFT``                 ON/**OFF**                                   FFT-based solvers (IGF space charge, CSR)
@@ -508,6 +509,10 @@ CMake Option                  Default & Values                               Des
 ``ImpactX_amrex_branch``      *we set and maintain a compatible commit*      Repository branch for ``ImpactX_amrex_repo``
 ``ImpactX_amrex_internal``    **ON**/OFF                                     Needs a pre-installed AMReX library if set to ``OFF``
 ``ImpactX_catch_internal``     **ON**/OFF                                     Needs a pre-installed Catch2 library if set to ``OFF``
+``ImpactX_clad_src``          *None*                                         Path to clad source directory (preferred if set)
+``ImpactX_clad_repo``         ``https://github.com/vgvassilev/clad.git``     Repository URI to pull and build clad from
+``ImpactX_clad_branch``       *we set and maintain a compatible commit*      Repository branch for ``ImpactX_clad_repo``
+``ImpactX_clad_internal``     **ON**/OFF                                     Needs a pre-installed clad, built for the same Clang, if set to ``OFF``
 ``ImpactX_openpmd_src``       *None*                                         Path to openPMD-api source directory (preferred if set)
 ``ImpactX_openpmd_repo``      ``https://github.com/openPMD/openPMD-api.git`` Repository URI to pull and build openPMD-api from
 ``ImpactX_openpmd_branch``    ``0.17.1``                                     Repository branch for ``ImpactX_openpmd_repo``

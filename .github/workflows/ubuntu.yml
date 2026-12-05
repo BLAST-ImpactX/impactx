@@ -378,3 +378,37 @@ jobs:
 
     - name: validate created openPMD files
       run: find build -name *.h5 | xargs -n1 -I{} openPMD_check_h5 -i {}
+
+  build_clang_clad:
+    name: Clang w/ clad w/ Python
+    runs-on: ubuntu-24.04
+    if: github.event.pull_request.draft == false
+    env:
+      CMAKE_GENERATOR: Ninja
+      CXX: clang++-18
+      CC: clang-18
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - name: install dependencies
+      run: |
+        .github/workflows/dependencies/clang-clad.sh
+    - name: CCache Cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.ccache
+          ~/.cache/ccache
+        key: ccache-${{ github.workflow }}-${{ github.job }}-git-${{ github.sha }}
+        restore-keys: |
+             ccache-${{ github.workflow }}-${{ github.job }}-git-
+    - name: build ImpactX
+      run: |
+        cmake -S . -B build            \
+          -DCMAKE_BUILD_TYPE=Release   \
+          -DImpactX_CLAD=ON            \
+          -DImpactX_MPI=OFF            \
+          -DImpactX_PYTHON=ON
+        cmake --build build -j 4
+    - name: run tests
+      run: |
+        ctest --test-dir build --output-on-failure -R envelope

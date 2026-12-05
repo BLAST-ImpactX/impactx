@@ -16,6 +16,7 @@
 #include "mixin/alignment.H"
 #include "mixin/beamoptic.H"
 #include "helper/ArrayValidation.H"
+#include "helper/Kinematics.H"
 #include "mixin/lineartransport.H"
 #include "mixin/pipeaperture.H"
 #include "mixin/thick.H"
@@ -193,6 +194,7 @@ namespace impactx::elements
 
             // access reference particle values to find beta and gamma
             m_beta = refpart.beta();
+            m_ibeta = 1_prt / m_beta;
             amrex::ParticleReal const gamma = refpart.gamma();
 
             // normalize quad units to MAD-X convention if needed
@@ -204,13 +206,15 @@ namespace impactx::elements
 
         /** Values that the integration maps share within the push of one particle
          *
-         * No map changes pt, so delta1 is the same in all of them. The field is evaluated
-         * once per location: map1 updates it when it advances zeval, map2 and map3 read it.
+         * No map changes pt, so delta1 and dt_ds are the same in all of them. The field is
+         * evaluated once per location: map1 updates it when it advances zeval, map2 and map3
+         * read it.
          */
         template<typename T_Real>
         struct PushState
         {
             T_Real delta1; //! particle momentum deviation delta + 1
+            T_Real dt_ds; //! dt/ds = (1/beta - pt)/delta1 - 1/beta of map1
             amrex::ParticleReal bzp; //! z-derivative of the on-axis gradient profile at zeval
             amrex::ParticleReal bzint; //! integral of the on-axis gradient profile at zeval
         };
@@ -245,7 +249,6 @@ namespace impactx::elements
         {
             using namespace amrex::literals; // for _rt and _prt
             using namespace std; // for cmath(float)
-            using amrex::Math::powi;
 
             // numerical integration parameters
             amrex::ParticleReal const s = refpart.s;
@@ -262,8 +265,12 @@ namespace impactx::elements
             // values shared by the integration maps, with the field at zin
             auto const [bz_in, bzp_in, bzpp_in, bzint_in] = ChrQuad_Bfield(zin);
             amrex::ignore_unused(bz_in, bzpp_in);
+            //   kinematic terms without transverse momenta, for which pz = delta + 1
+            T_Real const zero = 0_prt;
+            auto const kin = kinematic_terms(zero, zero, pt, m_ibeta);
             PushState<T_Real> state{
-                sqrt(1_prt - 2_prt * pt / m_beta + powi<2>(pt)),
+                kin.pz,
+                kin.dt_ds,
                 bzp_in,
                 bzint_in
             };
@@ -322,7 +329,7 @@ namespace impactx::elements
          *
          * @param tau Map step size in m
          * @param[in,out] particle particle phase space 6-vector
-         * @param[in,out] state delta1, and the field at zeval
+         * @param[in,out] state dt_ds, and the field at zeval
          * @param[in,out] zeval Longitudinal on-axis location in m
          * @param[in] refpart reference particle (unused)
          */
@@ -352,9 +359,6 @@ namespace impactx::elements
             T_Real tout = t;
             T_Real ptout = pt;
 
-            // particle momentum deviation delta + 1
-            T_Real const delta1 = state.delta1;
-
             // compute the required quad field gradient values
 
             // at initial z location
@@ -379,7 +383,7 @@ namespace impactx::elements
             pxout = px - By_intz;
             yout = y;
             pyout = py + Bx_intz;
-            tout = t - tau / m_beta + tau * (1_prt/m_beta - pt) / delta1;
+            tout = t + tau * state.dt_ds;
             ptout = pt;
 
             // push particle coordinates
@@ -770,6 +774,7 @@ namespace impactx::elements
           // see: compute_constants() to refresh
           amrex::ParticleReal m_slice_ds;  //! m_ds / nslice();
           amrex::ParticleReal m_beta;
+          amrex::ParticleReal m_ibeta;  //! 1 / m_beta
           amrex::ParticleReal m_g;
           amrex::ParticleReal m_const1;
     };

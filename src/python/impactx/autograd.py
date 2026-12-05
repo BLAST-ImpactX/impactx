@@ -10,6 +10,13 @@ place and accumulating gradients w.r.t. both the initial beam state and the
 elements' float parameters. Only the final beam and reference particle are kept
 for the backward pass, which can therefore be run more than once.
 
+The forward pass sets the passed parameters in the lattice elements and leaves them
+set. Its backward pass runs with the values of its own forward pass, also when other
+forward passes ran in between (as in ``torch.autograd.gradcheck``), and leaves the
+parameters as it found them. The other settings of the elements must not change
+between a forward pass and its backward pass; the backward pass raises if the lattice
+changed its elements or periods.
+
 Differentiable tracking needs open particle boundaries, no user hooks (they run only
 in the forward pass), no collective effects and no spin tracking; :func:`track` checks
 this before it starts, and raises if the forward pass loses particles, e.g. at
@@ -205,17 +212,26 @@ def _param_value(element, name):
     return np.array(value.to_numpy(), dtype=np.float64)  # e.g. a Map6x6
 
 
-def _set_param(element, name, tensor):
-    """Set a parameter from a tensor of its shape (0-d for a float)."""
-    value = getattr(element, name)
-    if isinstance(value, (int, float)):
-        setattr(element, name, float(tensor.detach().reshape(())))
+def _set_param(element, name, value):
+    """Set a parameter from a tensor or an array of its shape (0-d for a float), e.g.
+    from :func:`_param_value`."""
+    if torch is not None and isinstance(value, torch.Tensor):
+        value = value.detach().to(device="cpu", dtype=torch.float64).numpy()
+    entries = np.asarray(value, dtype=np.float64)
+    current = getattr(element, name)
+    if isinstance(current, (int, float)):
+        setattr(element, name, float(entries.reshape(())))
         return
-    entries = tensor.detach().to(device="cpu", dtype=torch.float64).numpy()
-    start = value.starting_index
+    start = current.starting_index
     for index, v in np.ndenumerate(entries):
-        value[tuple(i + start for i in index)] = float(v)
-    setattr(element, name, value)
+        current[tuple(i + start for i in index)] = float(v)
+    setattr(element, name, current)
+
+
+def _lattice_layout(sim):
+    """What the backward pass needs unchanged from its forward pass, besides the
+    parameter values: the sequence of elements and the number of periods."""
+    return sim.lattice.generation, sim.periods
 
 
 def lattice_param(
@@ -313,6 +329,12 @@ if torch is not None:
 
             ctx.sim = sim
             ctx.manifest = manifest
+            # the passed parameters as the elements hold them (in their precision), for
+            # the backward pass: other forward passes can set other values before it
+            ctx.param_values = [
+                _param_value(element, name) for _, element, name, _, _ in manifest
+            ]
+            ctx.lattice_layout = _lattice_layout(sim)
             # the cotangent of an output the loss does not use arrives as None, not
             # as a tensor of zeros (backward sets it to zero in place)
             ctx.set_materialize_grads(False)
@@ -342,6 +364,14 @@ if torch is not None:
             if all(g is None for g in grads_out):
                 return (None, None) + (None,) * 6 + (None,) * ctx.n_params
 
+            # check before changing any state
+            if _lattice_layout(sim) != ctx.lattice_layout:
+                raise RuntimeError(
+                    "Differentiable tracking: the lattice changed its elements or "
+                    "periods between the forward pass and its backward pass. Run the "
+                    "forward pass again."
+                )
+
             # The reverse pass recovers the primal by inverse-pushing the beam and
             # the reference particle in place, so restore both to the saved final
             # state first (keeps backward re-runnable; no per-step tape, just this
@@ -361,12 +391,24 @@ if torch is not None:
             )
             _fill(sim, [n for n, g in zip(names, grads_out) if g is None], 0.0)
 
-            # reverse-mode pass: returns the parameter gradients of the elements whose
-            # parameters were passed (the others only propagate the cotangents), and the
-            # cotangents now hold dL/d(initial state)
-            param_grads = _cxx.track_particles_adjoint(
-                sim, sorted({entry[0] for entry in ctx.manifest})
-            )
+            # reverse-mode pass, with the parameter values of this forward pass: returns
+            # the parameter gradients of the elements whose parameters were passed (the
+            # others only propagate the cotangents), and the cotangents now hold
+            # dL/d(initial state). Then the parameters as the lattice held them.
+            held = [
+                _param_value(element, name) for _, element, name, _, _ in ctx.manifest
+            ]
+            try:
+                for (_, element, name, _, _), value in zip(
+                    ctx.manifest, ctx.param_values
+                ):
+                    _set_param(element, name, value)
+                param_grads = _cxx.track_particles_adjoint(
+                    sim, sorted({entry[0] for entry in ctx.manifest})
+                )
+            finally:
+                for (_, element, name, _, _), value in zip(ctx.manifest, held):
+                    _set_param(element, name, value)
 
             # dL/d(initial state) for the state inputs that need it (inputs 2-7 of
             # forward): copies, since the next backward pass overwrites the

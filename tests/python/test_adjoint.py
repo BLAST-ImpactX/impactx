@@ -646,6 +646,68 @@ def test_requested_params_only():
         torch.testing.assert_close(a, b, rtol=tol, atol=tol * b.abs().max().item())
 
 
+@pytest.mark.parametrize("which", ["quad_k", "linearmap_R"])
+def test_backward_uses_its_forward_params(which):
+    """A backward pass runs with the parameter values of its own forward pass, also
+    after another forward pass set other values (bitwise the same gradients), and
+    leaves the parameters as it found them."""
+    from impactx import autograd as ixad
+
+    if which == "quad_k":
+        sim = _make_sim([elements.Quad(ds=0.5, k=1.0, nslice=4, name="q")], npart=64)
+        key, other = (0, "k"), torch.tensor(2.0, dtype=torch.float64)
+    else:
+        sim = _make_sim([_coupled_linear_map()], npart=64)
+        key, other = (0, "R"), torch.eye(6, dtype=torch.float64)  # symplectic
+    try:
+        state = ixad.beam_state(sim, requires_grad=False)
+        p0 = ixad.lattice_param(sim, *key, requires_grad=False)
+
+        def forward():
+            x = [s.clone().requires_grad_(True) for s in state]
+            p = p0.clone().requires_grad_(True)
+            out = ixad.track(sim, *x, params={key: p})
+            return x, p, sum((o**2).sum() for o in out)
+
+        x, p, loss = forward()
+        loss.backward()
+        expected = [p.grad, *[s.grad for s in x]]
+
+        x, p, loss = forward()
+        ixad.track(sim, *state, params={key: other})  # another forward pass
+        loss.backward()
+        for g, g_ref in zip([p.grad, *[s.grad for s in x]], expected):
+            assert torch.equal(g, g_ref)
+        held = ixad.lattice_param(sim, *key, requires_grad=False)
+        assert torch.equal(held, other.to(held.dtype))
+    finally:
+        sim.finalize()
+
+
+@pytest.mark.parametrize("change", ["append", "periods"])
+def test_backward_rejects_changed_lattice(change):
+    """Changing the lattice's elements or periods between a forward pass and its
+    backward pass raises, before the backward pass changes the beam."""
+    from impactx import autograd as ixad
+
+    sim = _make_sim([elements.Drift(ds=0.5, nslice=1, name="d")])
+    try:
+        state = ixad.beam_state(sim, requires_grad=True)
+        out = ixad.track(sim, *state)
+        final = [o.detach().clone() for o in ixad.beam_state(sim)]
+        if change == "append":
+            sim.lattice.append(elements.Drift(ds=0.5, nslice=1, name="d2"))
+        else:
+            sim.periods = 2
+        with pytest.raises(RuntimeError, match="changed its elements or periods"):
+            sum((o**2).sum() for o in out).backward()
+        for a, b in zip(ixad.beam_state(sim), final):
+            assert torch.equal(a, b)
+    finally:
+        sim.periods = 1  # ParmParse values outlive the simulation
+        sim.finalize()
+
+
 @pytest.mark.parametrize("bc", ["periodic", "reflecting", "absorbing"])
 def test_particle_boundary_rejected(bc):
     """Particle boundary conditions other than open act in the forward pass only: the

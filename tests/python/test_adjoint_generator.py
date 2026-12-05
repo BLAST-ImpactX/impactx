@@ -765,6 +765,18 @@ _PARITY_CASES = (
         for kx, ky, kt in ((1.2, -0.8, 5e-4), (0.0, 0.0, 0.0), (-3e-3, 3e-3, 2e-2))
     ]
     + [("LinearMap", {"R": R, "ds": 0.5}) for R in ("identity", "quad", "coupled")]
+    + [
+        ("DipEdge", {"psi": 0.1, "rc": 3.0, "g": 0.05, "K2": 0.5, "model": model})
+        for model in ("linear_slac75", "linear_hwang_lee")
+    ]
+    # the edges of the IOTA lattice: pole-face angle 0
+    + [("DipEdge", {"psi": 0.0, "rc": 0.822230996255981, "g": 0.058, "K2": 0.5})]
+    # |zeta| up to ~0.35 (cnll 1 mm). Not a case: a kick strength knll/cnll much
+    # larger than the momenta, e.g. 4e-4 for the IOTA lenses and this beam (1e-5). The
+    # C++ push computes the lens function F'(zeta) with an absolute error of ~20 eps
+    # (its arcsin is the logarithm of a number near 1), more than 16 eps of the
+    # momenta there; the translated map is the same.
+    + [("NonlinearLens", {"knll": 2.0e-9, "cnll": 1.0e-3})]
 )
 
 

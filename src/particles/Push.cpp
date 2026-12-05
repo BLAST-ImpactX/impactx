@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #endif
 #include <variant>
 
@@ -138,6 +139,39 @@ namespace impactx
             throw std::runtime_error(
                 "Differentiable tracking: the following lattice elements do not provide "
                 "a VJP (adjoint) and are not identity elements:" + unsupported);
+        }
+
+        // elements whose VJP covers only some of their settings, e.g. models
+        std::string not_covered;
+        for (std::size_t i = 0; i < lattice.size(); ++i)
+        {
+            std::string const requirement = elements::visit(
+                [](auto const & element) -> std::string
+                {
+                    using E = std::decay_t<decltype(element)>;
+                    if constexpr (requires { element.adjoint_supported(); }) {
+                        if (!element.adjoint_supported()) {
+                            return E::adjoint_requirement;
+                        }
+                    }
+                    return {};
+                },
+                lattice[i]);
+            if (!requirement.empty())
+            {
+                not_covered += "\n  element " + std::to_string(i) + ": "
+                               + elements::type(lattice[i]);
+                if (elements::has_name(lattice[i])) {
+                    not_covered += " '" + elements::name(lattice[i]) + "'";
+                }
+                not_covered += ": needs " + requirement;
+            }
+        }
+        if (!not_covered.empty())
+        {
+            throw std::runtime_error(
+                "Differentiable tracking: the VJP of the following lattice elements does "
+                "not cover their settings:" + not_covered);
         }
 
         // the backward pass inverts each element with reverse(), which for a LinearMap

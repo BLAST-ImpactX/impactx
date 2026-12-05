@@ -72,6 +72,14 @@ _PARAMETERS = {
     "ky": -0.5,
     "kt": 0.4,
     "curvature": 0.5,
+    # DipEdge: pole-face angle, bend radius, gap, fringe-field integral
+    "psi": 0.1,
+    "rc": 3.0,
+    "g": 0.05,
+    "K2": 0.5,
+    # NonlinearLens: strength and singularity distance (x, y ~ 1e-3: |zeta| ~ 0.1)
+    "knll": 2.0e-3,
+    "cnll": 1.0e-2,
 }
 
 

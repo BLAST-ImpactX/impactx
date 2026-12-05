@@ -10,6 +10,8 @@
 #
 """Tests for the reverse-mode (per-element VJP / adjoint) differentiable tracking."""
 
+import math
+
 import numpy as np
 import pytest
 
@@ -49,7 +51,9 @@ def _assert_ulp_close(actual, expected, max_ulp=4):
     )
 
 
-def _make_sim(lattice, *, npart=8, kin_energy_MeV=2.0e3):
+def _make_sim(
+    lattice, *, npart=8, kin_energy_MeV=2.0e3, species="positron", distr=None
+):
     """A small, diagnostics-free simulation with a Waterbag beam and given lattice."""
     sim = ImpactX()
     sim.verbose = 0
@@ -59,19 +63,35 @@ def _make_sim(lattice, *, npart=8, kin_energy_MeV=2.0e3):
     sim.init_grids()
 
     ref = sim.beam.ref
-    ref.set_species("positron").set_kin_energy_MeV(kin_energy_MeV)
+    ref.set_species(species).set_kin_energy_MeV(kin_energy_MeV)
 
-    distr = distribution.Waterbag(
-        lambdaX=2.0e-4,
-        lambdaY=2.0e-4,
-        lambdaT=3.1622776602e-5,
-        lambdaPx=1.1180339887e-5,
-        lambdaPy=1.1180339887e-5,
-        lambdaPt=3.1622776602e-5,
-    )
+    if distr is None:
+        distr = distribution.Waterbag(**_BEAM_LAMBDAS)
     sim.add_particles(1.0e-12, distr, npart)
     sim.lattice.extend(lattice)
     return sim
+
+
+# the beam of _make_sim: a Waterbag with these sizes per coordinate
+_BEAM_LAMBDAS = dict(
+    lambdaX=2.0e-4,
+    lambdaY=2.0e-4,
+    lambdaT=3.1622776602e-5,
+    lambdaPx=1.1180339887e-5,
+    lambdaPy=1.1180339887e-5,
+    lambdaPt=3.1622776602e-5,
+)
+_BEAM_SCALES = tuple(
+    _BEAM_LAMBDAS[k]
+    for k in ("lambdaX", "lambdaY", "lambdaT", "lambdaPx", "lambdaPy", "lambdaPt")
+)
+
+
+def _normalized_loss(out, scales=_BEAM_SCALES):
+    """sum of the squared coordinates, each in units of its beam size: a loss whose
+    gradients are of order one or larger, so that gradcheck's absolute tolerance does
+    not hide small parameter gradients."""
+    return torch.stack([((o / s) ** 2).sum() for o, s in zip(out, scales)]).sum()
 
 
 def test_drift_gradcheck():
@@ -400,6 +420,233 @@ def _coupled_linear_map(*, ds=0.5, name="lm"):
     for (i, j), v in np.ndenumerate(total):
         R[i + 1, j + 1] = float(v)
     return elements.LinearMap(R=R, ds=ds, name=name)
+
+
+@pytest.mark.parametrize("model", ["linear_slac75", "linear_hwang_lee"])
+@pytest.mark.parametrize("psi", [0.0, 0.1], ids=["psi0", "psi0.1"])
+def test_dipedge_gradcheck(model, psi):
+    """gradcheck of a bend edge w.r.t. the beam state, psi, rc, g and K2, for both
+    linear models; psi = 0 as in the IOTA lattice."""
+    from impactx import autograd as ixad
+
+    sim = _make_sim(
+        [elements.DipEdge(psi=psi, rc=3.0, g=0.05, K2=0.5, model=model, name="e")]
+    )
+    try:
+        state = ixad.beam_state(sim, requires_grad=True)
+        names = ("psi", "rc", "g", "K2")
+        params = [ixad.lattice_param(sim, 0, n) for n in names]
+
+        def f(*args):
+            values = dict(zip([(0, n) for n in names], args[6:]))
+            return _normalized_loss(ixad.track(sim, *args[:6], params=values))
+
+        assert torch.autograd.gradcheck(
+            f, (*state, *params), eps=1e-6, atol=1e-6, rtol=1e-3
+        )
+    finally:
+        sim.finalize()
+
+
+def test_dipedge_nonlinear_model_rejected():
+    """The VJP of DipEdge covers its linear models only: the backward pass recovers
+    the beam with the reversed element, which inverts the nonlinear model only
+    approximately. Differentiable tracking rejects it before it tracks."""
+    from impactx import autograd as ixad
+
+    edge = elements.DipEdge(
+        psi=0.1, rc=3.0, g=0.05, K2=0.5, model="nonlinear_hwang_lee", name="edge"
+    )
+    sim = _make_sim([edge])
+    try:
+        state = ixad.beam_state(sim, requires_grad=True)
+        before = [s.detach().clone() for s in state]
+        with pytest.raises(RuntimeError, match="'edge': needs a linear model"):
+            ixad.track(sim, *state)
+        for a, b in zip(ixad.beam_state(sim), before):
+            assert torch.equal(a, b)
+    finally:
+        sim.finalize()
+
+
+def test_nonlinear_lens_gradcheck():
+    """gradcheck of a nonlinear lens w.r.t. the beam state, knll and cnll: a VJP in
+    complex arithmetic. With cnll = 1 mm, the beam (2e-4 m) reaches |zeta| ~ 0.3, well
+    into the nonlinear range of the lens function F'(zeta)."""
+    from impactx import autograd as ixad
+
+    sim = _make_sim([elements.NonlinearLens(knll=2.0e-9, cnll=1.0e-3, name="e")])
+    try:
+        state = ixad.beam_state(sim, requires_grad=True)
+        knll = ixad.lattice_param(sim, 0, "knll")
+        cnll = ixad.lattice_param(sim, 0, "cnll")
+
+        def f(x, y, t, px, py, pt, knll, cnll):
+            out = ixad.track(
+                sim,
+                *(x, y, t, px, py, pt),
+                params={(0, "knll"): knll, (0, "cnll"): cnll},
+            )
+            return _normalized_loss(out)
+
+        assert torch.autograd.gradcheck(
+            f, (*state, knll, cnll), eps=1e-6, atol=1e-6, rtol=1e-3
+        )
+    finally:
+        sim.finalize()
+
+
+def _iota_period(ns=1):
+    """One period of the IOTA ring of examples/iota_lattice/run_iotalattice_sdep.py,
+    without its monitors: drifts, quadrupoles, sector bends with their edges (DipEdge,
+    linear model), and the nonlinear insert of 18 thin NonlinearLens segments. As in
+    the example, elements are shared between lattice positions."""
+    drifts = dict(
+        dra1=0.9125, dra2=0.135, dra3=0.725, dra4=0.145, dra5=0.3405,
+        drb1=0.3205, drb2=0.14, drb3=0.1525, drb4=0.31437095,
+        drc1=0.42437095, drc2=0.355, dnll=1.8,
+        drd1=0.62437095, drd2=0.42, drd3=1.625, drd4=0.6305,
+        dre1=0.5305, dre2=1.235, dre3=0.8075,
+    )  # fmt: skip
+    quads = dict(
+        qa1=-8.78017699, qa2=13.24451745, qa3=-13.65151327, qa4=19.75138652,
+        qb1=-10.84199727, qb2=16.24844348, qb3=-8.27411104, qb4=-7.45719247,
+        qb5=14.03362243, qb6=-12.23595641, qc1=-13.18863768, qc2=11.50601829,
+        qc3=-11.10445869, qd1=-6.78179218, qd2=5.19026998, qd3=-5.8586173,
+        qd4=4.62460039, qe1=-4.49607687, qe2=6.66737146, qe3=-6.69148177,
+    )  # fmt: skip
+    el = {n: elements.Drift(name=n, ds=ds, nslice=ns) for n, ds in drifts.items()}
+    el |= {n: elements.Quad(name=n, ds=0.21, k=k, nslice=ns) for n, k in quads.items()}
+    for angle, rc, ds in ((30, 0.822230996255981, 0.4305191429),
+                          (60, 0.772821121503940, 0.8092963858)):  # fmt: skip
+        el[f"sbend{angle}"] = elements.Sbend(name=f"sbend{angle}", ds=ds, rc=rc)
+        el[f"edge{angle}"] = elements.DipEdge(
+            name=f"edge{angle}", psi=0.0, rc=rc, g=0.058, K2=0.5
+        )
+
+    # the nonlinear insert: 18 thin lenses, with strength and scale following beta
+    length, n_lenses, tune, c, t_strength = 1.8, 18, 0.3, 0.01, 0.4
+    ds = length / n_lenses
+    dr = elements.Drift(name="dr", ds=ds / 2, nslice=1)
+    beta_star = length / 2 / math.tan(math.pi * tune)
+    nll = []
+    for j in range(n_lenses):
+        s = -length / 2 + ds / 2 + j * ds
+        beta = beta_star * (1 + (2 * s * math.tan(math.pi * tune) / length) ** 2)
+        lens = elements.NonlinearLens(
+            name=f"nllens{j}",
+            knll=t_strength * c**2 * ds / beta,
+            cnll=c * math.sqrt(beta),
+        )
+        nll += [dr, lens, dr]
+
+    before = [
+        el[n]
+        for n in "dra1 qa1 dra2 qa2 dra3 qa3 dra4 qa4 dra5 edge30 sbend30 edge30 "
+        "drb1 qb1 drb2 qb2 drb2 qb3 drb3".split()
+    ]
+    after = [
+        el[n]
+        for n in "drb3 qb4 drb2 qb5 drb2 qb6 drb4 edge60 sbend60 edge60 drc1 qc1 "
+        "drc2 qc2 drc2 qc3 drc1 edge60 sbend60 edge60 drd1 qd1 drd2 qd2 drd3 qd3 drd2 "
+        "qd4 drd4 edge30 sbend30 edge30 dre1 qe1 dre2 qe2 dre3".split()
+    ]
+    return (
+        nll + after + [el["qe3"]] + after[::-1] + [el["dnll"]] + before[::-1] + before
+    )
+
+
+# the beam of the IOTA example: 2.5 MeV protons
+_IOTA_LAMBDAS = dict(
+    lambdaX=1.865379469388e-003,
+    lambdaY=2.0192133150418e-003,
+    lambdaT=1.0e-3,
+    lambdaPx=1.402566720991e-003,
+    lambdaPy=9.57593913381e-004,
+    lambdaPt=0.0,
+    muxpx=0.482260919078473,
+    muypy=0.762127656873158,
+    mutpt=0.0,
+)
+
+
+def test_iota_period_gradients():
+    """Gradients through one period of the IOTA ring (examples/iota_lattice), with its
+    bend edges and its nonlinear insert.
+
+    The parameter gradients of an edge that sits at four lattice positions, of a
+    quadrupole and of a lens segment, and the directional derivative w.r.t. the beam
+    state agree with central finite differences; the backward pass recovers the
+    initial beam.
+    """
+    from impactx import autograd as ixad
+
+    lattice = _iota_period()
+    sim = _make_sim(
+        lattice,
+        npart=16,
+        species="proton",
+        kin_energy_MeV=2.5,
+        distr=distribution.Waterbag(**_IOTA_LAMBDAS),
+    )
+    try:
+        position = {e.name: i for i, e in reversed(list(enumerate(lattice)))}
+        keys = [
+            (position["edge30"], "K2"),
+            (position["qa1"], "k"),
+            (position["nllens9"], "knll"),
+            (position["nllens9"], "cnll"),
+        ]
+        # pt is 0 in this beam: unit scale
+        scales = (1.9e-3, 2.0e-3, 1.0e-3, 1.4e-3, 9.6e-4, 1.0)
+        ref0 = sim.beam.ref.copy()
+        state0 = ixad.beam_state(sim)
+
+        def loss_at(state, values):
+            sim.beam.set_ref_particle(ref0)
+            params = {
+                k: torch.tensor(v, dtype=torch.float64) for k, v in values.items()
+            }
+            return float(
+                _normalized_loss(ixad.track(sim, *state, params=params), scales)
+            )
+
+        state = tuple(s.clone().requires_grad_(True) for s in state0)
+        params = {k: ixad.lattice_param(sim, *k) for k in keys}
+        _normalized_loss(ixad.track(sim, *state, params=params), scales).backward()
+
+        # the backward pass recovers the initial beam
+        for a, b, scale in zip(ixad.beam_state(sim), state0, scales):
+            assert torch.allclose(a, b, rtol=0, atol=1e-11 * scale)
+
+        values = {k: float(p) for k, p in params.items()}
+        for k in keys:
+            h = 1e-6 * abs(values[k])
+            fd = (
+                loss_at(state0, values | {k: values[k] + h})
+                - loss_at(state0, values | {k: values[k] - h})
+            ) / (2 * h)
+            assert np.isclose(float(params[k].grad), fd, rtol=1e-6, atol=0), (
+                f"{k}: adjoint {float(params[k].grad)} vs FD {fd}"
+            )
+
+        rng = np.random.default_rng(7)
+        direction = [
+            torch.as_tensor(rng.standard_normal(len(s)), dtype=s.dtype) * scale
+            for s, scale in zip(state0, scales[:5] + (0.0,))
+        ]
+        h = 1e-6
+        plus = tuple(s + h * d.to(s.device) for s, d in zip(state0, direction))
+        minus = tuple(s - h * d.to(s.device) for s, d in zip(state0, direction))
+        fd = (loss_at(plus, values) - loss_at(minus, values)) / (2 * h)
+        adjoint = sum(
+            float((s.grad * d.to(s.device)).sum()) for s, d in zip(state, direction)
+        )
+        assert np.isclose(adjoint, fd, rtol=1e-6, atol=0), (
+            f"state: adjoint directional derivative {adjoint} vs FD {fd}"
+        )
+    finally:
+        sim.finalize()
 
 
 def test_linearmap_gradcheck():
@@ -1164,9 +1411,11 @@ def test_adjoint_param_names_are_settable_properties():
         "ChrDrift",
         "ChrQuad",
         "ConstF",
+        "DipEdge",
         "Drift",
         "ExactDrift",
         "LinearMap",
+        "NonlinearLens",
         "Quad",
         "Sbend",
     }
@@ -1200,6 +1449,14 @@ _MANY_PARTICLE_CASES = {
         ["ds", "kx", "ky", "kt"],
     ),
     "LinearMap": (lambda: _coupled_linear_map(name="e"), ["ds"]),
+    "DipEdge": (
+        lambda: elements.DipEdge(psi=0.1, rc=3.0, g=0.05, K2=0.5, name="e"),
+        ["psi", "rc", "g", "K2"],
+    ),
+    "NonlinearLens": (
+        lambda: elements.NonlinearLens(knll=2.0e-9, cnll=1.0e-3, name="e"),
+        ["knll", "cnll"],
+    ),
 }
 
 

@@ -10,6 +10,8 @@ namespace py = pybind11;
 #include "particles/Push.H"
 
 #include <cstddef>
+#include <optional>
+#include <vector>
 
 using namespace impactx;
 
@@ -47,17 +49,20 @@ void init_adjoint (py::module& m)
     );
 
     m.def("track_particles_adjoint",
-        [](ImpactX & sim, AdjointState const & adj) {
-            return sim.track_particles_adjoint(adj);
+        [](ImpactX & sim, AdjointState const & adj,
+           std::optional<std::vector<int>> const & param_elements) {
+            return sim.track_particles_adjoint(adj, param_elements);
         },
-        py::arg("sim"), py::arg("adj"),
+        py::arg("sim"), py::arg("adj"), py::arg("param_elements") = py::none(),
         // like track_particles: no Python callbacks run in the backward pass, and the
         // returned gradients are converted after the guard has taken the GIL back
         py::call_guard<py::gil_scoped_release>(),
         "Run the reverse-mode (VJP) tracking loop. The cotangent components must be "
         "seeded with the gradient w.r.t. the final beam state; on return they hold "
         "the gradient w.r.t. the initial beam state. Returns the per-element "
-        "parameter gradients (forward lattice order; reduced over MPI ranks). An "
+        "parameter gradients (forward lattice order; reduced over MPI ranks): of "
+        "all elements, or of the lattice positions in param_elements only (the other "
+        "elements report zeros and skip the parameter-gradient reduction). An "
         "element at several lattice positions reports its summed gradient at each."
     );
 

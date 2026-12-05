@@ -23,6 +23,7 @@
 #include <AMReX_REAL.H>
 
 #include <cstddef>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -33,7 +34,9 @@
 namespace impactx
 {
     std::vector<std::vector<amrex::ParticleReal>>
-    ImpactX::track_particles_adjoint (AdjointState const & adj)
+    ImpactX::track_particles_adjoint (
+        AdjointState const & adj,
+        std::optional<std::vector<int>> const & param_elements)
     {
         BL_PROFILE("ImpactX::track_particles_adjoint");
 
@@ -84,6 +87,22 @@ namespace impactx
                 amrex::ParticleReal(0));
         }
 
+        // The elements whose parameter gradients are needed (all, if not given): the
+        // others only propagate the state cotangents, without the per-slice reduction.
+        // A requested element counts at all its lattice positions.
+        std::unordered_set<void const *> wanted;
+        if (param_elements) {
+            for (int const i : *param_elements) {
+                if (i < 0 || i >= static_cast<int>(lattice.size())) {
+                    throw std::out_of_range(
+                        "track_particles_adjoint: param_elements has the position "
+                        + std::to_string(i) + ", the lattice has "
+                        + std::to_string(lattice.size()) + " elements");
+                }
+                wanted.insert(elements::address(lattice[static_cast<std::size_t>(i)]));
+            }
+        }
+
         // no collective effects are active (checked above), so this is never called
         auto collective_kicks_adjoint = [] (
             [[maybe_unused]] elements::ElementHandle & element_variant,
@@ -106,8 +125,10 @@ namespace impactx
             // element was checked by validate_adjoint_lattice to provide one
             if (is_adjoint_identity(element_variant)) { return; }
 
-            auto & grad = grads_by_element.at(elements::address(element_variant));
-            push_adjoint(pc, adj, element_variant, grad.data(), step, period);
+            void const * const address = elements::address(element_variant);
+            bool const param_grads = !param_elements || wanted.count(address) > 0;
+            auto & grad = grads_by_element.at(address);
+            push_adjoint(pc, adj, element_variant, grad.data(), step, period, param_grads);
         };
 
         // lost particles and diagnostics are forward-only book-keeping

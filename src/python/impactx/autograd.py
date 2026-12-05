@@ -336,9 +336,12 @@ if torch is not None:
             )
             _fill(sim, [n for n, g in zip(names, grads_out) if g is None], 0.0)
 
-            # reverse-mode pass: returns per-element parameter gradients, and the
+            # reverse-mode pass: returns the parameter gradients of the elements whose
+            # parameters were passed (the others only propagate the cotangents), and the
             # cotangents now hold dL/d(initial state)
-            param_grads = _cxx.track_particles_adjoint(sim, adj)
+            param_grads = _cxx.track_particles_adjoint(
+                sim, adj, sorted({entry[0] for entry in ctx.manifest})
+            )
 
             # dL/d(initial state) for the state inputs that need it (inputs 2-7 of
             # forward): copies, since the next backward pass overwrites the

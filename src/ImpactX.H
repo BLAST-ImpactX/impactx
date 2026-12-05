@@ -23,6 +23,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -138,6 +139,9 @@ namespace impactx
          * the recovered initial primal.
          *
          * @param[in] adj the cotangent component indices
+         * @param[in] param_elements lattice positions whose parameter gradients are
+         *            needed; the other elements only propagate the state cotangents
+         *            and report zeros. Without it, all parameter gradients are computed.
          * @return per-element parameter gradients, in forward lattice order; entry
          *         @c i has @c n_adjoint_params() values (empty for elements without
          *         a VJP). An element that occupies several lattice positions reports
@@ -148,7 +152,10 @@ namespace impactx
          *         then unchanged
          */
         std::vector<std::vector<amrex::ParticleReal>>
-        track_particles_adjoint (AdjointState const & adj);
+        track_particles_adjoint (
+            AdjointState const & adj,
+            std::optional<std::vector<int>> const & param_elements = std::nullopt
+        );
 #endif
 
         /** Run the envelope tracking simulation loop

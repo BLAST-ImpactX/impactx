@@ -548,6 +548,85 @@ def test_linearmap_R_gradcheck_symplectic():
         sim.finalize()
 
 
+def _mixed_lattice():
+    """Two quadrupoles around a drift and a LinearMap."""
+    return [
+        elements.Quad(ds=0.3, k=1.5, nslice=2, name="q1"),
+        elements.Drift(ds=0.4, nslice=2, name="d"),
+        _coupled_linear_map(),
+        elements.Quad(ds=0.3, k=-1.2, nslice=2, name="q2"),
+    ]
+
+
+def test_param_elements_skip_unrequested_gradients():
+    """With param_elements, only the listed lattice positions compute parameter
+    gradients; the others report zeros, and the state cotangents and the listed
+    gradients are those of a run that computes all of them."""
+    from impactx import autograd as ixad
+
+    sim = _make_sim(_mixed_lattice())
+    try:
+        adj = impactx_pybind.add_cotangent_components(sim, False)
+        names = impactx_pybind.adjoint_cotangent_names
+        state0 = ixad.beam_state(sim)
+        ref0 = sim.beam.ref.copy()
+
+        def backward(param_elements):
+            sim.beam.set_ref_particle(ref0)
+            ixad.set_beam_state(sim, *state0)
+            sim.track_particles()
+            ones = torch.ones_like(ixad.beam_state(sim)[0])
+            ixad._scatter(sim, names, [ones] * 6)
+            grads = impactx_pybind.track_particles_adjoint(sim, adj, param_elements)
+            return grads, [_np(g).copy() for g in ixad._gather(sim, names)]
+
+        grads_all, cot_all = backward(None)
+        grads_0, cot_0 = backward([0])
+        tol = 1e-12 if state0[0].dtype == torch.float64 else 1e-5
+        np.testing.assert_allclose(grads_0[0], grads_all[0], rtol=tol)
+        for g in grads_0[1:]:
+            assert not np.any(g), g
+        assert np.any(grads_all[2])  # the LinearMap's R gradients were computed
+        for a, b in zip(cot_0, cot_all):
+            np.testing.assert_allclose(a, b, rtol=tol, atol=tol * np.abs(b).max())
+
+        with pytest.raises(IndexError, match="param_elements"):
+            backward([4])
+    finally:
+        sim.finalize()
+
+
+def test_requested_params_only():
+    """The gradients of a quadrupole's k and of the state do not depend on which other
+    parameters are passed (the others' gradients are not computed)."""
+    from impactx import autograd as ixad
+
+    def gradients(all_params):
+        sim = _make_sim(_mixed_lattice())
+        try:
+            state = ixad.beam_state(sim, requires_grad=True)
+            k = ixad.lattice_param(sim, 0, "k")
+            params = {(0, "k"): k}
+            if all_params:
+                params.update(
+                    {
+                        (1, "ds"): ixad.lattice_param(sim, 1, "ds"),
+                        (2, "R"): ixad.lattice_param(sim, 2, "R"),
+                        (3, "k"): ixad.lattice_param(sim, 3, "k"),
+                    }
+                )
+            out = ixad.track(sim, *state, params=params)
+            torch.stack([(o**2).sum() for o in out]).sum().backward()
+            return [k.grad.clone()] + [s.grad.clone() for s in state]
+        finally:
+            sim.finalize()
+
+    only_k, everything = gradients(False), gradients(True)
+    tol = 1e-12 if only_k[1].dtype == torch.float64 else 1e-5
+    for a, b in zip(only_k, everything):
+        torch.testing.assert_close(a, b, rtol=tol, atol=tol * b.abs().max().item())
+
+
 def test_no_grad_identity():
     """autograd.track must reproduce the plain gradient-free track_particles output."""
     from impactx import autograd as ixad

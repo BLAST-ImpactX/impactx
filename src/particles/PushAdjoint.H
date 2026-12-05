@@ -295,6 +295,23 @@ namespace adjoint_detail
     };
 #endif
 
+    /** The fused pass without parameter gradients, for an element whose parameters are
+     *  not differentiated: it recovers the primal and propagates the cotangents, and
+     *  discards the parameter-gradient contributions, so the compiler drops their
+     *  arithmetic. */
+    template <typename Func>
+    struct StateOnly
+    {
+        Func func;
+
+        template <typename IndexType>
+        AMREX_GPU_DEVICE AMREX_FORCE_INLINE
+        void operator() (IndexType const i) const
+        {
+            [[maybe_unused]] auto const discarded = func.compute(i);
+        }
+    };
+
     /** Per-particle reverse-mode (VJP) functor for a single element slice.
      *
      * Back-tracking with gradients, fused into one pass over the particle data. Per
@@ -471,6 +488,8 @@ namespace adjoint_detail
      *                gradients are accumulated here (+=), so repeated periods sum
      * @param[in] step global step (diagnostics)
      * @param[in] period current period (turn/cycle)
+     * @param[in] param_grads compute the parameter gradients; without, only the primal
+     *            and the state cotangents (grad_out keeps its values)
      */
     template <typename T_GPU>
     void push_all_adjoint (
@@ -479,7 +498,8 @@ namespace adjoint_detail
         T_GPU const & element,
         amrex::ParticleReal * AMREX_RESTRICT grad_out,
         [[maybe_unused]] int step,
-        [[maybe_unused]] int period)
+        [[maybe_unused]] int period,
+        bool param_grads = true)
     {
         constexpr int n_param = elements::mixin::adjoint_param_count_v<T_GPU>;
 
@@ -541,13 +561,16 @@ namespace adjoint_detail
                 n_local += tile.numParticles();
             }
         }
+        bool const use_scratch = param_grads && !fused;
         amrex::Gpu::DeviceVector<amrex::ParticleReal> scratch(
-            fused ? 0 : std::size_t(n_local) * n_param);
+            use_scratch ? std::size_t(n_local) * n_param : 0);
         amrex::ParticleReal * const AMREX_RESTRICT scratch_ptr = scratch.dataPtr();
         struct NotFused {};
         std::optional<std::conditional_t<fused, adjoint_detail::GradSums<n_param>, NotFused>>
             fused_sums;
-        if constexpr (fused) { fused_sums.emplace(); }
+        if constexpr (fused) {
+            if (param_grads) { fused_sums.emplace(); }
+        }
 
         for (int lev = 0; lev <= nLevel; ++lev)
         {
@@ -583,8 +606,14 @@ namespace adjoint_detail
                     inverse, ref_part, forward, adjc, ref_exit,
                     part_x, part_y, part_t, part_px, part_py, part_pt,
                     g_x, g_y, g_t, g_px, g_py, g_pt,
-                    part_idcpu, fused ? nullptr : scratch_ptr + offset, n_local);
+                    part_idcpu, use_scratch ? scratch_ptr + offset : nullptr, n_local);
 
+                if (!param_grads) {
+                    impactx::ParallelFor<
+                        Pusher, elements::mixin::detail::push_simd_ps<Pusher>::value>(
+                        np, adjoint_detail::StateOnly<decltype(func)>{func});
+                    continue;
+                }
                 if constexpr (fused) {
                     fused_sums->eval(np, func);
                 } else {
@@ -597,6 +626,8 @@ namespace adjoint_detail
                 }
             } // tiles
         } // levels
+
+        if (!param_grads) { return; }  // grad_out keeps its values
 
         std::array<amrex::ParticleReal, n_param> sums;
         if constexpr (fused) {
@@ -617,12 +648,12 @@ namespace adjoint_detail
 #define IMPACTX_PUSH_ADJOINT_EXTERN_TEMPLATE(ElementType) \
     extern template void impactx::push_all_adjoint<ElementType>( \
         impactx::ImpactXParticleContainer &, impactx::AdjointState const &, \
-        ElementType const &, amrex::ParticleReal *, int, int);
+        ElementType const &, amrex::ParticleReal *, int, int, bool);
 
 #define IMPACTX_PUSH_ADJOINT_INSTANTIATE(ElementType) \
     template void impactx::push_all_adjoint<ElementType>( \
         impactx::ImpactXParticleContainer &, impactx::AdjointState const &, \
-        ElementType const &, amrex::ParticleReal *, int, int);
+        ElementType const &, amrex::ParticleReal *, int, int, bool);
 
 #else // !ImpactX_ADJOINT
 

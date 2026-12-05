@@ -66,7 +66,8 @@ namespace impactx
         elements::ElementHandle & element_variant,
         amrex::ParticleReal * grad_out,
         int step,
-        int period
+        int period,
+        bool param_grads
     )
     {
         elements::visit([&](auto & element)
@@ -74,7 +75,8 @@ namespace impactx
             BL_PROFILE("impactx::push_adjoint");
             if constexpr (elements::mixin::has_adjoint_v<decltype(element)>)
             {
-                push_all_adjoint(pc, adj, element.gpu(), grad_out, step, period);
+                push_all_adjoint(pc, adj, element.gpu(), grad_out, step, period,
+                                 param_grads);
             }
             else
             {

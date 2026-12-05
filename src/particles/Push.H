@@ -65,6 +65,8 @@ namespace impactx
      * @param[inout] grad_out length n_adjoint_params(element_variant); accumulated
      * @param[in] step global step for diagnostics
      * @param[in] period current period (turn/cycle)
+     * @param[in] param_grads compute the element's parameter gradients; without, only
+     *            the primal and the state cotangents
      */
     void push_adjoint (
         ImpactXParticleContainer & pc,
@@ -72,7 +74,8 @@ namespace impactx
         elements::ElementHandle & element_variant,
         amrex::ParticleReal * grad_out,
         int step,
-        int period
+        int period,
+        bool param_grads = true
     );
 
     /** Whether an element provides a per-element VJP (adjoint). */

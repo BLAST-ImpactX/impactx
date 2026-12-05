@@ -41,11 +41,15 @@ void init_adjoint (py::module& m)
         "pass and return their component indices. Idempotent."
     );
 
-    m.def("validate_adjoint_lattice",
-        [](ImpactX & sim) { validate_adjoint_lattice(*sim.m_lattice); },
+    m.def("validate_adjoint",
+        [](ImpactX const & sim) { sim.validate_adjoint(); },
         py::arg("sim"),
-        "Raise a RuntimeError listing every lattice element that neither provides a "
-        "VJP (adjoint) nor is an identity element (empty element, marker, beam monitor)."
+        "Check that the simulation can be differentiated: raise a RuntimeError if spin "
+        "tracking or a collective effect is active, if the particle boundary condition "
+        "is not open, if user hooks are registered (they run only in the forward "
+        "pass), if a lattice element neither provides a VJP nor is an identity element "
+        "(empty element, marker, beam monitor), or if the transport map of a "
+        "LinearMap is not symplectic."
     );
 
     m.def("track_particles_adjoint",
@@ -83,9 +87,8 @@ hold the gradient w.r.t. it.
 MPI: a collective call, every rank calls it. The parameter gradients are summed over
 all ranks; the cotangents are those of each rank's own particles.
 
-:raises RuntimeError: if the cotangent components are missing, if spin tracking or a
-    collective effect is active, if an element provides no VJP, or if the transport
-    map of a LinearMap is not symplectic
+:raises RuntimeError: if the simulation cannot be differentiated (see
+    ``validate_adjoint``), or if the cotangent components are missing
 :raises IndexError: for a position outside the lattice
 
 The beam is unchanged when the call raises.)doc"

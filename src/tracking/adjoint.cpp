@@ -14,6 +14,7 @@
 #include "initialization/Algorithms.H"
 #include "particles/AdjointState.H"
 #include "particles/ImpactXParticleContainer.H"
+#include "particles/ParticleBoundary.H"
 #include "particles/Push.H"
 #include "tracking/common.H"
 
@@ -32,27 +33,22 @@
 
 namespace impactx
 {
-    std::vector<std::vector<amrex::ParticleReal>>
-    ImpactX::track_particles_adjoint (std::vector<int> const & param_elements)
+    void
+    ImpactX::validate_adjoint () const
     {
-        BL_PROFILE("ImpactX::track_particles_adjoint");
-
-        auto & pc = *amr_data->track_particles.m_particle_container;
-        Lattice & lattice = *m_lattice;
-
         // spin VJP is a later phase; require it off for now
         amrex::ParmParse const pp_algo("algo");
         bool spin = false;
         pp_algo.query("spin", spin);
         if (spin) {
             throw std::runtime_error(
-                "track_particles_adjoint: spin tracking VJP is not yet implemented.");
+                "Differentiable tracking: spin tracking does not yet provide a VJP.");
         }
 
         // Collective effects (space charge, CSR, ISR, short-range wakefields) have no
-        // adjoint yet. The forward pass would have applied them, so ignoring them here
-        // would return gradients of a different model than the one that was tracked.
-        // Same set as in track_particles.
+        // adjoint yet. The forward pass would apply them, so ignoring them in the
+        // backward pass would return gradients of a different model than the one that
+        // was tracked. Same set as in track_particles.
         bool csr = false;
         pp_algo.query("csr", csr);
         bool isr = false;
@@ -63,13 +59,45 @@ namespace impactx
             short_range_wakefields)
         {
             throw std::runtime_error(
-                "track_particles_adjoint: collective effects (space charge, CSR, ISR, "
+                "Differentiable tracking: collective effects (space charge, CSR, ISR, "
                 "short-range wakefields) do not yet provide a VJP (adjoint).");
         }
 
-        // Fail before the backward pass modifies any state: an element without a VJP
-        // would otherwise leave the beam and reference particle partially reversed.
-        validate_adjoint_lattice(lattice);
+        // The forward pass applies particle boundary conditions after every slice; the
+        // backward pass does not invert them.
+        if (particles::get_particle_boundary_condition() != particles::ParticleBC::open) {
+            throw std::runtime_error(
+                "Differentiable tracking: particle boundary conditions other than open "
+                "(periodic, reflecting, absorbing) are not supported (algo.particle_bc).");
+        }
+
+        // User hooks run in the forward pass only: a hook that changes the beam or the
+        // lattice would make the backward pass differentiate another model.
+        if (!m_hook.empty()) {
+            std::string names;
+            for (auto const & hook : m_hook) {
+                names += (names.empty() ? "" : ", ") + hook.first;
+            }
+            throw std::runtime_error(
+                "Differentiable tracking: user hooks run only in the forward pass, "
+                "remove them (" + names + ").");
+        }
+
+        validate_adjoint_lattice(*m_lattice);
+    }
+
+    std::vector<std::vector<amrex::ParticleReal>>
+    ImpactX::track_particles_adjoint (std::vector<int> const & param_elements)
+    {
+        BL_PROFILE("ImpactX::track_particles_adjoint");
+
+        auto & pc = *amr_data->track_particles.m_particle_container;
+        Lattice & lattice = *m_lattice;
+
+        // Fail before the backward pass modifies any state: an element without a VJP,
+        // for example, would otherwise leave the beam and reference particle partially
+        // reversed.
+        validate_adjoint();
 
         // the cotangents the caller seeded with dL/d(final state)
         for (auto const & name : adjoint_detail::adjoint_ps_comp_names) {

@@ -10,6 +10,11 @@ place and accumulating gradients w.r.t. both the initial beam state and the
 elements' float parameters. Only the final beam and reference particle are kept
 for the backward pass, which can therefore be run more than once.
 
+Differentiable tracking needs open particle boundaries, no user hooks (they run only
+in the forward pass), no collective effects and no spin tracking; :func:`track` checks
+this before it starts, and raises if the forward pass loses particles, e.g. at
+apertures, since the backward pass cannot recover them.
+
 Parameters are floats, or matrices like the 6x6 transport map ``R`` of a
 ``LinearMap``: :func:`lattice_param` then returns, and ``params`` takes, a tensor of
 the matrix's shape, and its gradient has that shape too.
@@ -117,11 +122,22 @@ def _gather(sim, comps):
 
 
 def _scatter(sim, comps, values):
-    """Copy 1-D tensors (in the order of :func:`_gather`) into particle components."""
+    """Copy 1-D tensors (in the order of :func:`_gather`) into particle components.
+
+    Each tensor must have one value per particle of the beam on this rank.
+    """
     if not comps:
         return
+    tiles = list(_tiles(sim))
+    count = sum(len(real[comps[0]]) for real in tiles)
+    for c, value in zip(comps, values):
+        if len(value) != count:
+            raise ValueError(
+                f"the beam has {count} particles on this rank, but the values for "
+                f"{c} have {len(value)}"
+            )
     offset = 0
-    for real in _tiles(sim):
+    for real in tiles:
         count = len(real[comps[0]])
         for c, value in zip(comps, values):
             # alias the particle data and copy into it, across devices and dtypes
@@ -266,9 +282,9 @@ def _build_manifest(sim, params):
     return manifest, param_tensors
 
 
-def _validate_adjoint_lattice(sim):
-    """Every element must either provide a VJP or be an identity element."""
-    _cxx.validate_adjoint_lattice(sim)
+def _validate_adjoint(sim):
+    """The simulation must be differentiable (see impactx_pybind.validate_adjoint)."""
+    _cxx.validate_adjoint(sim)
 
 
 if torch is not None:
@@ -283,8 +299,17 @@ if torch is not None:
                 _set_param(element, name, param_values[slot])
 
             # write the input beam state, run the gradient-free forward tracker
+            n_before = sim.beam.total_number_of_particles()
             _scatter(sim, _PS_COMPS, (x, y, t, px, py, pt))
             sim.track_particles()
+            n_lost = n_before - sim.beam.total_number_of_particles()
+            if n_lost:
+                raise RuntimeError(
+                    f"Differentiable tracking: {n_lost} particles were lost in the "
+                    "forward pass (e.g. at apertures), and the backward pass cannot "
+                    "recover lost particles. Widen the apertures that lose particles "
+                    "and add the beam again."
+                )
 
             ctx.sim = sim
             ctx.manifest = manifest
@@ -379,7 +404,7 @@ def track(sim, x, y, t, px, py, pt, params=None):
     """
     _require_torch()
     _require_adjoint()
-    _validate_adjoint_lattice(sim)
+    _validate_adjoint(sim)
     # Add the cotangent runtime components up front (idempotent), so the beam's
     # SoA schema is fixed before the first forward track. Adding them later (e.g.
     # lazily in backward) would desynchronize the lost-particle container that

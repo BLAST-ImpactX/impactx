@@ -129,6 +129,15 @@ namespace impactx
         void track_particles ();
 
 #ifdef ImpactX_ADJOINT
+        /** Check that the simulation can be differentiated with track_particles_adjoint.
+         *
+         * @throws std::runtime_error if spin tracking or a collective effect is active,
+         *         if the particle boundary condition is not open, if user hooks are
+         *         registered (they run only in the forward pass), if a lattice element
+         *         provides no VJP, or if a LinearMap is not symplectic
+         */
+        void validate_adjoint () const;
+
         /** Run the reverse-mode (adjoint / VJP) tracking loop.
          *
          * Walks the lattice and the reference particle backward with the inverse
@@ -144,11 +153,9 @@ namespace impactx
          * @return per lattice position, in forward order: the element's parameter
          *         gradients, @c n_adjoint_params() values (zeros where not
          *         requested), summed over the MPI ranks
-         * @throws std::runtime_error if the cotangent components are missing, if
-         *         spin tracking or a collective effect is active, if an element
-         *         provides no VJP, or if a LinearMap is not symplectic;
-         *         std::out_of_range for a position outside the lattice. The beam
-         *         state is then unchanged.
+         * @throws std::runtime_error if validate_adjoint fails or the cotangent
+         *         components are missing; std::out_of_range for a position outside the
+         *         lattice. The beam state is then unchanged.
          */
         std::vector<std::vector<amrex::ParticleReal>>
         track_particles_adjoint (std::vector<int> const & param_elements = {});

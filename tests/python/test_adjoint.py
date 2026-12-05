@@ -646,6 +646,84 @@ def test_requested_params_only():
         torch.testing.assert_close(a, b, rtol=tol, atol=tol * b.abs().max().item())
 
 
+@pytest.mark.parametrize("bc", ["periodic", "reflecting", "absorbing"])
+def test_particle_boundary_rejected(bc):
+    """Particle boundary conditions other than open act in the forward pass only: the
+    differentiable tracking rejects them before it starts."""
+    from impactx import autograd as ixad
+
+    sim = _make_sim([elements.Drift(ds=0.5, nslice=1, name="d")])
+    try:
+        sim.particle_bc = bc
+        state = ixad.beam_state(sim, requires_grad=True)
+        with pytest.raises(RuntimeError, match="particle boundary"):
+            ixad.track(sim, *state)
+    finally:
+        sim.particle_bc = "open"  # ParmParse values outlive the simulation
+        sim.finalize()
+
+
+def test_hooks_rejected():
+    """User hooks run in the forward pass only: the differentiable tracking rejects
+    them before it starts, and so does the backward pass itself."""
+    from impactx import autograd as ixad
+
+    sim = _make_sim([elements.Drift(ds=0.5, nslice=1, name="d")])
+    try:
+        state = ixad.beam_state(sim, requires_grad=True)
+        sim.hook["before_slice"] = lambda sim: None
+        with pytest.raises(RuntimeError, match="hooks.*before_slice"):
+            ixad.track(sim, *state)
+
+        impactx_pybind.add_cotangent_components(sim, False)
+        with pytest.raises(RuntimeError, match="hooks"):
+            impactx_pybind.track_particles_adjoint(sim)
+    finally:
+        del sim.hook["before_slice"]
+        sim.finalize()
+
+
+def test_particle_loss_rejected():
+    """The backward pass cannot recover particles lost in the forward pass: an
+    aperture that loses particles raises, one that loses none leaves the gradients
+    unchanged."""
+    from impactx import autograd as ixad
+
+    def gradients(aperture):
+        sim = _make_sim(
+            [
+                elements.Drift(
+                    ds=0.5, nslice=1, name="d", aperture_x=aperture, aperture_y=aperture
+                )
+            ]
+        )
+        try:
+            state = ixad.beam_state(sim, requires_grad=True)
+            out = ixad.track(sim, *state)
+            torch.stack([(o**2).sum() for o in out]).sum().backward()
+            return [s.grad.clone() for s in state]
+        finally:
+            sim.finalize()
+
+    with pytest.raises(RuntimeError, match="particles were lost"):
+        gradients(1.0e-5)  # far inside the beam (lambdaX = 2e-4 m)
+    for a, b in zip(gradients(1.0), gradients(0.0)):  # 0: no aperture
+        assert torch.equal(a, b)
+
+
+def test_set_beam_state_length_checked():
+    """Writing the beam state needs one value per particle."""
+    from impactx import autograd as ixad
+
+    sim = _make_sim([elements.Drift(ds=0.5, nslice=1, name="d")])
+    try:
+        state = ixad.beam_state(sim)
+        with pytest.raises(ValueError, match="particles on this rank"):
+            ixad.set_beam_state(sim, *[s[:-1] for s in state])
+    finally:
+        sim.finalize()
+
+
 def test_no_grad_identity():
     """autograd.track must reproduce the plain gradient-free track_particles output."""
     from impactx import autograd as ixad

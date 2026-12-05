@@ -58,6 +58,7 @@ option(ImpactX_SIMD          "CPU SIMD Acceleration"                        OFF)
 option(ImpactX_OPENPMD       "openPMD I/O (HDF5, ADIOS)"                    ON)
 option(ImpactX_PYTHON        "Python bindings"                              OFF)
 option(ImpactX_SYNMADX       "Standalone MAD-X lattice parser (needs Boost)" OFF)
+option(ImpactX_CLAD          "Gradient of the envelope matching error by clad (needs Clang)" OFF)
 
 # Specialize the particle push into branch-free paths for aligned vs. misaligned
 # elements (selected at runtime). This doubles the compile time of the element
@@ -145,6 +146,13 @@ impactx_make_third_party_includes_system(WarpX::ablastr_3d ablastr_3d)
 #   module was removed in CMake 3.30 (policy CMP0167)
 if(ImpactX_SYNMADX)
     find_package(Boost 1.70.0 CONFIG REQUIRED)
+endif()
+
+# clad
+#   builds clad from git (default), from local source or finds an existing
+#   install
+if(ImpactX_CLAD)
+    include(${ImpactX_SOURCE_DIR}/cmake/dependencies/clad.cmake)
 endif()
 
 # Python

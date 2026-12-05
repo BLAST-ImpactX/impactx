@@ -100,3 +100,46 @@ We run the following script to analyze correctness:
    .. literalinclude:: analysis_bend_isr_ref.py
       :language: python3
       :caption: You can copy this file from ``examples/incoherent_synchrotron/analysis_bend_isr_ref.py``.
+
+
+.. _examples-bend-isr-scaling:
+
+A Single Bend with ISR, Charge and Mass Scaling
+===============================================
+
+This test illustrates the effects of incoherent synchrotron radiation (ISR) on a charged-particle bunch in a bending dipole.  It is identical to :ref:`<examples-bend_isr>` (which uses an electron bunch), except that the particle charge and mass are modified.  The purpose is to verify the expected scaling of ISR-induced energy loss and energy spread on the particle charge and mass.
+
+For simplicity, this scaling is checked for fixed bend curvature radius and fixed relativistic gamma.  A different scaling applies if the beam energy is held fixed.
+
+In this test, the values of :math:`\langle{p_x\rangle}`, :math:`\langle{p_y\rangle}`, :math:`\langle{p_t\rangle}`, :math:`\sigma_{p_x}`, :math:`\sigma_{p_y}`, and :math:`\sigma_{p_t}` must agree with nominal values.
+
+In addition, the final values of :math:`\langle{p_t\rangle}` and :math:`\sigma_{p_t}` must agree with predicted values.
+
+
+Run
+---
+
+This example can be run as:
+
+* **Python** script: ``python3 run_bend_isr_scaling.py``
+
+For `MPI-parallel <https://www.mpi-forum.org>`__ runs, prefix these lines with ``mpiexec -n 4 ...`` or ``srun -n 4 ...``, depending on the system.
+
+.. tab-set::
+
+   .. tab-item:: Python: Script
+
+       .. literalinclude:: run_bend_isr.py
+          :language: python3
+          :caption: You can copy this file from ``examples/incoherent_synchrotron/run_bend_isr_scaling.py``.
+
+Analyze
+-------
+
+We run the following script to analyze correctness:
+
+.. dropdown:: Script ``analysis_bend_isr_scaling.py``
+
+   .. literalinclude:: analysis_bend_isr_scaling.py
+      :language: python3
+      :caption: You can copy this file from ``examples/incoherent_synchrotron/analysis_bend_isr_scaling.py``.

@@ -10,10 +10,16 @@ place and accumulating gradients w.r.t. both the initial beam state and the
 elements' float parameters. Only the final beam and reference particle are kept
 for the backward pass, which can therefore be run more than once.
 
+Parameters are floats, or matrices like the 6x6 transport map ``R`` of a
+``LinearMap``: :func:`lattice_param` then returns, and ``params`` takes, a tensor of
+the matrix's shape, and its gradient has that shape too.
+
 A ``LinearMap`` is inverted with the symplectic inverse of its transport map, so the
 map must be symplectic; tracking checks this before it starts. The recovered state
 is then exact up to the symplecticity of the stored map, which the check accepts to
-1e-10 in double and 1e-4 in single precision.
+1e-10 in double and 1e-4 in single precision. To optimize ``R``, keep it symplectic
+by construction, e.g. ``R = R0 @ torch.linalg.matrix_exp(J @ S)`` with the symplectic
+form ``J`` and a symmetric ``S``; the gradients then reach ``S`` through PyTorch.
 
 Requires ImpactX to be built with ``-DImpactX_ADJOINT=ON`` (the default) and
 PyTorch to be importable.
@@ -27,9 +33,14 @@ Example
 >>> loss = (out[0] ** 2).sum()  # e.g. <x^2>
 >>> loss.backward()
 >>> x.grad, k.grad  # dL/dx_initial, dL/dk
+
+>>> R = ixad.lattice_param(sim, element_index=2, name="R")  # a LinearMap: 6x6
+>>> out = ixad.track(sim, x, y, t, px, py, pt, params={(2, "R"): R})
 """
 
 from __future__ import annotations
+
+import numpy as np
 
 from . import impactx_pybind as _cxx
 
@@ -154,14 +165,51 @@ def set_beam_state(sim, x, y, t, px, py, pt):
 
 
 def _adjoint_param_names(element):
-    """Names of an element's differentiable float parameters, empty without a VJP."""
+    """Names of an element's differentiable parameters, empty without a VJP."""
     return getattr(element, "adjoint_param_names", ())
+
+
+def _param_slots(element, name):
+    """(offset, size): where a parameter's values are among the element's gradients.
+
+    A float parameter has one value; a matrix parameter, like LinearMap's 6x6 ``R``,
+    one per entry, in row-major order.
+    """
+    names = _adjoint_param_names(element)
+    sizes = getattr(element, "adjoint_param_sizes", (1,) * len(names))
+    k = names.index(name)
+    return sum(sizes[:k]), sizes[k]
+
+
+def _param_value(element, name):
+    """A parameter's value: a float, or the entries of a matrix as a NumPy array."""
+    value = getattr(element, name)
+    if isinstance(value, (int, float)):
+        return float(value)
+    return np.array(value.to_numpy(), dtype=np.float64)  # e.g. a Map6x6
+
+
+def _set_param(element, name, tensor):
+    """Set a parameter from a tensor of its shape (0-d for a float)."""
+    value = getattr(element, name)
+    if isinstance(value, (int, float)):
+        setattr(element, name, float(tensor.detach().reshape(())))
+        return
+    entries = tensor.detach().to(device="cpu", dtype=torch.float64).numpy()
+    start = value.starting_index
+    for index, v in np.ndenumerate(entries):
+        value[tuple(i + start for i in index)] = float(v)
+    setattr(element, name, value)
 
 
 def lattice_param(
     sim, element_index: int, name: str, *, requires_grad: bool = True, dtype=None
 ):
-    """Return a scalar torch tensor seeded with a lattice element's float parameter."""
+    """Return a torch tensor seeded with a lattice element's parameter.
+
+    A float parameter gives a 0-d tensor; a matrix parameter, like LinearMap's ``R``, a
+    tensor of the matrix's shape (6x6).
+    """
     _require_torch()
     _require_adjoint()
     element = sim.lattice[element_index]
@@ -171,16 +219,18 @@ def lattice_param(
             f"element {element_index} has no differentiable parameter '{name}' "
             f"(available: {names})"
         )
-    value = getattr(element, name)
     dtype = dtype or torch.float64
-    return torch.tensor(float(value), dtype=dtype, requires_grad=requires_grad)
+    return torch.tensor(
+        _param_value(element, name), dtype=dtype, requires_grad=requires_grad
+    )
 
 
 def _build_manifest(sim, params):
     """Map a {(element_index, name): tensor} dict to an ordered manifest.
 
     Returns (manifest, param_tensors) where manifest[slot] = (element_index,
-    element, name, ordinal) aligns with param_tensors[slot]. ``element`` is the
+    element, name, offset, size) aligns with param_tensors[slot]: the parameter's
+    values are gradients [offset, offset + size) of the element. ``element`` is the
     tracked lattice element itself, so setting its attribute retunes the lattice.
 
     An element can occupy several lattice positions; its parameter is then one
@@ -205,7 +255,13 @@ def _build_manifest(sim, params):
                 f"parameter '{name}' only once"
             )
         seen[key] = eidx
-        manifest.append((int(eidx), element, str(name), int(avail.index(name))))
+        offset, size = _param_slots(element, name)
+        if tens.numel() != size:
+            raise ValueError(
+                f"element {eidx} parameter '{name}' has {size} values, "
+                f"got a tensor of shape {tuple(tens.shape)}"
+            )
+        manifest.append((int(eidx), element, str(name), offset, size))
         param_tensors.append(tens)
     return manifest, param_tensors
 
@@ -223,8 +279,8 @@ if torch is not None:
         @staticmethod
         def forward(ctx, sim, manifest, x, y, t, px, py, pt, *param_values):
             # set the differentiable element parameters for this forward
-            for slot, (_eidx, element, name, _ordinal) in enumerate(manifest):
-                setattr(element, name, float(param_values[slot].detach().reshape(())))
+            for slot, (_eidx, element, name, _offset, _size) in enumerate(manifest):
+                _set_param(element, name, param_values[slot])
 
             # write the input beam state, run the gradient-free forward tracker
             _scatter(sim, _PS_COMPS, (x, y, t, px, py, pt))
@@ -236,8 +292,8 @@ if torch is not None:
             # as a tensor of zeros (backward sets it to zero in place)
             ctx.set_materialize_grads(False)
             ctx.n_params = len(param_values)
-            # each parameter gradient matches its tensor's dtype and device
-            ctx.param_meta = [(p.dtype, p.device) for p in param_values]
+            # each parameter gradient matches its tensor's dtype, device and shape
+            ctx.param_meta = [(p.dtype, p.device, p.shape) for p in param_values]
             ctx.dtype = x.dtype
             ctx.device = x.device
 
@@ -295,11 +351,15 @@ if torch is not None:
             )
             grad_params = tuple(
                 torch.tensor(
-                    float(param_grads[eidx][ordinal]), dtype=dtype, device=device
-                )
-                for (eidx, _element, _name, ordinal), (dtype, device) in zip(
-                    ctx.manifest, ctx.param_meta
-                )
+                    list(param_grads[eidx][offset : offset + size]),
+                    dtype=dtype,
+                    device=device,
+                ).reshape(shape)
+                for (eidx, _element, _name, offset, size), (
+                    dtype,
+                    device,
+                    shape,
+                ) in zip(ctx.manifest, ctx.param_meta)
             )
             # grads for (sim, manifest) are None; then 6 state grads, then param grads
             return (None, None, *grad_state, *grad_params)

@@ -423,14 +423,15 @@ def _mp_sinc(z):
 def _map_functions(compile_commands, name):
     """An element's translated map as mpmath functions of (state, params, constants).
 
-    Returns (parameter names, the constants' C++ bindings, {coordinate: function}).
+    Returns (parameter slots, the parameters' and the constants' C++ bindings,
+    {coordinate: function}); a matrix parameter has one slot per entry.
     """
     import sympy as sp
 
     _, forward_maps, _, _ = _generator()
     translator = _translators(compile_commands)[name]
     fwd = translator.forward(inline=True)
-    params = [translator.params[n] for n in translator.param_names]
+    params = [sym for _, sym, _ in translator.param_slots]
     symbols = set().union(*(e.free_symbols for e in fwd.values()))
     consts = sorted(
         symbols - set(forward_maps.PHASE) - set(params) - {forward_maps.NSLICE}, key=str
@@ -438,21 +439,20 @@ def _map_functions(compile_commands, name):
     args = [*forward_maps.PHASE, *params, *consts, forward_maps.NSLICE]
     modules = [{"quad_cosc": _mp_cosc, "quad_sinc": _mp_sinc}, "mpmath"]
     fns = {k: sp.lambdify(args, e, modules=modules) for k, e in fwd.items()}
-    return translator.param_names, [translator.bindings[c] for c in consts], fns
-
-
-# C++ members of matrix type -> the element's Python property of the same matrix
-_MATRIX_PROPERTIES = {"m_transport_map": "R"}
+    slots = [slot for slot, _, _ in translator.param_slots]
+    param_bindings = [cxx for _, _, cxx in translator.param_slots]
+    const_bindings = [translator.bindings[c] for c in consts]
+    return slots, param_bindings, const_bindings, fns
 
 
 def _constant_value(cxx, ref, element):
-    """The value of a constant of a translated map, from its C++ binding:
+    """The value of a parameter or constant of a translated map, from its C++ binding:
     refpart.<x> or refpart.<x>() is the property ref.<x>, m_<x> the element property
-    <x>, and m_<matrix>(i,j) an entry of the element's matrix property."""
+    <x>, and m_<x>(i,j) an entry of the element's matrix property <x>."""
     if m := re.fullmatch(r"refpart\.(\w+)(?:\(\))?", cxx):
         return getattr(ref, m[1])
-    if m := re.fullmatch(r"(m_\w+)\((\d+)(?:,(\d+))?\)", cxx):
-        matrix = getattr(element, _MATRIX_PROPERTIES[m[1]])
+    if m := re.fullmatch(r"m_(\w+)\((\d+)(?:,(\d+))?\)", cxx):
+        matrix = getattr(element, m[1])
         return matrix[int(m[2]), int(m[3])] if m[3] else matrix[int(m[2])]
     if m := re.fullmatch(r"m_(\w+)", cxx):
         return getattr(element, m[1])
@@ -561,7 +561,7 @@ def test_forward_map_parity(name, params, reverse):
     _generator()
     import mpmath as mp
 
-    param_names, const_bindings, fns = _map_functions(compile_commands, name)
+    slots, param_bindings, const_bindings, fns = _map_functions(compile_commands, name)
     element = _make_element(name, params)
     if reverse:
         element.reverse()
@@ -570,7 +570,7 @@ def test_forward_map_parity(name, params, reverse):
         before = _phase_space(sim)
         ref = sim.beam.ref
         # the parameter values as stored (rounded to the particle precision)
-        values = [mp.mpf(getattr(element, n)) for n in param_names]
+        values = [mp.mpf(_constant_value(c, ref, element)) for c in param_bindings]
         consts = [mp.mpf(_constant_value(c, ref, element)) for c in const_bindings]
         sim.track_particles()
         after = _phase_space(sim)
@@ -589,7 +589,7 @@ def test_forward_map_parity(name, params, reverse):
                 expected = fns[k](*state, *args)
                 magnitude = max(abs(expected), abs(state[j]), mp.mpf("1e-300"))
                 if k == "t":
-                    magnitude = max(magnitude, abs(values[param_names.index("ds")]))
+                    magnitude = max(magnitude, abs(values[slots.index("ds")]))
                 error = abs(mp.mpf(float(after[j][i])) - expected)
                 worst[k] = max(worst.get(k, 0.0), float(error / magnitude) / eps)
     assert max(worst.values()) <= 16, (

@@ -161,8 +161,10 @@ namespace
 
     /** Register the reverse-mode (VJP) information of an element type
      *
-     * An element with a VJP gets the class attribute ``adjoint_param_names``: the names of
-     * its differentiable float parameters, in the order of the parameter gradients.
+     * An element with a VJP gets the class attributes ``adjoint_param_names``, the names
+     * of its differentiable parameters in the order of the parameter gradients, and
+     * ``adjoint_param_sizes``, the number of values of each (1 for a float, 36 for a 6x6
+     * matrix, whose gradients follow in row-major order).
      */
     template<typename T_PyClass>
     void register_adjoint ([[maybe_unused]] T_PyClass & cl)
@@ -176,6 +178,15 @@ namespace
                 names[i] = py::str(Element::adjoint_param_names[i]);
             }
             cl.attr("adjoint_param_names") = names;
+            py::tuple sizes(Element::adjoint_param_names.size());
+            for (std::size_t i = 0; i < Element::adjoint_param_names.size(); ++i) {
+                if constexpr (requires { Element::adjoint_param_sizes; }) {
+                    sizes[i] = py::int_(Element::adjoint_param_sizes[i]);
+                } else {
+                    sizes[i] = py::int_(1);
+                }
+            }
+            cl.attr("adjoint_param_sizes") = sizes;
         }
 #endif
     }
@@ -3502,7 +3513,7 @@ void init_elements(py::module& m)
                 return element_dict(
                     linearmap,
                     std::make_pair("ds", linearmap.m_ds),
-                    std::make_pair("R", linearmap.m_transport_map)
+                    std::make_pair("R", linearmap.m_R)
                 );
             }
         )
@@ -3528,8 +3539,8 @@ void init_elements(py::module& m)
              "(A user-provided linear map, represented as a 6x6 transport matrix.)"
         )
         .def_property("R",
-            [](LinearMap & linearmap) { return linearmap.m_transport_map; },
-            [](LinearMap & linearmap, Map6x6 R) { linearmap.m_transport_map = R; },
+            [](LinearMap & linearmap) { return linearmap.m_R; },
+            [](LinearMap & linearmap, Map6x6 R) { linearmap.m_R = R; },
             "linear map as a 6x6 transport matrix"
         )
         .def_property("ds",

@@ -58,19 +58,19 @@ namespace impactx::elements
     template<typename T_Real, typename T_IdCpu>
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     void LinearMapGPU::phasespace_adjoint (
-        [[maybe_unused]] T_Real const & AMREX_RESTRICT x,
-        [[maybe_unused]] T_Real const & AMREX_RESTRICT y,
-        [[maybe_unused]] T_Real const & AMREX_RESTRICT t,
-        [[maybe_unused]] T_Real const & AMREX_RESTRICT px,
-        [[maybe_unused]] T_Real const & AMREX_RESTRICT py,
-        [[maybe_unused]] T_Real const & AMREX_RESTRICT pt,
+        T_Real const & AMREX_RESTRICT x,
+        T_Real const & AMREX_RESTRICT y,
+        T_Real const & AMREX_RESTRICT t,
+        T_Real const & AMREX_RESTRICT px,
+        T_Real const & AMREX_RESTRICT py,
+        T_Real const & AMREX_RESTRICT pt,
         T_Real & AMREX_RESTRICT gx,
         T_Real & AMREX_RESTRICT gy,
         T_Real & AMREX_RESTRICT gt,
         T_Real & AMREX_RESTRICT gpx,
         T_Real & AMREX_RESTRICT gpy,
         T_Real & AMREX_RESTRICT gpt,
-        [[maybe_unused]] T_Real * AMREX_RESTRICT grad_params,
+        T_Real * AMREX_RESTRICT grad_params,
         [[maybe_unused]] mixin::AdjointConstants<LinearMapGPU> const & AMREX_RESTRICT adjc,
         [[maybe_unused]] T_IdCpu const & AMREX_RESTRICT idcpu,
         [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart
@@ -88,12 +88,48 @@ namespace impactx::elements
         T_Real const gpt_out = gpt;
 
         // input-state cotangents J^T g_out, and parameter gradients (+=)
-        gx = gpt_out*m_transport_map(6,1) + gpx_out*m_transport_map(2,1) + gpy_out*m_transport_map(4,1) + gt_out*m_transport_map(5,1) + gx_out*m_transport_map(1,1) + gy_out*m_transport_map(3,1);
-        gy = gpt_out*m_transport_map(6,3) + gpx_out*m_transport_map(2,3) + gpy_out*m_transport_map(4,3) + gt_out*m_transport_map(5,3) + gx_out*m_transport_map(1,3) + gy_out*m_transport_map(3,3);
-        gt = gpt_out*m_transport_map(6,5) + gpx_out*m_transport_map(2,5) + gpy_out*m_transport_map(4,5) + gt_out*m_transport_map(5,5) + gx_out*m_transport_map(1,5) + gy_out*m_transport_map(3,5);
-        gpx = gpt_out*m_transport_map(6,2) + gpx_out*m_transport_map(2,2) + gpy_out*m_transport_map(4,2) + gt_out*m_transport_map(5,2) + gx_out*m_transport_map(1,2) + gy_out*m_transport_map(3,2);
-        gpy = gpt_out*m_transport_map(6,4) + gpx_out*m_transport_map(2,4) + gpy_out*m_transport_map(4,4) + gt_out*m_transport_map(5,4) + gx_out*m_transport_map(1,4) + gy_out*m_transport_map(3,4);
-        gpt = gpt_out*m_transport_map(6,6) + gpx_out*m_transport_map(2,6) + gpy_out*m_transport_map(4,6) + gt_out*m_transport_map(5,6) + gx_out*m_transport_map(1,6) + gy_out*m_transport_map(3,6);
+        gx = gpt_out*m_R(6,1) + gpx_out*m_R(2,1) + gpy_out*m_R(4,1) + gt_out*m_R(5,1) + gx_out*m_R(1,1) + gy_out*m_R(3,1);
+        gy = gpt_out*m_R(6,3) + gpx_out*m_R(2,3) + gpy_out*m_R(4,3) + gt_out*m_R(5,3) + gx_out*m_R(1,3) + gy_out*m_R(3,3);
+        gt = gpt_out*m_R(6,5) + gpx_out*m_R(2,5) + gpy_out*m_R(4,5) + gt_out*m_R(5,5) + gx_out*m_R(1,5) + gy_out*m_R(3,5);
+        gpx = gpt_out*m_R(6,2) + gpx_out*m_R(2,2) + gpy_out*m_R(4,2) + gt_out*m_R(5,2) + gx_out*m_R(1,2) + gy_out*m_R(3,2);
+        gpy = gpt_out*m_R(6,4) + gpx_out*m_R(2,4) + gpy_out*m_R(4,4) + gt_out*m_R(5,4) + gx_out*m_R(1,4) + gy_out*m_R(3,4);
+        gpt = gpt_out*m_R(6,6) + gpx_out*m_R(2,6) + gpy_out*m_R(4,6) + gt_out*m_R(5,6) + gx_out*m_R(1,6) + gy_out*m_R(3,6);
+        grad_params[1] += gx_out*x;
+        grad_params[2] += gx_out*px;
+        grad_params[3] += gx_out*y;
+        grad_params[4] += gx_out*py;
+        grad_params[5] += gx_out*t;
+        grad_params[6] += gx_out*pt;
+        grad_params[7] += gpx_out*x;
+        grad_params[8] += gpx_out*px;
+        grad_params[9] += gpx_out*y;
+        grad_params[10] += gpx_out*py;
+        grad_params[11] += gpx_out*t;
+        grad_params[12] += gpx_out*pt;
+        grad_params[13] += gy_out*x;
+        grad_params[14] += gy_out*px;
+        grad_params[15] += gy_out*y;
+        grad_params[16] += gy_out*py;
+        grad_params[17] += gy_out*t;
+        grad_params[18] += gy_out*pt;
+        grad_params[19] += gpy_out*x;
+        grad_params[20] += gpy_out*px;
+        grad_params[21] += gpy_out*y;
+        grad_params[22] += gpy_out*py;
+        grad_params[23] += gpy_out*t;
+        grad_params[24] += gpy_out*pt;
+        grad_params[25] += gt_out*x;
+        grad_params[26] += gt_out*px;
+        grad_params[27] += gt_out*y;
+        grad_params[28] += gt_out*py;
+        grad_params[29] += gt_out*t;
+        grad_params[30] += gt_out*pt;
+        grad_params[31] += gpt_out*x;
+        grad_params[32] += gpt_out*px;
+        grad_params[33] += gpt_out*y;
+        grad_params[34] += gpt_out*py;
+        grad_params[35] += gpt_out*t;
+        grad_params[36] += gpt_out*pt;
     }
 
     /** Spin is unaffected by LinearMap: forward to the phase-space VJP,
@@ -101,12 +137,12 @@ namespace impactx::elements
     template<typename T_Real, typename T_IdCpu>
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     void LinearMapGPU::spin_and_phasespace_adjoint (
-        [[maybe_unused]] T_Real const & AMREX_RESTRICT x,
-        [[maybe_unused]] T_Real const & AMREX_RESTRICT y,
-        [[maybe_unused]] T_Real const & AMREX_RESTRICT t,
-        [[maybe_unused]] T_Real const & AMREX_RESTRICT px,
-        [[maybe_unused]] T_Real const & AMREX_RESTRICT py,
-        [[maybe_unused]] T_Real const & AMREX_RESTRICT pt,
+        T_Real const & AMREX_RESTRICT x,
+        T_Real const & AMREX_RESTRICT y,
+        T_Real const & AMREX_RESTRICT t,
+        T_Real const & AMREX_RESTRICT px,
+        T_Real const & AMREX_RESTRICT py,
+        T_Real const & AMREX_RESTRICT pt,
         [[maybe_unused]] T_Real const & AMREX_RESTRICT sx,
         [[maybe_unused]] T_Real const & AMREX_RESTRICT sy,
         [[maybe_unused]] T_Real const & AMREX_RESTRICT sz,

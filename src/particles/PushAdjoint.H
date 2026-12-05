@@ -16,6 +16,7 @@
 #include "particles/ImpactXParticleContainer.H"
 #include "particles/PushAll.H"  // push_reference_particle
 #include "elements/helper/Pusher.H"
+#include "elements/mixin/adjoint.H"
 #include "elements/mixin/alignment.H"
 #include "elements/mixin/beamoptic.H"  // impactx::ParallelFor, detail::load_pdata/store_pdata
 #include "elements/mixin/traits.H"
@@ -23,10 +24,13 @@
 #include <AMReX_BLProfiler.H>
 #include <AMReX_GpuContainers.H>
 #include <AMReX_GpuDevice.H>
+#include <AMReX_GpuLaunch.H>
+#include <AMReX_GpuReduce.H>
 #include <AMReX_Reduce.H>
 #include <AMReX_SIMD.H>
 
 #include <array>
+#include <algorithm>
 #include <cstddef>
 #include <map>
 #include <optional>
@@ -76,6 +80,80 @@ namespace adjoint_detail
         using type = amrex::ParticleReal;
     };
 
+    /** Sum at most this many gradients with one of AMReX's tuple reductions
+     *  (amrex::ReduceOps). NVCC compiles a tuple reduction of many components very slowly
+     *  (more than 30 minutes for 36), so CUDA and HIP builds sum more gradients with a
+     *  loop over an array (block_sums), and the other builds with several tuple
+     *  reductions. */
+    inline constexpr int max_tuple_reduction = 8;
+
+    // block_sums uses the thread and block indices of CUDA and HIP
+#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
+    /** The thread blocks of a grid-stride launch over n items: one per
+     *  AMREX_GPU_MAX_THREADS items, at most as many as the device runs at once. */
+    inline int loop_blocks (amrex::Long n)
+    {
+        amrex::Long const want = (n + AMREX_GPU_MAX_THREADS - 1) / AMREX_GPU_MAX_THREADS;
+        amrex::Long const resident = amrex::Long(amrex::Gpu::Device::numMultiProcessors())
+            * (amrex::Gpu::Device::maxThreadsPerMultiProcessor() / AMREX_GPU_MAX_THREADS);
+        return static_cast<int>(std::max<amrex::Long>(1, std::min(want, resident)));
+    }
+
+    /** Sum N values per item over n items on the GPU, with an array of N sums per thread
+     *  in a grid-stride loop and a block reduction per value.
+     *
+     * @param values values(i, sum): adds the N values of item i to sum[0..N)
+     * @return the partial sums, N per thread block (sum them with sum_partials)
+     */
+    template <int N, typename F>
+    amrex::Gpu::DeviceVector<amrex::ParticleReal>
+    block_sums (amrex::Long n, F const & values)
+    {
+        int const nblocks = loop_blocks(n);
+        amrex::Gpu::DeviceVector<amrex::ParticleReal> partials(std::size_t(nblocks) * N);
+        amrex::ParticleReal * const AMREX_RESTRICT out = partials.dataPtr();
+        amrex::launch<AMREX_GPU_MAX_THREADS>(nblocks, amrex::Gpu::gpuStream(),
+            [=] AMREX_GPU_DEVICE () noexcept
+            {
+                amrex::ParticleReal sum[N];
+                for (int k = 0; k < N; ++k) { sum[k] = 0; }
+                amrex::Long const stride = amrex::Long(AMREX_GPU_MAX_THREADS) * gridDim.x;
+                for (amrex::Long i = amrex::Long(AMREX_GPU_MAX_THREADS) * blockIdx.x
+                                     + threadIdx.x; i < n; i += stride)
+                {
+                    values(i, sum);
+                }
+                for (int k = 0; k < N; ++k) {
+                    amrex::ParticleReal const block =
+                        amrex::Gpu::blockReduceSum<AMREX_GPU_MAX_THREADS>(sum[k]);
+                    if (threadIdx.x == 0) { out[std::size_t(blockIdx.x) * N + k] = block; }
+                }
+            });
+        return partials;
+    }
+
+    /** The sums of the partial sums of block_sums, on the host in block order. */
+    template <int N>
+    std::array<amrex::ParticleReal, N>
+    sum_partials (std::vector<amrex::Gpu::DeviceVector<amrex::ParticleReal>> const & partials)
+    {
+        std::vector<std::vector<amrex::ParticleReal>> host(partials.size());
+        for (std::size_t t = 0; t < partials.size(); ++t) {
+            host[t].resize(partials[t].size());
+            amrex::Gpu::copyAsync(amrex::Gpu::deviceToHost,
+                                  partials[t].begin(), partials[t].end(), host[t].begin());
+        }
+        amrex::Gpu::streamSynchronize();
+        std::array<amrex::ParticleReal, N> sum{};
+        for (auto const & h : host) {
+            for (std::size_t b = 0; b < h.size() / N; ++b) {
+                for (int k = 0; k < N; ++k) { sum[k] += h[b * N + k]; }
+            }
+        }
+        return sum;
+    }
+#endif
+
     /** Sum each column of a parameter-major array, in one reduction.
      *
      * @tparam N number of columns (differentiable parameters)
@@ -102,18 +180,72 @@ namespace adjoint_detail
         return {amrex::get<I>(sums)...};
     }
 
+    /** Sum the columns [First, N) of a parameter-major array, with one tuple reduction
+     *  per max_tuple_reduction columns.
+     *
+     * @tparam N number of columns (differentiable parameters)
+     * @tparam First the first column to sum
+     * @param data the array, column p at data[p * n + i]
+     * @param n number of rows (particles)
+     * @param[out] sums the column sums, sums[First, N) are set
+     */
+    template <int N, int First = 0>
+    void sum_column_groups (
+        amrex::ParticleReal const * AMREX_RESTRICT data,
+        amrex::Long n,
+        std::array<amrex::ParticleReal, N> & sums)
+    {
+        constexpr int M = std::min(N - First, max_tuple_reduction);
+        auto const group = sum_columns<M>(
+            data + static_cast<amrex::Long>(First) * n, n, std::make_index_sequence<M>{});
+        for (int k = 0; k < M; ++k) { sums[First + k] = group[k]; }
+        if constexpr (First + M < N) { sum_column_groups<N, First + M>(data, n, sums); }
+    }
+
+    /** Sum each column of a parameter-major array: with tuple reductions, or on CUDA and
+     *  HIP for more than max_tuple_reduction columns with block_sums.
+     *
+     * @tparam N number of columns (differentiable parameters)
+     * @param data the array, column p at data[p * n + i]
+     * @param n number of rows (particles)
+     * @return the N column sums (this rank)
+     */
+    template <int N>
+    std::array<amrex::ParticleReal, N>
+    column_sums (amrex::ParticleReal const * AMREX_RESTRICT data, amrex::Long n)
+    {
+#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
+        if constexpr (N > max_tuple_reduction) {
+            std::vector<amrex::Gpu::DeviceVector<amrex::ParticleReal>> partials;
+            partials.push_back(block_sums<N>(n,
+                [=] AMREX_GPU_DEVICE (amrex::Long i, amrex::ParticleReal * sum)
+                {
+                    for (int k = 0; k < N; ++k) { sum[k] += data[k * n + i]; }
+                }));
+            return sum_partials<N>(partials);
+        } else
+#endif
+        {
+            std::array<amrex::ParticleReal, N> sums{};
+            sum_column_groups<N>(data, n, sums);
+            return sums;
+        }
+    }
+
     /** The parameter-gradient sums of a slice, reduced inside the fused backward kernel.
      *
-     * For AdjointReduction::fused on GPU: the kernel of each tile sums its particles'
-     * gradients per thread block (amrex::ReduceOps), so no scratch is needed.
+     * For AdjointReduction::fused on CUDA and HIP: the kernel of each tile sums its
+     * particles' gradients per thread block, so no scratch is needed. Up to
+     * max_tuple_reduction gradients with amrex::ReduceOps, beyond with block_sums.
      *
-     * @tparam N number of differentiable parameters
+     * @tparam N number of differentiable values
      */
-    template <int N, typename Seq = std::make_index_sequence<N>>
+    template <int N, bool Tuple = (N <= max_tuple_reduction),
+              typename Seq = std::make_index_sequence<N>>
     struct GradSums;
 
     template <int N, std::size_t... I>
-    struct GradSums<N, std::index_sequence<I...>>
+    struct GradSums<N, true, std::index_sequence<I...>>
     {
         amrex::ReduceOps<typename SumColumn<I>::op...> ops;
         amrex::ReduceData<typename SumColumn<I>::type...> data{ops};
@@ -139,6 +271,30 @@ namespace adjoint_detail
         }
     };
 
+#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
+    template <int N, typename Seq>
+    struct GradSums<N, false, Seq>
+    {
+        //! per tile: N partial sums per thread block
+        std::vector<amrex::Gpu::DeviceVector<amrex::ParticleReal>> partials;
+
+        /** Run the fused backward kernel of a tile and add its gradients to the sums. */
+        template <typename Func>
+        void eval (int np, Func const & func)
+        {
+            partials.push_back(block_sums<N>(np,
+                [=] AMREX_GPU_DEVICE (amrex::Long i, amrex::ParticleReal * sum)
+                {
+                    auto const grads = func.compute(static_cast<int>(i));
+                    for (int k = 0; k < N; ++k) { sum[k] += grads[k]; }
+                }));
+        }
+
+        /** The sums over all tiles evaluated so far (waits for their kernels). */
+        std::array<amrex::ParticleReal, N> value () { return sum_partials<N>(partials); }
+    };
+#endif
+
     /** Per-particle reverse-mode (VJP) functor for a single element slice.
      *
      * Back-tracking with gradients, fused into one pass over the particle data. Per
@@ -159,8 +315,7 @@ namespace adjoint_detail
     template <typename T_Pusher>
     struct AdjointSingleParticle
     {
-        static constexpr int n_param =
-            static_cast<int>(T_Pusher::adjoint_param_names.size());
+        static constexpr int n_param = elements::mixin::adjoint_param_count_v<T_Pusher>;
         static_assert(n_param >= 1,
             "AdjointSingleParticle currently assumes at least one differentiable parameter.");
 
@@ -326,7 +481,7 @@ namespace adjoint_detail
         [[maybe_unused]] int step,
         [[maybe_unused]] int period)
     {
-        constexpr int n_param = static_cast<int>(T_GPU::adjoint_param_names.size());
+        constexpr int n_param = elements::mixin::adjoint_param_count_v<T_GPU>;
 
         std::string const profile_name = "impactx::push_adjoint::" + std::string(T_GPU::type);
         BL_PROFILE(profile_name);
@@ -364,12 +519,12 @@ namespace adjoint_detail
             "adjoint (VJP): elements with a separate pusher type are not yet supported");
 
         // The parameter gradients of this slice are summed over the particles either in
-        // the fused kernel (AdjointReduction::fused, GPU builds), or by a separate kernel
-        // over a scratch of one value per particle and parameter, parameter-major
-        // ([p * n_local + tile offset + i]). Each tile writes its own disjoint segment, so
-        // the tiles run concurrently -- OpenMP threads on CPU, per-box streams on GPU --
-        // without synchronization, as in push_all.
-#ifdef AMREX_USE_GPU
+        // the fused kernel (AdjointReduction::fused, CUDA and HIP builds), or by a
+        // separate kernel over a scratch of one value per particle and parameter,
+        // parameter-major ([p * n_local + tile offset + i]). Each tile writes its own
+        // disjoint segment, so the tiles run concurrently -- OpenMP threads on CPU,
+        // per-box streams on GPU -- without synchronization, as in push_all.
+#if defined(AMREX_USE_CUDA) || defined(AMREX_USE_HIP)
         constexpr bool fused = elements::mixin::adjoint_reduction_v<T_GPU>
                                == elements::mixin::AdjointReduction::fused;
 #else
@@ -389,7 +544,9 @@ namespace adjoint_detail
         amrex::Gpu::DeviceVector<amrex::ParticleReal> scratch(
             fused ? 0 : std::size_t(n_local) * n_param);
         amrex::ParticleReal * const AMREX_RESTRICT scratch_ptr = scratch.dataPtr();
-        std::optional<adjoint_detail::GradSums<n_param>> fused_sums;
+        struct NotFused {};
+        std::optional<std::conditional_t<fused, adjoint_detail::GradSums<n_param>, NotFused>>
+            fused_sums;
         if constexpr (fused) { fused_sums.emplace(); }
 
         for (int lev = 0; lev <= nLevel; ++lev)
@@ -448,8 +605,7 @@ namespace adjoint_detail
         } else {
             // all tiles have written their segments: one reduction for all parameters
             amrex::Gpu::streamSynchronizeAll();
-            sums = adjoint_detail::sum_columns<n_param>(
-                scratch_ptr, n_local, std::make_index_sequence<n_param>{});
+            sums = adjoint_detail::column_sums<n_param>(scratch_ptr, n_local);
         }
         for (int p = 0; p < n_param; ++p) { grad_out[p] += sums[p]; }
     }

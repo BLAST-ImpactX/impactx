@@ -29,11 +29,11 @@ namespace impactx::elements::mixin
          *  kernel, but needs a scratch of particles x parameters values per slice and
          *  a second pass over it. */
         separate,
-        /** On GPU, the fused backward kernel sums the gradients per thread block, with
-         *  no scratch and no second pass. The sums add registers to the fused kernel
-         *  and can lower its occupancy: this pays off for elements with light kernels,
-         *  while elements with heavy kernels can get slower. CPU builds use
-         *  @c separate. */
+        /** On CUDA and HIP GPUs, the fused backward kernel sums the gradients per
+         *  thread block, with no scratch and no second pass. The sums add registers to
+         *  the fused kernel and can lower its occupancy: this pays off for elements
+         *  with light kernels, while elements with heavy kernels can get slower. CPU
+         *  and SYCL builds use @c separate. */
         fused
     };
 
@@ -98,10 +98,14 @@ namespace impactx::elements::mixin
      *  spin cotangents @c gsx,gsy,gsz interleaved (mirroring the forward spin push).
      *
      *  Each element also exposes a @c static @c constexpr name<->ordinal table of its
-     *  differentiable float parameters (e.g. @c adjoint_param_names = {"ds","k"}) so
+     *  differentiable parameters (e.g. @c adjoint_param_names = {"ds","k"}) so
      *  the Python glue can map parameter-gradient slots to element properties
      *  generically. Each name must be a settable Python property of the element: the
-     *  Python glue reads and writes the parameters through it.
+     *  Python glue reads and writes the parameters through it. A parameter can hold
+     *  several values, e.g. a matrix: the element then also declares the number of
+     *  values per name, @c adjoint_param_sizes (e.g. {1, 36} for {"ds", "R"} with a 6x6
+     *  matrix R, in row-major order), and the gradients of all values follow each
+     *  other, @c adjoint_param_count_v values in all.
      */
     template <typename T_Element, AdjointReduction Reduction = AdjointReduction::separate>
     struct Adjoint
@@ -132,6 +136,26 @@ namespace adjoint_detail
     struct has_adjoint<T, std::void_t<decltype(T::has_adjoint)>>
       : std::bool_constant<T::has_adjoint> {};
 
+    template <typename A>
+    constexpr int sum_of (A const & values)
+    {
+        int sum = 0;
+        for (auto const v : values) { sum += static_cast<int>(v); }
+        return sum;
+    }
+
+    template <typename T, typename = void>
+    struct adjoint_param_count
+      : std::integral_constant<int, static_cast<int>(T::adjoint_param_names.size())> {};
+
+    template <typename T>
+    struct adjoint_param_count<T, std::void_t<decltype(T::adjoint_param_sizes)>>
+      : std::integral_constant<int, sum_of(T::adjoint_param_sizes)>
+    {
+        static_assert(T::adjoint_param_sizes.size() == T::adjoint_param_names.size(),
+            "adjoint_param_sizes needs one number of values per adjoint_param_names entry");
+    };
+
     template <typename T, typename = void>
     struct adjoint_reduction
       : std::integral_constant<AdjointReduction, AdjointReduction::separate> {};
@@ -150,6 +174,12 @@ namespace adjoint_detail
     template <typename T_Element>
     inline constexpr bool has_adjoint_v =
         adjoint_detail::has_adjoint<std::decay_t<T_Element>>::value;
+
+    /** The number of differentiable values of an element: one per parameter, or the
+     *  sum of its @c adjoint_param_sizes. */
+    template <typename T_Element>
+    inline constexpr int adjoint_param_count_v =
+        adjoint_detail::adjoint_param_count<std::decay_t<T_Element>>::value;
 
     /** How the backward pass sums this element's parameter gradients
      *  (@see AdjointReduction; @c separate for elements without the mixin's choice). */

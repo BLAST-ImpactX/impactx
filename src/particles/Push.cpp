@@ -99,7 +99,7 @@ namespace impactx
             using E = std::decay_t<decltype(element)>;
             if constexpr (elements::mixin::has_adjoint_v<E>)
             {
-                return static_cast<int>(E::adjoint_param_names.size());
+                return elements::mixin::adjoint_param_count_v<E>;
             }
             else
             {

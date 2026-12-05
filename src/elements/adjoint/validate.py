@@ -90,13 +90,16 @@ def _coupled_symplectic_map() -> np.ndarray:
     return R
 
 
+# LinearMap: the entries of its transport map R, a coupled symplectic map
+_PARAMETERS.update(
+    {
+        f"R({i + 1},{j + 1})": v
+        for (i, j), v in np.ndenumerate(_coupled_symplectic_map())
+    }
+)
+
 _MEMBERS = {
     "m_unit": 0,  # ChrQuad: quadrupole strength in 1/m^2 (MAD-X convention)
-    # LinearMap: the entries of its transport map
-    **{
-        f"m_transport_map_{i + 1}_{j + 1}": v
-        for (i, j), v in np.ndenumerate(_coupled_symplectic_map())
-    },
 }
 
 

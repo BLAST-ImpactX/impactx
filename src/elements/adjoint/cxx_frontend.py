@@ -10,7 +10,8 @@ differentiates (generate_adjoints.py).
 Rules of the translation:
 
 * the differentiable parameters are the element's ``adjoint_param_names``; each
-  names a member ``m_<name>``
+  names a member ``m_<name>``: a float, or an ``amrex::SmallMatrix`` (one parameter
+  per entry, in row-major order, as many as the name's ``adjoint_param_sizes``)
 * members that ``compute_constants`` computes from a parameter are inlined, so that
   derivatives reach the parameter; members computed from the reference particle
   only stay constants, bound to the C++ member (the generated kernels run on the
@@ -257,10 +258,42 @@ class ElementTranslator:
         self.param_names = adjoint_param_names(cls)
         if not self.param_names:
             raise TranslationError(f"{name}: no adjoint_param_names")
-        self.params = {n: sp.Symbol(n, real=True) for n in self.param_names}
-        for n in self.param_names:
-            if n != "ds" and f"m_{n}" not in self.members:  # m_ds is in mixin::Thick
+        sizes = adjoint_param_sizes(cls) or [1] * len(self.param_names)
+        if len(sizes) != len(self.param_names):
+            raise TranslationError(f"{name}: adjoint_param_sizes and _names differ")
+        #: name -> its symbol, or a MatrixValue of symbols for a matrix member
+        self.params: dict[str, object] = {}
+        #: the gradient slots, in order: (slot name, symbol, C++ expression)
+        self.param_slots: list[tuple[str, sp.Symbol, str]] = []
+        for n, size in zip(self.param_names, sizes):
+            member = f"m_{n}"
+            if n != "ds" and member not in self.members:  # m_ds is in mixin::Thick
                 raise TranslationError(f"{name}: no member m_{n} for parameter '{n}'")
+            shape = _matrix_type(self.member_types.get(member, ""))
+            if shape is None:
+                if size != 1:
+                    raise TranslationError(f"{name}: {member} is a float, size {size}")
+                self.params[n] = sp.Symbol(n, real=True)
+                self.param_slots.append((n, self.params[n], member))
+                continue
+            rows, cols, start = shape
+            if rows * cols != size:
+                raise TranslationError(
+                    f"{name}: {member} has {rows * cols} entries, size {size}"
+                )
+            entries = []
+            for i in range(start, start + rows):
+                row = []
+                for j in range(start, start + cols):
+                    index = f"{i}" if cols == 1 else f"{j}" if rows == 1 else f"{i},{j}"
+                    sym = sp.Symbol(f"{n}_{index.replace(',', '_')}", real=True)
+                    self.param_slots.append(
+                        (f"{n}({index})", sym, f"{member}({index})")
+                    )
+                    row.append(sym)
+                entries.append(row)
+            self.params[n] = MatrixValue(sp.ImmutableMatrix(entries), start)
+        self.param_symbols = {sym for _, sym, _ in self.param_slots}
         self.bindings: dict[sp.Symbol, str] = {}  # constant symbol -> C++ expression
         self.definitions: dict[sp.Symbol, sp.Expr] = {}  # bound member -> definition
         self.cached: dict[str, object] = {}  # members set in compute_constants
@@ -293,7 +326,7 @@ class ElementTranslator:
             if text == cxx:
                 return sym
         sym = sp.Symbol(hint, real=True)
-        while sym in self.bindings or sym.name in self.params:
+        while sym in self.bindings or sym in self.param_symbols:
             sym = sp.Symbol(sym.name + "_", real=True)
         self.bindings[sym] = cxx
         return sym
@@ -319,7 +352,7 @@ class ElementTranslator:
 
     def _matrix_member(self, member: str, rows: int, cols: int, start: int):
         """A member of matrix type: one constant per entry, bound to its element access
-        (e.g. ``m_transport_map(1,2)``)."""
+        (e.g. ``m_R(1,2)``)."""
 
         def entry(i, j):
             if cols == 1:
@@ -335,7 +368,7 @@ class ElementTranslator:
         return MatrixValue(sp.ImmutableMatrix(entries), start)
 
     def _depends_on_params(self, v) -> bool:
-        return bool(v.free_symbols & set(self.params.values()))
+        return bool(v.free_symbols & self.param_symbols)
 
     def _bind_reference_only(self, member: str, v):
         """A member computed from the reference particle only stays a constant,
@@ -518,7 +551,7 @@ class ElementTranslator:
         cv = self.expr(cond, env)
         if isinstance(cv, Unsupported):
             return cv
-        varying = _value(cv).free_symbols & (set(PHASE) | set(self.params.values()))
+        varying = _value(cv).free_symbols & (set(PHASE) | self.param_symbols)
         if varying:
             return Unsupported(
                 f"{self.name}: branch on {sorted(map(str, varying))} in "
@@ -756,7 +789,7 @@ class ElementTranslator:
     def element_map(self) -> ElementMap:
         fwd = self.forward()
         symbols = set().union(*(e.free_symbols for e in fwd.values()))
-        bindings = {n: ("m_ds" if n == "ds" else f"m_{n}") for n in self.param_names}
+        bindings = {sym.name: cxx for _, sym, cxx in self.param_slots}
         consts = sorted((s for s in symbols if s in self.bindings), key=str)
         for s in consts:
             bindings[s.name] = self.bindings[s]
@@ -768,7 +801,7 @@ class ElementTranslator:
         )
         return ElementMap(
             name=self.name,
-            params=[(n, self.params[n]) for n in self.param_names],
+            params=[(slot, sym) for slot, sym, _ in self.param_slots],
             const_syms=consts,
             cxx_bindings=bindings,
             forward=lambda: fwd,
@@ -777,6 +810,22 @@ class ElementTranslator:
             definitions={s: d for s, d in self.definitions.items() if s in symbols},
             source=f"src/elements/{self.name}.H compute_constants() + operator()",
         )
+
+
+def adjoint_param_sizes(cls) -> list[int]:
+    """The adjoint_param_sizes of an element struct ([] if it declares none)."""
+    for v in cls.get_children():
+        if v.kind == K.VAR_DECL and v.spelling == "adjoint_param_sizes":
+            init = [x for x in v.walk_preorder() if x.kind == K.INIT_LIST_EXPR]
+            if not init:
+                raise TranslationError(f"cannot read {_text(v)}")
+            # the literals of the braces, also inside an implicit inner list of std::array
+            return [
+                int(_tokens(x)[0])
+                for x in init[0].walk_preorder()
+                if x.kind == K.INTEGER_LITERAL
+            ]
+    return []
 
 
 def adjoint_param_names(cls) -> list[str]:
@@ -866,9 +915,9 @@ def parse_elements(
 
     Returns {name: cursor of <name>GPU} for the elements with adjoint_param_names.
 
-    A generated <Name>_adjoint.H that an element header includes but that does not
-    exist yet (a new element) is parsed as empty: the translation needs only the
-    element's own code.
+    The generated <Name>_adjoint.H that the element headers include are parsed as
+    empty: the translation needs only the elements' own code, and a generated header
+    that is missing (a new element) or out of date must not stop its regeneration.
     """
     args = clang_args(compile_commands)
     path = str(Path(repo) / "src" / "_adjoint_translation_unit.cpp")
@@ -876,8 +925,7 @@ def parse_elements(
     elements_dir = Path(repo) / "src" / "elements"
     for header in sorted(elements_dir.glob("*.H")):
         for name in re.findall(r'#include\s+"(\w+_adjoint\.H)"', header.read_text()):
-            if not (elements_dir / name).exists():
-                unsaved.append((str(elements_dir / name), ""))
+            unsaved.append((str(elements_dir / name), ""))
     tu = ci.Index.create().parse(path, args=args, unsaved_files=unsaved)
     errors = [d for d in tu.diagnostics if d.severity >= ci.Diagnostic.Error]
     if errors:

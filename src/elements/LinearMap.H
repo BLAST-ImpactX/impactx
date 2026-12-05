@@ -40,7 +40,9 @@ namespace impactx::elements
       public mixin::SpinTransport,
       public mixin::NoFinalize,
 #ifdef ImpactX_ADJOINT
-      public mixin::Adjoint<LinearMapGPU>,
+      // 37 gradients (ds, R): summed in the fused backward kernel on GPU, instead of a
+      // scratch of 37 values per particle
+      public mixin::Adjoint<LinearMapGPU, mixin::AdjointReduction::fused>,
 #endif
       public amrex::simd::Vectorized<amrex::simd::native_simd_size_particlereal>
     {
@@ -74,7 +76,7 @@ namespace impactx::elements
         : Alignment(dx, dy, rotation_degree),
           PipeAperture(aperture_x, aperture_y)
         {
-            m_transport_map = R;
+            m_R = R;
             m_ds = ds;
         }
 
@@ -91,8 +93,8 @@ namespace impactx::elements
             using namespace amrex::literals;
 
             Map6x6 const J = impactx::symplectic_form();
-            Map6x6 const RT = m_transport_map.transpose();
-            Map6x6 const check = RT * J * m_transport_map;
+            Map6x6 const RT = m_R.transpose();
+            Map6x6 const check = RT * J * m_R;
             amrex::ParticleReal max_err = 0_prt;
             for (int i = 1; i <= 6; ++i) {
                 for (int j = 1; j <= 6; ++j) {
@@ -125,9 +127,9 @@ namespace impactx::elements
             Map6x6 const Omega = impactx::symplectic_form();
 
             // R_inv = Omega^T * R^T * Omega = -Omega * R^T * Omega
-            Map6x6 const RT = m_transport_map.transpose();
+            Map6x6 const RT = m_R.transpose();
             Map6x6 const R_inv = (-Omega) * RT * Omega;
-            m_transport_map = R_inv;
+            m_R = R_inv;
             m_ds = -m_ds;
         }
 
@@ -167,7 +169,7 @@ namespace impactx::elements
             };
 
             // TODO amrex::SmallMatrix::operator* overloads on T for SIMD*scalar / scalar*SIMD
-            amrex::SmallVector<T_Real, 6, 1> const vectorout = m_transport_map * vectorin;
+            amrex::SmallVector<T_Real, 6, 1> const vectorout = m_R * vectorin;
 
             // assign updated values
             x = vectorout(1);
@@ -289,19 +291,22 @@ namespace impactx::elements
         transport_map ([[maybe_unused]] RefPart const & AMREX_RESTRICT refpart) const
         {
             Map6x6 R = Map6x6::Identity();
-            R = m_transport_map;
+            R = m_R;
 
             // apply the transverse rotation (roll) alignment error
             return rotate_aligned_map(R);
         }
 
 #ifdef ImpactX_ADJOINT
-        /** Differentiable float parameters, in grad_* order (autograd glue). */
-        static constexpr std::array<char const *, 1> adjoint_param_names = {"ds"};
+        /** Differentiable parameters, in grad_* order (autograd glue): ds and the 6x6
+         *  transport map R, whose 36 values follow in row-major order. R must stay
+         *  symplectic: the backward pass inverts the map with its symplectic inverse. */
+        static constexpr std::array<char const *, 2> adjoint_param_names = {"ds", "R"};
+        static constexpr std::array<int, 2> adjoint_param_sizes = {1, 36};
         IMPACTX_DECLARE_ADJOINT_MEMBERS(LinearMapGPU)
 #endif // ImpactX_ADJOINT
 
-        Map6x6 m_transport_map;  // 6x6 transport map
+        Map6x6 m_R;  // 6x6 transport map R
         amrex::ParticleReal m_ds;  // finite ds allowed for bookkeeping, but we do not allow slicing
     };
 

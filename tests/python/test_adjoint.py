@@ -482,6 +482,72 @@ def test_linearmap_not_symplectic_raises():
         sim.finalize()
 
 
+def test_linearmap_R_gradients_match_torch():
+    """The gradients w.r.t. the transport map R and the state equal those of the same
+    map written in PyTorch: (x, px, y, py, t, pt)_out = R (x, px, y, py, t, pt)_in."""
+    from impactx import autograd as ixad
+
+    sim = _make_sim([_coupled_linear_map()])
+    try:
+        state = ixad.beam_state(sim, requires_grad=True)
+        R = ixad.lattice_param(sim, 0, "R")
+        assert R.shape == (6, 6)
+        weights = torch.arange(1.0, 7.0, dtype=state[0].dtype)
+
+        def loss_of(out):  # out in (x, y, t, px, py, pt) order
+            return torch.stack([w * (o**2).sum() for w, o in zip(weights, out)]).sum()
+
+        loss_of(ixad.track(sim, *state, params={(0, "R"): R})).backward()
+        assert R.grad.shape == (6, 6)
+
+        R_ref = R.detach().clone().requires_grad_(True)
+        state_ref = [s.detach().clone().requires_grad_(True) for s in state]
+        x, y, t, px, py, pt = state_ref
+        vout = R_ref.to(x.device, x.dtype) @ torch.stack([x, px, y, py, t, pt])
+        loss_of((vout[0], vout[2], vout[4], vout[1], vout[3], vout[5])).backward()
+
+        tol = 1e-12 if x.dtype == torch.float64 else 1e-4
+        for g, g_ref in zip(
+            [R.grad, *[s.grad for s in state]],
+            [R_ref.grad, *[s.grad for s in state_ref]],
+        ):
+            torch.testing.assert_close(
+                g.to(g_ref.dtype), g_ref, rtol=tol, atol=tol * g_ref.abs().max().item()
+            )
+    finally:
+        sim.finalize()
+
+
+def test_linearmap_R_gradcheck_symplectic():
+    """gradcheck w.r.t. a symmetric S of R = R0 exp(J S): R stays symplectic for every
+    S, as the backward pass needs, and the gradients reach S through PyTorch."""
+    from impactx import autograd as ixad
+
+    sim = _make_sim([_coupled_linear_map()])
+    try:
+        R0 = ixad.lattice_param(sim, 0, "R", requires_grad=False)
+        J = torch.tensor(np.kron(np.eye(3), [[0.0, 1.0], [-1.0, 0.0]]), dtype=R0.dtype)
+        iu = torch.triu_indices(6, 6)
+        rng = np.random.default_rng(3)
+        s0 = torch.tensor(0.1 * rng.standard_normal(iu.shape[1]), dtype=R0.dtype)
+        s0.requires_grad_(True)
+
+        def R_of(s):
+            upper = torch.zeros(6, 6, dtype=s.dtype).index_put((iu[0], iu[1]), s)
+            S = upper + upper.T - torch.diag(upper.diagonal())
+            return R0 @ torch.linalg.matrix_exp(J @ S)
+
+        state = ixad.beam_state(sim, requires_grad=True)
+
+        def f(x, y, t, px, py, pt, s):
+            out = ixad.track(sim, x, y, t, px, py, pt, params={(0, "R"): R_of(s)})
+            return torch.stack([(o**2).sum() for o in out]).sum()
+
+        assert torch.autograd.gradcheck(f, (*state, s0), eps=1e-6, atol=1e-6, rtol=1e-3)
+    finally:
+        sim.finalize()
+
+
 def test_no_grad_identity():
     """autograd.track must reproduce the plain gradient-free track_particles output."""
     from impactx import autograd as ixad
@@ -869,6 +935,7 @@ def test_adjoint_param_names_are_settable_properties():
 
     for cls_name, cls in vjp_classes.items():
         assert len(cls.adjoint_param_names) > 0, cls_name
+        assert len(cls.adjoint_param_sizes) == len(cls.adjoint_param_names), cls_name
         for param in cls.adjoint_param_names:
             attr = getattr(cls, param, None)
             assert isinstance(attr, property), f"{cls_name}.{param} is not a property"

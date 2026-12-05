@@ -124,22 +124,23 @@ namespace impactx::elements
         // input-state cotangents J^T g_out, and parameter gradients (+=)
         T_Real const cse_0 = ((pt)*(pt));
         T_Real const cse_1 = adjc.u_0*pt + cse_0 + 1;
-        T_Real const cse_2 = 1.0_prt/sqrt(cse_1);
+        T_Real const cse_2 = 1.0_prt/(sqrt(cse_1));
         T_Real const cse_3 = adjc.u_1*cse_2;
-        T_Real const cse_4 = pt*refpart.beta() - 1;
-        T_Real const cse_5 = 1.0_prt/((cse_1)*sqrt(cse_1));
-        T_Real const cse_6 = cse_5*gt_out;
-        T_Real const cse_7 = adjc.u_2*cse_4*cse_6;
-        T_Real const cse_8 = adjc.u_5*(adjc.u_3*(2*cse_0 + ((px)*(px)) + ((py)*(py))) + adjc.u_4*pt + 2) - 2;
-        T_Real const cse_9 = cse_4*cse_8*m_const1;
-        T_Real const cse_10 = gx_out*px;
-        T_Real const cse_11 = adjc.u_1*cse_5*(adjc.u_11 - pt);
-        T_Real const cse_12 = gy_out*py;
-        T_Real const cse_13 = adjc.u_13*cse_2;
-        gpx = cse_3*gx_out + cse_7*px + gpx_out;
-        gpy = cse_3*gy_out + cse_7*py + gpy_out;
-        gpt = adjc.u_10*cse_6*(adjc.u_6*cse_8 + adjc.u_8*cse_4*(adjc.u_4 + adjc.u_7*pt) + cse_9*(adjc.u_9 - 3*pt)/cse_1) + cse_10*cse_11 + cse_11*cse_12 + gpt_out;
-        grad_params[0] += adjc.u_12*gt_out*(adjc.u_11 + cse_5*cse_9) + cse_10*cse_13 + cse_12*cse_13;
+        T_Real const cse_4 = cse_3*gx_out;
+        T_Real const cse_5 = pt*refpart.beta() - 1;
+        T_Real const cse_6 = 1.0_prt/(cse_1);
+        T_Real const cse_7 = cse_5*cse_6;
+        T_Real const cse_8 = cse_2*gt_out;
+        T_Real const cse_9 = adjc.u_2*cse_7*cse_8;
+        T_Real const cse_10 = cse_3*gy_out;
+        T_Real const cse_11 = adjc.u_5*(adjc.u_3*(2*cse_0 + ((px)*(px)) + ((py)*(py))) + adjc.u_4*pt + 2) - 2;
+        T_Real const cse_12 = cse_11*cse_7*m_const1;
+        T_Real const cse_13 = cse_6*(adjc.u_11 - pt);
+        T_Real const cse_14 = adjc.u_13*cse_2;
+        gpx = cse_4 + cse_9*px + gpx_out;
+        gpy = cse_10 + cse_9*py + gpy_out;
+        gpt = adjc.u_10*cse_6*cse_8*(adjc.u_6*cse_11 + adjc.u_8*cse_5*(adjc.u_4 + adjc.u_7*pt) + cse_12*(adjc.u_9 - 3*pt)) + cse_10*cse_13*py + cse_13*cse_4*px + gpt_out;
+        grad_params[0] += adjc.u_12*gt_out*(adjc.u_11 + cse_12*cse_2) + cse_14*gx_out*px + cse_14*gy_out*py;
     }
 
     /** Spin is unaffected by ChrDrift: forward to the phase-space VJP,

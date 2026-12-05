@@ -40,7 +40,13 @@ def _ndsinc(z):
 
 
 _LAMBDIFY_MODULES = [
-    {"quad_cosc": _ncosc, "quad_sinc": _nsinc, "quad_dsinc": _ndsinc},
+    {
+        "quad_cosc": _ncosc,
+        "quad_sinc": _nsinc,
+        "quad_dsinc": _ndsinc,
+        "Re": np.real,
+        "Im": np.imag,
+    },
     "numpy",
 ]
 
@@ -103,14 +109,17 @@ _MEMBERS = {
 }
 
 
-def _constant_values(el: ElementMap) -> dict:
-    """Values of the map's constants; cached members from their definitions."""
+def _constant_values(el: ElementMap, settings: dict) -> dict:
+    """Values of the map's constants; cached members from their definitions, and
+    settings (enum and bool members) from ``settings``."""
     values = {}
     for sym in el.const_syms:
         if sym.name in _REFERENCE:
             values[sym] = _REFERENCE[sym.name]
         elif sym.name in _MEMBERS:
             values[sym] = _MEMBERS[sym.name]
+        elif sym.name in settings:
+            values[sym] = settings[sym.name]
     for sym, definition in el.definitions.items():
         subs = {
             s: _REFERENCE.get(s.name, _MEMBERS.get(s.name))
@@ -137,7 +146,17 @@ def validate_element(
     rtol: float = 1e-6,
     seed: int = 20260621,
 ) -> float:
-    """Return the max relative error of the symbolic VJP vs. finite differences."""
+    """Return the max relative error of the symbolic VJP vs. finite differences, over
+    the covered values of the settings the map reads (e.g. the models)."""
+    return max(
+        _validate_settings(
+            el, settings, n_trials=n_trials, eps=eps, rtol=rtol, seed=seed
+        )
+        for settings in el.settings_cases
+    )
+
+
+def _validate_settings(el, settings, *, n_trials, eps, rtol, seed) -> float:
     rng = np.random.default_rng(seed)
     fwd = el.forward()
     out_order = ["x", "y", "t", "px", "py", "pt"]
@@ -156,7 +175,7 @@ def validate_element(
     ]
 
     # numeric substitution context
-    const_subs = _constant_values(el)
+    const_subs = _constant_values(el, settings)
     const_subs[NSLICE] = 1
     param_vals = {s: _PARAMETERS[name] for name, s in el.params}
 
@@ -186,8 +205,9 @@ def validate_element(
         gvec = rng.normal(size=6)
 
         a = args(state, gvec, param_vals)
-        gin_sym = np.array([f(*a) for f in gin_fns], dtype=float)
-        gpar_sym = np.array([f(*a) for f in gpar_fns], dtype=float)
+        # real values: the map takes the real and imaginary parts of complex ones
+        gin_sym = np.array([np.real_if_close(f(*a)) for f in gin_fns], dtype=float)
+        gpar_sym = np.array([np.real_if_close(f(*a)) for f in gpar_fns], dtype=float)
 
         # finite-difference VJP w.r.t. inputs
         gin_fd = np.zeros(6)

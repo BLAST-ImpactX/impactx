@@ -26,12 +26,11 @@ namespace impactx::elements::mixin
     template<>
     struct AdjointConstants<ExactDriftGPU>
     {
-        amrex::ParticleReal u_0;  //!< -m_ibeta
-        amrex::ParticleReal u_1;  //!< -m_ibetagam2
+        amrex::ParticleReal u_0;  //!< -2*m_ibeta
+        amrex::ParticleReal u_1;  //!< 2*m_ibeta
         amrex::ParticleReal u_2;  //!< m_ds/nslice()
-        amrex::ParticleReal u_3;  //!< -m_ds/nslice()
-        amrex::ParticleReal u_4;  //!< -1/nslice()
-        amrex::ParticleReal u_5;  //!< 1.0_prt/(nslice())
+        amrex::ParticleReal u_3;  //!< -m_ibeta
+        amrex::ParticleReal u_4;  //!< 1.0_prt/(nslice())
     };
 } // namespace impactx::elements::mixin
 
@@ -51,14 +50,13 @@ namespace impactx::elements
         using namespace std;
 
         mixin::AdjointConstants<ExactDriftGPU> adjc;
-        amrex::ParticleReal const cse_0 = 1.0_prt/(nslice());
-        amrex::ParticleReal const cse_1 = cse_0*m_ds;
-        adjc.u_0 = -m_ibeta;
-        adjc.u_1 = -m_ibetagam2;
-        adjc.u_2 = cse_1;
-        adjc.u_3 = -cse_1;
-        adjc.u_4 = -cse_0;
-        adjc.u_5 = cse_0;
+        amrex::ParticleReal const cse_0 = 2*m_ibeta;
+        amrex::ParticleReal const cse_1 = 1.0_prt/(nslice());
+        adjc.u_0 = -cse_0;
+        adjc.u_1 = cse_0;
+        adjc.u_2 = cse_1*m_ds;
+        adjc.u_3 = -m_ibeta;
+        adjc.u_4 = cse_1;
         return adjc;
     }
 
@@ -103,28 +101,33 @@ namespace impactx::elements
 
         // input-state cotangents J^T g_out, and parameter gradients (+=)
         T_Real const cse_0 = ((px)*(px));
-        T_Real const cse_1 = adjc.u_0 + pt;
+        T_Real const cse_1 = ((pt)*(pt));
         T_Real const cse_2 = ((py)*(py));
-        T_Real const cse_3 = adjc.u_1 - cse_0 + ((cse_1)*(cse_1)) - cse_2;
+        T_Real const cse_3 = adjc.u_0*pt - cse_0 + cse_1 - cse_2 + 1;
         T_Real const cse_4 = 1.0_prt/(cse_3);
-        T_Real const cse_5 = 1.0_prt/sqrt(cse_3);
-        T_Real const cse_6 = adjc.u_2*cse_5;
-        T_Real const cse_7 = 1.0_prt/((cse_3)*sqrt(cse_3));
-        T_Real const cse_8 = cse_7*px;
-        T_Real const cse_9 = gy_out*py;
-        T_Real const cse_10 = adjc.u_2*cse_9;
-        T_Real const cse_11 = adjc.u_3*gt_out;
-        T_Real const cse_12 = cse_1*cse_11;
-        T_Real const cse_13 = cse_7*py;
-        T_Real const cse_14 = gx_out*px;
-        T_Real const cse_15 = adjc.u_2*cse_14;
-        T_Real const cse_16 = m_ibeta - pt;
-        T_Real const cse_17 = cse_16*cse_7;
-        T_Real const cse_18 = adjc.u_5*cse_5;
-        gpx = cse_10*cse_8 + cse_12*cse_8 + cse_6*gx_out*(cse_0*cse_4 + 1) + gpx_out;
-        gpy = cse_12*cse_13 + cse_13*cse_15 + cse_6*gy_out*(cse_2*cse_4 + 1) + gpy_out;
-        gpt = cse_10*cse_17 + cse_11*cse_5*(cse_1*cse_16*cse_4 + 1) + cse_15*cse_17 + gpt_out;
-        grad_params[0] += adjc.u_4*gt_out*(cse_1*cse_5 + m_ibeta) + cse_14*cse_18 + cse_18*cse_9;
+        T_Real const cse_5 = sqrt(cse_3);
+        T_Real const cse_6 = 1.0_prt/(cse_5);
+        T_Real const cse_7 = adjc.u_2*cse_6;
+        T_Real const cse_8 = cse_5 + 1;
+        T_Real const cse_9 = 1.0_prt/(cse_8);
+        T_Real const cse_10 = adjc.u_1*pt + cse_0 - cse_1 + cse_2;
+        T_Real const cse_11 = cse_9*m_ibeta;
+        T_Real const cse_12 = cse_10*cse_11;
+        T_Real const cse_13 = -pt;
+        T_Real const cse_14 = cse_12 + cse_13;
+        T_Real const cse_15 = cse_14*cse_4;
+        T_Real const cse_16 = cse_7*gt_out;
+        T_Real const cse_17 = cse_16*(cse_15 + cse_9*(adjc.u_1 + cse_12*cse_6));
+        T_Real const cse_18 = gy_out*py;
+        T_Real const cse_19 = cse_4*cse_7;
+        T_Real const cse_20 = cse_18*cse_19;
+        T_Real const cse_21 = gx_out*px;
+        T_Real const cse_22 = cse_19*cse_21;
+        T_Real const cse_23 = cse_13 + m_ibeta;
+        gpx = cse_17*px + cse_20*px + cse_7*gx_out*(cse_0*cse_4 + 1) + gpx_out;
+        gpy = cse_17*py + cse_22*py + cse_7*gy_out*(cse_2*cse_4 + 1) + gpy_out;
+        gpt = cse_16*(adjc.u_3*cse_10*cse_6*(adjc.u_3 + pt)/((cse_8)*(cse_8)) + cse_11*(adjc.u_1 - 2*pt) + cse_15*cse_23 - 1) + cse_20*cse_23 + cse_22*cse_23 + gpt_out;
+        grad_params[0] += adjc.u_4*cse_6*(cse_14*gt_out + cse_18 + cse_21);
     }
 
     /** Spin is unaffected by ExactDrift: forward to the phase-space VJP,

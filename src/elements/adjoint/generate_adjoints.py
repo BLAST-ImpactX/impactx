@@ -41,12 +41,14 @@ import sys
 from pathlib import Path
 
 import sympy as sp
-from cxx_printer import CxxPrinter
+from cxx_printer import CxxPrinter, SquareRoot
 from forward_maps import (
     FUNCTION_FAMILIES,
     NSLICE,
     PHASE,
     ElementMap,
+    Im,
+    Re,
 )
 from validate import validate_all
 
@@ -89,17 +91,59 @@ def _cxx_subs(expr: sp.Expr, el: ElementMap) -> sp.Expr:
     return expr.xreplace(subs)
 
 
+def _is_half_integer(exp: sp.Expr) -> bool:
+    return exp.is_Rational and exp.q == 2
+
+
+def _share_square_roots(exprs: list[sp.Expr]) -> list[sp.Expr]:
+    """Write the half-integer powers of a base as integer powers times one sqrt.
+
+    CSE shares b**(1/2) with b**(-1/2), but not with b**(3/2) or b**(5/2): SymPy keeps
+    each as a power of its own, which prints its own sqrt. For every base raised to
+    half-integer powers of two or more magnitudes, this writes b**(+-(n + 1/2)) as
+    (b**n * SquareRoot(b))**(+-1), so that CSE evaluates sqrt(b) once. The other
+    bases keep their powers.
+    """
+    magnitudes = {}
+    for e in exprs:
+        for power in e.atoms(sp.Pow):
+            if _is_half_integer(power.exp):
+                magnitudes.setdefault(power.base, set()).add(abs(power.exp))
+    shared = {b for b, m in magnitudes.items() if len(m) > 1}
+    if not shared:
+        return exprs
+
+    def rewrite(e):
+        if e.is_Atom:
+            return e
+        args = [rewrite(a) for a in e.args]
+        if isinstance(e, sp.Pow) and e.base in shared and _is_half_integer(e.exp):
+            base = args[0]
+            power = base ** ((abs(e.exp.p) - 1) // 2) * SquareRoot(base)
+            return power if e.exp > 0 else 1 / power
+        return e if args == list(e.args) else e.func(*args)
+
+    return [rewrite(e) for e in exprs]
+
+
 def _emit_cse_block(pairs, printer, counter, indent="    ", real_type="T_Real"):
     """CSE a list of (lhs, expr) and return C++ lines (temps + assignments).
 
     ``lhs`` is either a target string (e.g. "x", "gpx = ", "grad_ds += ") with the
     operator already attached, paired with the rhs expr.
     """
-    exprs = [e for _, e in pairs]
+    exprs = _share_square_roots([e for _, e in pairs])
     repl, reduced = sp.cse(exprs, symbols=counter, optimizations="basic", order="none")
     lines = []
     for sym, sub in repl:
-        lines.append(f"{indent}{real_type} const {sym} = {printer.doprint(sub)};")
+        # a condition (e.g. on an enum setting) is a bool
+        condition = (
+            sp.core.relational.Relational,
+            sp.logic.boolalg.BooleanFunction,
+            sp.logic.boolalg.BooleanAtom,
+        )
+        kind = "bool" if isinstance(sub, condition) else real_type
+        lines.append(f"{indent}{kind} const {sym} = {printer.doprint(sub)};")
     for (lhs, _), e in zip(pairs, reduced):
         lines.append(f"{indent}{lhs}{printer.doprint(e)};")
     return lines
@@ -147,6 +191,20 @@ def _is_uniform(expr: sp.Expr) -> bool:
     return not (expr.free_symbols & _PARTICLE_SYMBOLS)
 
 
+def _is_complex(expr) -> bool:
+    """Does the expression have a complex value (an amrex::GpuComplex)?"""
+    if isinstance(expr, (Re, Im)):
+        return False
+    if expr is sp.I:
+        return True
+    return any(_is_complex(a) for a in expr.args)
+
+
+def _hoistable(expr: sp.Expr) -> bool:
+    """Can this expression be a per-slice constant (uniform and real)?"""
+    return _is_uniform(expr) and not _is_complex(expr)
+
+
 class _Hoister:
     """Replace element-uniform subexpressions by named per-slice constants.
 
@@ -157,7 +215,8 @@ class _Hoister:
     (``adjoint_constants``) and read by the per-particle kernel (``adjc.u_<n>``).
 
     Maximal uniform subtrees are hoisted; for products and sums, the uniform factors
-    and terms are grouped into one constant (e.g. k*s**2 of k*s**2*x).
+    and terms are grouped into one constant (e.g. k*s**2 of k*s**2*x). The constants
+    are real: uniform complex values stay in the per-particle code.
     """
 
     def __init__(self):
@@ -171,13 +230,13 @@ class _Hoister:
         return self.constants[expr]
 
     def __call__(self, expr: sp.Expr) -> sp.Expr:
-        if _is_uniform(expr):
+        if _hoistable(expr):
             return self._constant(expr)
         if expr.is_Atom:
-            return expr  # a per-particle symbol
+            return expr  # a per-particle symbol or the imaginary unit
         if isinstance(expr, (sp.Add, sp.Mul)):
-            uniform = [a for a in expr.args if _is_uniform(a)]
-            varying = [self(a) for a in expr.args if not _is_uniform(a)]
+            uniform = [a for a in expr.args if _hoistable(a)]
+            varying = [self(a) for a in expr.args if not _hoistable(a)]
             if uniform:
                 varying.append(self._constant(expr.func(*uniform)))
             return expr.func(*varying)
@@ -234,7 +293,12 @@ def _build(el: ElementMap):
 
 
 def _signature(
-    el: ElementMap, method: str, spin: bool, used_phase, writes_grads: bool = True
+    el: ElementMap,
+    method: str,
+    spin: bool,
+    used_phase,
+    writes_grads: bool = True,
+    used_cotangents=COT_NAMES,
 ) -> str:
     C = "T_Real const & AMREX_RESTRICT"
     R = "T_Real & AMREX_RESTRICT"
@@ -242,7 +306,7 @@ def _signature(
     args = [f"{'' if n in used_phase else unused}{C} {n}" for n in PHASE_NAMES]
     if spin:
         args += [f"{unused}{C} sx", f"{unused}{C} sy", f"{unused}{C} sz"]
-    args += [f"{R} {n}" for n in COT_NAMES]
+    args += [f"{'' if n in used_cotangents else unused}{R} {n}" for n in COT_NAMES]
     if spin:
         args += [f"{unused}{R} gsx", f"{unused}{R} gsy", f"{unused}{R} gsz"]
     if el.params:
@@ -265,9 +329,12 @@ def _signature(
 
 
 def generate_header(el: ElementMap) -> str:
-    printer = CxxPrinter()
+    printer = CxxPrinter(complex_values=el.complex_values)
     counter = sp.numbered_symbols("cse_")
     cg_pairs, used_phase, constants = _build(el)
+    # temporaries: complex or real, as C++ deduces it for an element with complex values
+    temp_type = "auto" if el.complex_values else "T_Real"
+    const_temp_type = "auto" if el.complex_values else "amrex::ParticleReal"
 
     out = []
     out.append(
@@ -345,20 +412,21 @@ def generate_header(el: ElementMap) -> str:
     out.append("        [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart")
     out.append("    ) const")
     out.append("    {")
+    const_pairs = [(f"{sym.name} = ", expr) for expr, sym in constants.items()]
+    const_lines = _emit_block(
+        const_pairs,
+        printer,
+        sp.numbered_symbols("cse_"),
+        indent="        ",
+        real_type=const_temp_type,
+    )
     out.append("        using namespace amrex::literals; // for _prt")
     out.append("        using namespace std;")
+    if any("Complex(" in line for line in const_lines):
+        out.append("        using Complex = amrex::GpuComplex<amrex::ParticleReal>;")
     out.append("")
     out.append(f"        mixin::AdjointConstants<{el.gpu_class}> adjc;")
-    const_pairs = [(f"{sym.name} = ", expr) for expr, sym in constants.items()]
-    out.extend(
-        _emit_block(
-            const_pairs,
-            printer,
-            sp.numbered_symbols("cse_"),
-            indent="        ",
-            real_type="amrex::ParticleReal",
-        )
-    )
+    out.extend(const_lines)
     out.append("        return adjc;")
     out.append("    }")
     out.append("")
@@ -376,6 +444,14 @@ def generate_header(el: ElementMap) -> str:
     out.append("     * accumulate the per-particle parameter gradients (+=).")
     out.append("     */")
     writes_grads = any(lhs.startswith("grad_params") for lhs, _ in cg_pairs)
+    # the cotangents the VJP reads or sets (an unchanged one, e.g. of a thin
+    # element's t, keeps its value)
+    read = set().union(*(e.free_symbols for _, e in cg_pairs)) if cg_pairs else set()
+    used_cotangents = {
+        n
+        for i, n in enumerate(COT_NAMES)
+        if G_OUT[i] in read or any(lhs == f"{n} = " for lhs, _ in cg_pairs)
+    }
     out.append(
         _signature(
             el,
@@ -383,22 +459,27 @@ def generate_header(el: ElementMap) -> str:
             spin=False,
             used_phase=used_phase,
             writes_grads=writes_grads,
+            used_cotangents=used_cotangents,
         )
     )
+    vjp_lines = _emit_block(cg_pairs, printer, counter, "        ", temp_type)
     out.append("    {")
     out.append("        using namespace amrex::literals; // for _prt")
     out.append("        using namespace std; // unqualified math for SIMD ADL")
+    if any("Complex(" in line for line in vjp_lines):
+        out.append("        using Complex = amrex::GpuComplex<T_Real>;")
     out.append("")
     out.append(
         "        // read output cotangents into locals (avoid in-place aliasing)"
     )
     for i, n in enumerate(COT_NAMES):
-        out.append(f"        T_Real const {G_OUT[i]} = {n};")
+        if G_OUT[i] in read:
+            out.append(f"        T_Real const {G_OUT[i]} = {n};")
     out.append("")
     out.append(
         "        // input-state cotangents J^T g_out, and parameter gradients (+=)"
     )
-    out.extend(_emit_block(cg_pairs, printer, counter, "        ", "T_Real"))
+    out.extend(vjp_lines)
     out.append("    }")
 
     if el.spin == "identity":

@@ -19,12 +19,25 @@ Rules of the translation:
 * reference-particle values (``refpart.pt``, ``refpart.beta()``, ...) and other
   members (e.g. ``m_unit``) are constants, bound to their C++ expression
 * the supported C++: arithmetic, literals (``1_prt``, ``0.5``), ``powi<N>`` (N an
-  integer literal, also negative), ``sqrt``, ``abs``, trigonometric and hyperbolic
-  functions, the function families of forward_maps.py (``quad_functions(z).C``,
-  ...), ``amrex::SmallMatrix`` and ``SmallVector`` values (brace-list
-  initialization, products, element access; a member of matrix type is one
-  constant per entry), ternaries on uniform, non-differentiable conditions (e.g. a
-  unit setting), and ``if (...) throw`` validity checks (skipped)
+  integer literal, also negative), ``sqrt``, ``abs``, ``log``, trigonometric and
+  hyperbolic functions, ``auto const [s, c] = amrex::Math::sincos(a)``, the function
+  families of forward_maps.py (``quad_functions(z).C``, ...),
+  ``amrex::SmallMatrix`` and ``SmallVector`` values (brace-list initialization,
+  products, element access; a member of matrix type is one constant per entry),
+  ``amrex::GpuComplex`` values (construction from two reals, arithmetic, ``sqrt``,
+  ``log``, ``.m_real``, ``.m_imag``), calls of the element's own member functions
+  and of the helper functions of ImpactX (``src/``), evaluated in place, with their
+  ``return`` value (also a struct, returned as a brace list, e.g. ``return {a, b}``,
+  and read by field) and their non-const reference arguments, and
+  ``if (...) throw`` validity checks (skipped)
+* branches (``if``/``else`` and ternaries) on uniform, non-differentiable conditions,
+  e.g. an enum setting: the members of enum or bool type are settings with a finite
+  set of values, and an element can declare the settings its VJP covers with
+  ``bool adjoint_supported () const``, one ``return`` of a condition on them (its
+  VJP is then translated for these settings only; validate_adjoint rejects the others
+  at run time). A branch whose condition has the same value for all covered settings
+  is the only one translated; otherwise each variable the branches set differently
+  becomes a ``Piecewise``
 * an element without ``compute_constants`` caches nothing
 * anything else, in particular a branch on the particle state or on a parameter,
   becomes an error marker; it raises with the reason if an output of the map
@@ -38,6 +51,7 @@ own C++ compiler.
 
 from __future__ import annotations
 
+import itertools
 import json
 import re
 import shlex
@@ -47,7 +61,7 @@ from pathlib import Path
 
 import clang.cindex as ci
 import sympy as sp
-from forward_maps import FUNCTION_FAMILIES, NSLICE, PHASE, ElementMap
+from forward_maps import FUNCTION_FAMILIES, NSLICE, PHASE, ElementMap, Im, Re
 
 K = ci.CursorKind
 
@@ -74,6 +88,9 @@ _FUNCTIONS = {
 # statement-level calls without effect on the particle map: the compute_constants
 # of the mixins (e.g. Alignment::compute_constants)
 _IGNORED_CALLS = {"compute_constants"}
+
+# the environment key of the return value of a function body
+_RETURN = "$return"
 
 
 class TranslationError(RuntimeError):
@@ -103,6 +120,27 @@ class FamilyValue:
             if field == name:
                 return f(self.arg)
         raise TranslationError(f"{self.family.cxx}(...) has no field '{name}'")
+
+
+@dataclass(frozen=True)
+class StructValue:
+    """A struct value, e.g. the result of a helper function: its fields by name."""
+
+    fields: dict
+
+    def field(self, name: str):
+        if name not in self.fields:
+            return Unsupported(
+                f"no field '{name}' in a struct of {sorted(self.fields)}"
+            )
+        return self.fields[name]
+
+
+@dataclass(frozen=True)
+class BraceList:
+    """The values of a returned brace list, e.g. ``return {a, b}``."""
+
+    values: tuple
 
 
 @dataclass(frozen=True)
@@ -141,6 +179,8 @@ def _value(v):
         raise TranslationError(f"{v.family.cxx}(...) used without a field")
     if isinstance(v, MatrixValue):
         raise TranslationError(f"a {v.shape[0]}x{v.shape[1]} matrix used as a scalar")
+    if isinstance(v, (StructValue, BraceList)):
+        raise TranslationError("a struct used as a scalar")
     return v
 
 
@@ -239,12 +279,62 @@ def _binary_opcode(c) -> str:
     return _tokens(c)[len(list(lhs.get_tokens()))]
 
 
+def _is_complex_type(t) -> bool:
+    """Is this an amrex::GpuComplex type, also through an alias (e.g. ``Complex``)?"""
+    spellings = [t.spelling, t.get_canonical().spelling]
+    decl = t.get_declaration()
+    if decl.kind in (K.TYPE_ALIAS_DECL, K.TYPEDEF_DECL):
+        spellings.append(decl.underlying_typedef_type.spelling)
+    return any("GpuComplex" in s for s in spellings)
+
+
+def _overloaded_decls(c) -> list:
+    """The declarations an OVERLOADED_DECL_REF cursor names (e.g. the function
+    templates of a call in a template; the Python bindings of libclang 18 register the
+    C functions, but do not wrap them as Cursor methods)."""
+    lib = ci.conf.lib
+    return [
+        lib.clang_getOverloadedDecl(c, i)
+        for i in range(lib.clang_getNumOverloadedDecls(c))
+    ]
+
+
+def _is_condition(v) -> bool:
+    """Is this a condition: a relation, a logic expression, true or false? (A SymPy
+    Symbol is also a Boolean, but here it is a number.)"""
+    return isinstance(
+        v,
+        (
+            sp.core.relational.Relational,
+            sp.logic.boolalg.BooleanFunction,
+            sp.logic.boolalg.BooleanAtom,
+        ),
+    )
+
+
+def _is_mutable_reference(t) -> bool:
+    """Is this a reference to non-const, e.g. the type of an output parameter?"""
+    return (
+        t.kind == ci.TypeKind.LVALUEREFERENCE
+        and not t.get_pointee().is_const_qualified()
+    )
+
+
 class ElementTranslator:
     """Translate one element struct (<Name>GPU) into an ElementMap."""
 
     def __init__(self, cls, name: str):
         self.cls = cls
         self.name = name
+        #: the source tree (src/): helper functions defined in it are translated
+        self.src = next(
+            (
+                d
+                for d in Path(cls.location.file.name).resolve().parents
+                if (d / "elements" / "All.H").is_file()
+            ),
+            None,
+        )
         fields = [m for m in cls.walk_preorder() if m.kind == K.FIELD_DECL]
         self.members = {m.spelling for m in fields}
         self.member_types = {
@@ -255,6 +345,23 @@ class ElementTranslator:
             for m in cls.get_children()
             if m.kind in (K.CXX_METHOD, K.FUNCTION_TEMPLATE)
         ]
+        #: settings: members of enum or bool type -> their values; and the names of the
+        #: values of each enum member, e.g. {"m_model": {"linear_slac75": 0, ...}}
+        self.domains: dict[str, list[int]] = {}
+        self.enum_names: dict[str, dict[str, int]] = {}
+        for m in fields:
+            ctype = m.type.get_canonical()
+            decl = ctype.get_declaration()
+            if decl.kind == K.ENUM_DECL:
+                names = {
+                    c.spelling: c.enum_value
+                    for c in decl.get_children()
+                    if c.kind == K.ENUM_CONSTANT_DECL
+                }
+                self.enum_names[m.spelling] = names
+                self.domains[m.spelling] = sorted(set(names.values()))
+            elif ctype.kind == ci.TypeKind.BOOL:
+                self.domains[m.spelling] = [0, 1]
         self.param_names = adjoint_param_names(cls)
         if not self.param_names:
             raise TranslationError(f"{name}: no adjoint_param_names")
@@ -297,6 +404,12 @@ class ElementTranslator:
         self.bindings: dict[sp.Symbol, str] = {}  # constant symbol -> C++ expression
         self.definitions: dict[sp.Symbol, sp.Expr] = {}  # bound member -> definition
         self.cached: dict[str, object] = {}  # members set in compute_constants
+        self.enum_values: dict[sp.Symbol, int] = {}  # enum constant -> its value
+        self.discrete: dict[sp.Symbol, list[int]] = {}  # setting -> its values
+        self._depth = 0  # of member function calls evaluated in place
+        self._path = []  # the conditions on settings of the enclosing branches
+        self.supported = sp.true  # the settings the VJP covers
+        self.supported = self._translate_supported()
         self._translate_compute_constants()
 
     # -- reading the element ------------------------------------------------
@@ -340,6 +453,10 @@ class ElementTranslator:
             return self.params[param]
         if member in self.cached:
             return self.cached[member]
+        if member in self.domains:  # a setting, e.g. an enum: a constant
+            sym = self._const(member, member)
+            self.discrete[sym] = self.domains[member]
+            return sym
         spelling = self.member_types.get(member, "")
         shape = _matrix_type(spelling)
         if shape is not None:
@@ -367,6 +484,91 @@ class ElementTranslator:
         ]
         return MatrixValue(sp.ImmutableMatrix(entries), start)
 
+    def _enum_constant(self, ref) -> sp.Symbol:
+        """An enum constant: a constant bound to its qualified C++ name (e.g.
+        ``Model::linear_slac75``), defined as its value."""
+        parent = ref.semantic_parent.spelling
+        sym = self._const(f"{parent}::{ref.spelling}", f"{parent}_{ref.spelling}")
+        self.enum_values[sym] = ref.enum_value
+        self.definitions[sym] = sp.Integer(ref.enum_value)
+        return sym
+
+    @staticmethod
+    def _condition(v):
+        """A translated value as a condition: as in C++, a number (also a bool
+        setting) is true if not 0."""
+        v = _value(v)
+        if _is_condition(v):
+            return v
+        return sp.Ne(v, 0, evaluate=False)
+
+    def _cases(self, settings, supported=None):
+        """The values {setting: value} of the given settings, and of those that
+        adjoint_supported() and the enclosing branches read, for which
+        adjoint_supported() and the conditions of the enclosing branches hold."""
+        supported = self.supported if supported is None else supported
+        condition = sp.And(supported, *self._path)
+        settings = sorted(
+            set(settings) | (condition.free_symbols & set(self.discrete)), key=str
+        )
+        enums = {s: sp.Integer(v) for s, v in self.enum_values.items()}
+        for values in itertools.product(*(self.discrete[s] for s in settings)):
+            case = dict(zip(settings, map(sp.Integer, values)))
+            if condition.xreplace({**enums, **case}) == sp.true:
+                yield case
+
+    def _decide(self, cond):
+        """The value of a uniform condition if it has this value for every setting the
+        VJP covers (adjoint_supported): True or False; else (it differs, or it depends
+        on other constants) None."""
+        cond = self._condition(cond)
+        if cond == sp.true or cond == sp.false:
+            return cond == sp.true
+        symbols = cond.free_symbols
+        if not symbols <= set(self.discrete) | set(self.enum_values):
+            return None
+        enums = {s: sp.Integer(v) for s, v in self.enum_values.items()}
+        outcomes = {
+            cond.xreplace({**enums, **case}) == sp.true
+            for case in self._cases(symbols & set(self.discrete))
+        }
+        # none: code that no covered setting reaches; translated as written
+        return outcomes.pop() if len(outcomes) == 1 else None
+
+    def _on_path(self, cond, holds: bool):
+        """The condition of a branch (or its negation) on settings, to push on the
+        path of the enclosing branches; true for other conditions."""
+        if cond is None:
+            return sp.true
+        cond = self._condition(cond)
+        if not cond.free_symbols <= set(self.discrete) | set(self.enum_values):
+            return sp.true
+        return cond if holds else sp.Not(cond)
+
+    def _translate_supported(self):
+        """The condition of the element's adjoint_supported() (true without one): the
+        settings its VJP covers."""
+        found = self._method("adjoint_supported", 0, optional=True)
+        if found is None:
+            return sp.true
+        _, body = found
+        statements = _children(body)
+        if len(statements) != 1 or statements[0].kind != K.RETURN_STMT:
+            raise TranslationError(
+                f"{self.name}: adjoint_supported() must be one return statement"
+            )
+        cond = self.expr(_children(statements[0])[0], {})
+        if isinstance(cond, Unsupported):
+            raise TranslationError(cond.reason)
+        cond = self._condition(cond)
+        if not cond.free_symbols <= set(self.discrete) | set(self.enum_values):
+            raise TranslationError(
+                f"{self.name}: adjoint_supported() may read only enum and bool members"
+            )
+        if next(self._cases(set(), cond), None) is None:
+            raise TranslationError(f"{self.name}: adjoint_supported() is never true")
+        return cond
+
     def _depends_on_params(self, v) -> bool:
         return bool(v.free_symbols & self.param_symbols)
 
@@ -393,9 +595,14 @@ class ElementTranslator:
         if k in (K.INTEGER_LITERAL, K.FLOATING_LITERAL):
             return _number(_tokens(c)[0])
         if k == K.DECL_REF_EXPR:
+            ref = c.referenced
+            if ref is not None and ref.kind == K.ENUM_CONSTANT_DECL:
+                return self._enum_constant(ref)
             if c.spelling in env:
                 return env[c.spelling]
             return Unsupported(f"{self.name}: unknown name '{_text(c)}'")
+        if k == K.CXX_BOOL_LITERAL_EXPR:
+            return sp.true if _tokens(c)[0] == "true" else sp.false
         if k == K.MEMBER_REF_EXPR:
             return self._member_expr(c, env)
         if k == K.UNARY_OPERATOR:
@@ -422,6 +629,8 @@ class ElementTranslator:
             return -_value(v)
         if op == "+":
             return _value(v)
+        if op == "!":
+            return sp.Not(self._condition(v))
         return Unsupported(f"{self.name}: unsupported unary operator '{op}'")
 
     def _binary(self, op, a, b, c=None):
@@ -430,6 +639,9 @@ class ElementTranslator:
                 return v
         if isinstance(a, MatrixValue) or isinstance(b, MatrixValue):
             return self._matrix_binary(op, a, b, c)
+        if op in ("&&", "||"):
+            logic = sp.And if op == "&&" else sp.Or
+            return logic(self._condition(a), self._condition(b))
         a, b = _value(a), _value(b)
         if op == "+":
             return a + b
@@ -549,21 +761,51 @@ class ElementTranslator:
 
     def _ternary(self, cond, a, b, env):
         cv = self.expr(cond, env)
+        reason = self._branch_reason(cv, cond)
+        if reason is not None:
+            return Unsupported(reason)
+        decision = self._decide(cv)
+        if decision is not None:  # the same branch for every covered setting
+            return self.expr(a if decision else b, env)
+        av = self._with_path(self._on_path(cv, True), lambda: self.expr(a, env))
+        bv = self._with_path(self._on_path(cv, False), lambda: self.expr(b, env))
+        return self._merge(cv, av, bv, cond)
+
+    def _with_path(self, condition, evaluate):
+        """evaluate() with the condition of a branch on the path."""
+        self._path.append(condition)
+        try:
+            return evaluate()
+        finally:
+            self._path.pop()
+
+    def _branch_reason(self, cv, cond):
+        """Why a branch on this condition cannot be translated, or None."""
         if isinstance(cv, Unsupported):
-            return cv
+            return cv.reason
+        if isinstance(cv, (MatrixValue, FamilyValue)):
+            return f"{self.name}: unsupported condition '{_text(cond)}'"
         varying = _value(cv).free_symbols & (set(PHASE) | self.param_symbols)
         if varying:
-            return Unsupported(
+            return (
                 f"{self.name}: branch on {sorted(map(str, varying))} in "
                 f"'{_text(cond)}': write the map without this branch"
             )
-        av, bv = self.expr(a, env), self.expr(b, env)
-        for v in (av, bv):
+        return None
+
+    def _merge(self, cv, a, b, cond):
+        """The value a if the condition holds, else b: a Piecewise."""
+        for v in (a, b):
             if isinstance(v, Unsupported):
                 return v
-        if any(isinstance(v, MatrixValue) for v in (cv, av, bv)):
-            return Unsupported(f"{self.name}: a matrix in a conditional: {_text(cond)}")
-        return sp.Piecewise((_value(av), cv), (_value(bv), True))
+        if any(
+            isinstance(v, (MatrixValue, FamilyValue, StructValue, BraceList))
+            for v in (a, b)
+        ):
+            return Unsupported(
+                f"{self.name}: a matrix or helper value in a branch on '{_text(cond)}'"
+            )
+        return sp.Piecewise((_value(a), self._condition(cv)), (_value(b), True))
 
     def _member_expr(self, c, env):
         ch = _children(c)
@@ -580,6 +822,10 @@ class ElementTranslator:
                 return v.field(field)
             if isinstance(v, Unsupported):
                 return v
+            if isinstance(v, sp.Expr) and field in ("m_real", "m_imag"):
+                return Re(v) if field == "m_real" else Im(v)  # an amrex::GpuComplex
+            if isinstance(v, StructValue):
+                return v.field(field)
         return Unsupported(f"{self.name}: unsupported member access {_text(c)}")
 
     def _call(self, c, env):
@@ -620,6 +866,20 @@ class ElementTranslator:
                 return self._const(f"refpart.{name}()", f"refpart_{name}")
             if not base and name == "nslice":
                 return NSLICE
+            method = self._own_method(c)
+            if method is not None:
+                return self._inline(method, ch[1:], env, c)
+            obj = _strip(base[0]) if base else None
+            if (
+                obj is not None
+                and obj.kind == K.DECL_REF_EXPR
+                and name in ("real", "imag")
+            ):
+                v = env.get(obj.spelling)
+                if isinstance(v, Unsupported):
+                    return v
+                if isinstance(v, sp.Expr):  # an amrex::GpuComplex
+                    return Re(v) if name == "real" else Im(v)
             return Unsupported(f"{self.name}: unsupported method call {_text(c)}")
         args = ch[1:]
         vals = [self.expr(a, env) for a in args]
@@ -644,22 +904,218 @@ class ElementTranslator:
         for family in FUNCTION_FAMILIES:
             if name == family.cxx and len(vals) == 1:
                 return FamilyValue(family, _value(vals[0]))
+        helper = self._helper_function(c, len(args))
+        if helper is not None:
+            return self._inline(helper, args, env, c, members=False)
         return Unsupported(f"{self.name}: unsupported call {_text(c)}")
 
     # -- statements ---------------------------------------------------------
 
     def _run(self, body, env, assignable):
-        """Evaluate the statements of a function body in order."""
+        """Evaluate the statements of a function body in order, up to a return."""
         for st in body.get_children():
             self._statement(st, env, assignable)
+            if _RETURN in env:
+                return
+
+    def _own_method(self, c):
+        """(parameters, body) of the element's own member function that the call c
+        calls on this object, else None."""
+        ch = _children(c)
+        if not ch or ch[0].kind != K.MEMBER_REF_EXPR:
+            return None
+        base = [_strip(x) for x in _children(ch[0])]
+        if base and base[0].kind not in (K.OVERLOADED_DECL_REF, K.CXX_THIS_EXPR):
+            return None  # a call on another object, e.g. refpart.beta()
+        name, nargs = _callee_name(c), len(ch) - 1
+        found = []
+        for m in self.methods:
+            body = [x for x in m.get_children() if x.kind == K.COMPOUND_STMT]
+            params = [x for x in m.get_children() if x.kind == K.PARM_DECL]
+            if m.spelling == name and body and len(params) == nargs:
+                found.append((m, params, body[0]))
+        return found[0] if len(found) == 1 else None
+
+    def _helper_function(self, c, nargs):
+        """(function, parameters, body) of the helper function of the source tree
+        that the call c calls, else None, e.g. kinematic_terms(...) of
+        elements/helper/Kinematics.H."""
+        if self.src is None:
+            return None
+        candidates = []
+        ref = c.referenced
+        if ref is not None and ref.kind in (K.FUNCTION_DECL, K.FUNCTION_TEMPLATE):
+            candidates.append(ref)
+        for d in _children(c)[0].walk_preorder() if _children(c) else []:
+            if d.kind == K.OVERLOADED_DECL_REF:
+                candidates += _overloaded_decls(d)
+        found = {}
+        for f in candidates:
+            f = f.get_definition() or f
+            if f.kind not in (K.FUNCTION_DECL, K.FUNCTION_TEMPLATE):
+                continue
+            file = Path(f.location.file.name).resolve() if f.location.file else None
+            body = [x for x in f.get_children() if x.kind == K.COMPOUND_STMT]
+            params = [x for x in f.get_children() if x.kind == K.PARM_DECL]
+            if file is None or self.src not in file.parents or not body:
+                continue
+            if len(params) == nargs:
+                found[f.hash] = (f, params, body[0])
+        return next(iter(found.values())) if len(found) == 1 else None
+
+    def _struct(self, function, value, c):
+        """The return value of a function: a returned brace list is the struct of its
+        result type, its values the fields in their order of declaration."""
+        if not isinstance(value, BraceList):
+            return value
+        decl = function.result_type.get_declaration()
+        fields = [x.spelling for x in decl.get_children() if x.kind == K.FIELD_DECL]
+        if len(fields) != len(value.values):
+            return Unsupported(
+                f"{self.name}: cannot match the returned braces to the fields of "
+                f"{function.result_type.spelling} in {_text(c)}"
+            )
+        return StructValue(dict(zip(fields, value.values)))
+
+    def _inline(self, function, args, env, c, members=True):
+        """A call of the element's own member function or (members=False) of a helper
+        function, evaluated in place: its return value; the arguments of non-const
+        reference parameters take the values the function leaves in them."""
+        function, params, body = function
+        if self._depth >= 16:
+            return Unsupported(f"{self.name}: function calls nest too deep")
+        # a member function sees the members (with the values compute_constants gave
+        # them so far) and its parameters, not the caller's locals; a helper function
+        # sees its parameters only
+        local = {k: v for k, v in env.items() if members and k in self.members}
+        writes = {}
+        for p, a in zip(params, args):
+            local[p.spelling] = self.expr(a, env)
+            if _is_mutable_reference(p.type):
+                target = _strip(a)
+                if target.kind != K.DECL_REF_EXPR or target.spelling not in env:
+                    reason = f"{self.name}: unsupported output argument in {_text(c)}"
+                    for name in writes.values():
+                        env[name] = Unsupported(reason)
+                    return Unsupported(reason)
+                writes[p.spelling] = target.spelling
+        self._depth += 1
+        try:
+            self._run(body, local, {p.spelling for p in params})
+        finally:
+            self._depth -= 1
+        for param, target in writes.items():
+            env[target] = local[param]
+        if _RETURN not in local:
+            return Unsupported(f"{self.name}: no value: {_text(c)}")
+        return self._struct(function, local[_RETURN], c)
+
+    def _branch(self, branch, env, assignable, condition=sp.true):
+        """The values of the variables of env after a branch of an if statement (None:
+        no else branch), taken where the condition holds; declarations in the branch
+        stay local to it."""
+        local = dict(env)
+        if branch is not None:
+
+            def run():
+                if branch.kind == K.COMPOUND_STMT:
+                    self._run(branch, local, set(assignable))
+                else:
+                    self._statement(branch, local, set(assignable))
+
+            self._with_path(condition, run)
+            if _RETURN in local:
+                raise TranslationError(f"{self.name}: a return in an if statement")
+        return {k: local[k] for k in env}
+
+    def _if(self, st, env, assignable):
+        """An if statement on a uniform condition, e.g. an enum setting."""
+        ch = _children(st)
+        if len(ch) not in (2, 3):
+            raise TranslationError(
+                f"{self.name}: unsupported if statement (an init statement or a "
+                f"condition variable): {' '.join(_tokens(st)[:16])} ..."
+            )
+        cond, then, other = ch[0], ch[1], ch[2] if len(ch) == 3 else None
+        cv = self.expr(cond, env)
+        reason = self._branch_reason(cv, cond)
+        decision = self._decide(cv) if reason is None else None
+        if decision is not None:  # the same branch for every covered setting
+            env.update(self._branch(then if decision else other, env, assignable))
+            return
+        on_path = reason is None
+        then_env = self._branch(
+            then, env, assignable, self._on_path(cv if on_path else None, True)
+        )
+        else_env = self._branch(
+            other, env, assignable, self._on_path(cv if on_path else None, False)
+        )
+        for k in env:
+            a, b = then_env[k], else_env[k]
+            if a is b:
+                continue  # neither branch sets it
+            env[k] = (
+                Unsupported(reason)
+                if reason is not None
+                else self._merge(cv, a, b, cond)
+            )
+
+    def _complex_value(self, init, env):
+        """The value of an amrex::GpuComplex declaration: constructed from its real and
+        imaginary parts, e.g. ``Complex z(x, y)``, or initialized by an expression."""
+        if init is None:
+            return sp.Integer(0)
+        c = _strip(init)
+        names = (K.TYPE_REF, K.TEMPLATE_REF, K.NAMESPACE_REF)
+        args = [x for x in _children(c) if x.kind not in names]
+        constructor = c.kind == K.CALL_EXPR and (
+            c.referenced is not None and c.referenced.kind == K.CONSTRUCTOR
+        )
+        paren_list = c.kind == K.UNEXPOSED_EXPR and _tokens(c)[:1] == ["("]
+        if not (constructor or paren_list):
+            return self.expr(init, env)
+        parts = [self.expr(x, env) for x in args]
+        for v in parts:
+            if isinstance(v, Unsupported):
+                return v
+        if len(parts) == 2:
+            return _value(parts[0]) + sp.I * _value(parts[1])
+        if len(parts) == 1:
+            return _value(parts[0])
+        return Unsupported(f"{self.name}: unsupported construction {_text(init)}")
 
     def _declaration(self, d, env, assignable):
-        if d.kind in (K.USING_DIRECTIVE, K.USING_DECLARATION):
+        if d.kind in (
+            K.USING_DIRECTIVE,
+            K.USING_DECLARATION,
+            K.TYPE_ALIAS_DECL,
+            K.TYPEDEF_DECL,
+        ):
             return
+        if d.kind == K.UNEXPOSED_DECL:  # a structured binding, e.g. of sincos
+            names = [x.spelling for x in _children(d) if x.kind == K.UNEXPOSED_DECL]
+            inits = [x for x in _children(d) if x.kind != K.UNEXPOSED_DECL]
+            call = _strip(inits[0]) if len(inits) == 1 else None
+            if (
+                call is not None
+                and call.kind == K.CALL_EXPR
+                and _callee_name(call) == "sincos"
+                and len(names) == 2
+                and len(_children(call)) == 2
+            ):
+                v = self.expr(_children(call)[1], env)
+                if isinstance(v, Unsupported):
+                    env[names[0]] = env[names[1]] = v
+                else:
+                    env[names[0]], env[names[1]] = sp.sin(_value(v)), sp.cos(_value(v))
+                return
         if d.kind == K.VAR_DECL:
             assignable.add(d.spelling)  # a local of this body
             init = _initializer(d)
             shape = _matrix_type(d.type.get_canonical().spelling)
+            if _is_complex_type(d.type):
+                env[d.spelling] = self._complex_value(init, env)
+                return
             if init is None:
                 value = Unsupported(
                     f"{self.name}: declaration without one initializer: {_text(d)}"
@@ -713,10 +1169,27 @@ class ElementTranslator:
             return
         if k == K.CALL_EXPR and _callee_name(st) in _IGNORED_CALLS:
             return
+        if k == K.CALL_EXPR and self._own_method(st) is not None:
+            self.expr(st, env)  # its effect: on its output arguments
+            return
         if k == K.IF_STMT and any(
             x.kind == K.CXX_THROW_EXPR for x in st.walk_preorder()
         ):
             return  # a validity check, not part of the map
+        if k == K.IF_STMT:
+            self._if(st, env, assignable)
+            return
+        if k == K.RETURN_STMT:
+            ch = _children(st)
+            if ch and _strip(ch[0]).kind == K.INIT_LIST_EXPR:  # e.g. return {a, b};
+                values = [self.expr(x, env) for x in _children(_strip(ch[0]))]
+                env[_RETURN] = BraceList(tuple(values))
+            else:
+                env[_RETURN] = self.expr(ch[0], env) if ch else None
+            return
+        if k == K.COMPOUND_STMT:  # a nested block
+            env.update(self._branch(st, env, assignable))
+            return
         if k == K.NULL_STMT:
             return
         raise TranslationError(
@@ -799,6 +1272,13 @@ class ElementTranslator:
             for e in fwd.values()
             for family in FUNCTION_FAMILIES
         )
+        # the covered values of the settings the map reads, e.g. the models
+        settings = [s for s in consts if s in self.discrete]
+        cases = []
+        for case in self._cases(settings):
+            values = {s.name: int(v) for s, v in case.items() if s in settings}
+            if values not in cases:
+                cases.append(values)
         return ElementMap(
             name=self.name,
             params=[(slot, sym) for slot, sym, _ in self.param_slots],
@@ -809,6 +1289,8 @@ class ElementTranslator:
             extra_includes=["mixin/quad_functions.H"] if uses_family else [],
             definitions={s: d for s, d in self.definitions.items() if s in symbols},
             source=f"src/elements/{self.name}.H compute_constants() + operator()",
+            settings_cases=cases or [{}],
+            complex_values=any(e.has(sp.I, Re, Im) for e in fwd.values()),
         )
 
 

@@ -73,11 +73,72 @@ class ElementMap:
     definitions: dict[sp.Symbol, sp.Expr] = field(default_factory=dict)
     #: the C++ code the map is translated from, for the generated-file header
     source: str = ""
+    #: the values of the settings (enum and bool members) the map reads that the VJP
+    #: covers, one {symbol name: value} per combination; [{}] if it reads none
+    settings_cases: list[dict[str, int]] = field(default_factory=lambda: [{}])
+    #: does the map compute with complex values (amrex::GpuComplex)?
+    complex_values: bool = False
 
     @property
     def gpu_class(self) -> str:
         """The element's GPU type, e.g. "DriftGPU", which holds the kernel members."""
         return f"{self.name}GPU"
+
+
+# ---------------------------------------------------------------------------
+# Complex values (amrex::GpuComplex)
+# ---------------------------------------------------------------------------
+#
+# A complex value is a SymPy expression with I. Its real and imaginary parts are Re and
+# Im, not sympy.re and sympy.im, which expand their argument into real expressions
+# (polar forms with atan2): the generated code evaluates the complex expression with
+# amrex::GpuComplex, as the C++ push does. The variables of the derivatives (the phase
+# space and the parameters) are real, so the derivative of a part is the part of the
+# derivative.
+
+
+class Re(sp.Function):
+    """The real part of a complex value (``.m_real`` of an amrex::GpuComplex)."""
+
+    nargs = 1
+
+    @classmethod
+    def eval(cls, arg):
+        if arg.is_extended_real:
+            return arg
+        if arg.is_number:
+            return sp.re(arg)
+        return None
+
+    def _eval_is_extended_real(self):
+        return True
+
+    def _eval_derivative(self, s):
+        if not s.is_extended_real:
+            raise ValueError(f"Re: derivative by the non-real {s}")
+        return Re(sp.diff(self.args[0], s))
+
+
+class Im(sp.Function):
+    """The imaginary part of a complex value (``.m_imag`` of an amrex::GpuComplex)."""
+
+    nargs = 1
+
+    @classmethod
+    def eval(cls, arg):
+        if arg.is_extended_real:
+            return sp.Integer(0)
+        if arg.is_number:
+            return sp.im(arg)
+        return None
+
+    def _eval_is_extended_real(self):
+        return True
+
+    def _eval_derivative(self, s):
+        if not s.is_extended_real:
+            raise ValueError(f"Im: derivative by the non-real {s}")
+        return Im(sp.diff(self.args[0], s))
 
 
 # ---------------------------------------------------------------------------

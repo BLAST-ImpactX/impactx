@@ -106,7 +106,7 @@ def test_drift_gradcheck():
         def f(x, y, t, px, py, pt, ds):
             out = ixad.track(sim, x, y, t, px, py, pt, params={(0, "ds"): ds})
             # a simple scalar loss that depends on all outputs and on ds
-            return torch.stack([(o**2).sum() for o in out]).sum()
+            return _normalized_loss(out)
 
         assert torch.autograd.gradcheck(
             f, (x, y, t, px, py, pt, ds), eps=1e-6, atol=1e-6, rtol=1e-3
@@ -138,7 +138,7 @@ def test_drift_family_gradcheck(factory):
 
         def f(x, y, t, px, py, pt, ds):
             out = ixad.track(sim, x, y, t, px, py, pt, params={(0, "ds"): ds})
-            return torch.stack([(o**2).sum() for o in out]).sum()
+            return _normalized_loss(out)
 
         assert torch.autograd.gradcheck(
             f, (x, y, t, px, py, pt, ds), eps=1e-6, atol=1e-6, rtol=1e-3
@@ -156,7 +156,7 @@ def test_drift_param_grad_finite_difference():
         try:
             x, y, t, px, py, pt = ixad.beam_state(sim)
             out = ixad.track(sim, x, y, t, px, py, pt)
-            return float(torch.stack([(o**2).sum() for o in out]).sum())
+            return float(_normalized_loss(out))
         finally:
             sim.finalize()
 
@@ -166,7 +166,7 @@ def test_drift_param_grad_finite_difference():
         x, y, t, px, py, pt = ixad.beam_state(sim, requires_grad=True)
         ds = ixad.lattice_param(sim, 0, "ds", requires_grad=True)
         out = ixad.track(sim, x, y, t, px, py, pt, params={(0, "ds"): ds})
-        loss = torch.stack([(o**2).sum() for o in out]).sum()
+        loss = _normalized_loss(out)
         loss.backward()
         grad_adjoint = float(ds.grad)
     finally:
@@ -209,7 +209,7 @@ def test_drift_nslice_gradcheck():
 
         def f(x, y, t, px, py, pt, ds):
             out = ixad.track(sim, x, y, t, px, py, pt, params={(0, "ds"): ds})
-            return torch.stack([(o**2).sum() for o in out]).sum()
+            return _normalized_loss(out)
 
         assert torch.autograd.gradcheck(
             f, (x, y, t, px, py, pt, ds), eps=1e-6, atol=1e-6, rtol=1e-3
@@ -238,7 +238,7 @@ def test_sbend_gradcheck(rc):
             out = ixad.track(
                 sim, x, y, t, px, py, pt, params={(0, "ds"): ds, (0, "curvature"): h}
             )
-            return torch.stack([(o**2).sum() for o in out]).sum()
+            return _normalized_loss(out)
 
         assert torch.autograd.gradcheck(
             f, (x, y, t, px, py, pt, ds, h), eps=1e-6, atol=1e-6, rtol=1e-3
@@ -296,7 +296,7 @@ def test_arc_cell_gradcheck():
 
         def f(x, y, t, px, py, pt, h):
             out = ixad.track(sim, x, y, t, px, py, pt, params={(1, "curvature"): h})
-            return torch.stack([(o**2).sum() for o in out]).sum()
+            return _normalized_loss(out)
 
         assert torch.autograd.gradcheck(
             f, (x, y, t, px, py, pt, h), eps=1e-6, atol=1e-6, rtol=1e-3
@@ -310,12 +310,14 @@ def test_constf_gradcheck():
 
     kx > 0 (focus, cos/sin) and ky < 0 (defocus, cosh/sinh) exercise both signs of
     the focusing functions of K*s^2, which ConstF::compute_constants evaluates for
-    either sign without a branch, so dL/dk* is continuous across k* = 0.
+    either sign without a branch, so dL/dk* is continuous across k* = 0. With
+    kt^2 * betgam^2 * ds^2 ~ 1, the longitudinal motion stays of the order of the beam
+    size, so its terms of the loss do not swamp the finite differences.
     """
     from impactx import autograd as ixad
 
     sim = _make_sim(
-        [elements.ConstF(ds=0.4, kx=0.7, ky=-0.5, kt=0.3, nslice=1, name="cf")]
+        [elements.ConstF(ds=0.4, kx=0.7, ky=-0.5, kt=5e-4, nslice=1, name="cf")]
     )
     try:
         x, y, t, px, py, pt = ixad.beam_state(sim, requires_grad=True)
@@ -335,7 +337,7 @@ def test_constf_gradcheck():
                 pt,
                 params={(0, "ds"): ds, (0, "kx"): kx, (0, "ky"): ky, (0, "kt"): kt},
             )
-            return torch.stack([(o**2).sum() for o in out]).sum()
+            return _normalized_loss(out)
 
         assert torch.autograd.gradcheck(
             f, (x, y, t, px, py, pt, ds, kx, ky, kt), eps=1e-6, atol=1e-6, rtol=1e-3
@@ -365,7 +367,7 @@ def test_chrquad_gradcheck(k):
             out = ixad.track(
                 sim, x, y, t, px, py, pt, params={(0, "ds"): ds, (0, "k"): kk}
             )
-            return torch.stack([(o**2).sum() for o in out]).sum()
+            return _normalized_loss(out)
 
         assert torch.autograd.gradcheck(
             f, (x, y, t, px, py, pt, ds, kk), eps=1e-6, atol=1e-6, rtol=1e-3
@@ -393,7 +395,7 @@ def test_quad_gradcheck(k):
             out = ixad.track(
                 sim, x, y, t, px, py, pt, params={(0, "ds"): ds, (0, "k"): kk}
             )
-            return torch.stack([(o**2).sum() for o in out]).sum()
+            return _normalized_loss(out)
 
         assert torch.autograd.gradcheck(
             f, (x, y, t, px, py, pt, ds, kk), eps=1e-6, atol=1e-6, rtol=1e-3
@@ -661,7 +663,7 @@ def test_linearmap_gradcheck():
 
         def f(x, y, t, px, py, pt, ds):
             out = ixad.track(sim, x, y, t, px, py, pt, params={(0, "ds"): ds})
-            return torch.stack([(o**2).sum() for o in out]).sum()
+            return _normalized_loss(out)
 
         assert torch.autograd.gradcheck(
             f, (x, y, t, px, py, pt, ds), eps=1e-6, atol=1e-6, rtol=1e-3
@@ -692,7 +694,7 @@ def test_linearmap_between_quads_gradcheck():
         def f(x, y, t, px, py, pt, k1, k2):
             params = {(0, "k"): k1, (2, "k"): k2}
             out = ixad.track(sim, x, y, t, px, py, pt, params=params)
-            return torch.stack([(o**2).sum() for o in out]).sum()
+            return _normalized_loss(out)
 
         assert torch.autograd.gradcheck(
             f, (*state, k1, k2), eps=1e-6, atol=1e-6, rtol=1e-3
@@ -788,7 +790,7 @@ def test_linearmap_R_gradcheck_symplectic():
 
         def f(x, y, t, px, py, pt, s):
             out = ixad.track(sim, x, y, t, px, py, pt, params={(0, "R"): R_of(s)})
-            return torch.stack([(o**2).sum() for o in out]).sum()
+            return _normalized_loss(out)
 
         assert torch.autograd.gradcheck(f, (*state, s0), eps=1e-6, atol=1e-6, rtol=1e-3)
     finally:
@@ -1255,7 +1257,7 @@ def test_shared_element_param_grad_finite_difference():
         return [q, elements.Drift(ds=0.5, nslice=1, name="d"), q]
 
     def loss_of(out):
-        return torch.stack([(o**2).sum() for o in out]).sum()
+        return _normalized_loss(out)
 
     def loss_for(k_value):
         sim = _make_sim(lattice(k_value))

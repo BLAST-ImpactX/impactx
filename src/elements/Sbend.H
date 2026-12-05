@@ -43,7 +43,9 @@ namespace impactx::elements
       public mixin::SynchrotronRadiation,
       public mixin::NoFinalize
 #ifdef ImpactX_ADJOINT
-      , public mixin::Adjoint<SbendGPU>
+      // a light kernel: on GPU, summing the parameter gradients in the fused
+      // backward kernel is faster than a separate reduction
+      , public mixin::Adjoint<SbendGPU, mixin::AdjointReduction::fused>
 #endif
       // At least on Intel AVX512, there is a small overhead to vectorize this element in DP, and no benefit in SP, see
       // https://github.com/BLAST-ImpactX/impactx/pull/1002

@@ -30,6 +30,7 @@
 #include <array>
 #include <cmath>
 #include <stdexcept>
+#include <type_traits>
 
 namespace impactx::elements
 {
@@ -42,7 +43,12 @@ namespace impactx::elements
       public mixin::SpinTransport,
       public mixin::NoFinalize,
 #ifdef ImpactX_ADJOINT
-      public mixin::Adjoint<ChrQuadGPU>,
+      // on GPU, summing the parameter gradients in the fused backward kernel is faster
+      // than a separate reduction in single precision; in double precision, the sums
+      // add registers to this heavy kernel and lower its occupancy, which is slower
+      public mixin::Adjoint<ChrQuadGPU, std::is_same_v<amrex::ParticleReal, float>
+                                        ? mixin::AdjointReduction::fused
+                                        : mixin::AdjointReduction::separate>,
 #endif
       public amrex::simd::Vectorized<amrex::simd::native_simd_size_particlereal>
     {

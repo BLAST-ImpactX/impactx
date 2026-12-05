@@ -41,7 +41,9 @@ namespace impactx::elements
       public mixin::SpinTransport,
       public mixin::NoFinalize,
 #ifdef ImpactX_ADJOINT
-      public mixin::Adjoint<ChrDriftGPU>,
+      // a light kernel: on GPU, summing the parameter gradients in the fused
+      // backward kernel is faster than a separate reduction
+      public mixin::Adjoint<ChrDriftGPU, mixin::AdjointReduction::fused>,
 #endif
       public amrex::simd::Vectorized<amrex::simd::native_simd_size_particlereal>
     {

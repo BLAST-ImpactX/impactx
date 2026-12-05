@@ -29,6 +29,7 @@
 #include <array>
 #include <cstddef>
 #include <map>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -101,6 +102,43 @@ namespace adjoint_detail
         return {amrex::get<I>(sums)...};
     }
 
+    /** The parameter-gradient sums of a slice, reduced inside the fused backward kernel.
+     *
+     * For AdjointReduction::fused on GPU: the kernel of each tile sums its particles'
+     * gradients per thread block (amrex::ReduceOps), so no scratch is needed.
+     *
+     * @tparam N number of differentiable parameters
+     */
+    template <int N, typename Seq = std::make_index_sequence<N>>
+    struct GradSums;
+
+    template <int N, std::size_t... I>
+    struct GradSums<N, std::index_sequence<I...>>
+    {
+        amrex::ReduceOps<typename SumColumn<I>::op...> ops;
+        amrex::ReduceData<typename SumColumn<I>::type...> data{ops};
+
+        /** Run the fused backward kernel of a tile and add its gradients to the sums. */
+        template <typename Func>
+        void eval (int np, Func const & func)
+        {
+            using ReduceTuple = typename decltype(data)::Type;
+            ops.eval(np, data,
+                [=] AMREX_GPU_DEVICE (int i) -> ReduceTuple
+                {
+                    auto const grads = func.compute(i);
+                    return {grads[I]...};
+                });
+        }
+
+        /** The sums over all tiles evaluated so far (waits for their kernels). */
+        std::array<amrex::ParticleReal, N> value ()
+        {
+            auto const sums = data.value(ops);
+            return {amrex::get<I>(sums)...};
+        }
+    };
+
     /** Per-particle reverse-mode (VJP) functor for a single element slice.
      *
      * Back-tracking with gradients, fused into one pass over the particle data. Per
@@ -108,8 +146,10 @@ namespace adjoint_detail
      *   1. recovers the slice INPUT primal with the element's own inverse push: the
      *      ordinary particle push of the reversed element (no tape), and
      *   2. applies the VJP of the forward element at that input primal: it overwrites
-     *      the cotangents with J^T g and writes the parameter-gradient contributions
-     *      into this tile's segment of the slice scratch, for a subsequent reduction.
+     *      the cotangents with J^T g and returns the parameter-gradient contributions
+     *      (compute). As a ParallelFor functor, it stores them into this tile's segment
+     *      of the slice scratch, for a separate reduction (AdjointReduction::separate);
+     *      GradSums sums them in the kernel instead (AdjointReduction::fused).
      * Mirrors detail::PushSingleParticle (same SIMD load/write-back machinery). Works
      * for scalar (CPU/GPU) and SIMD index types.
      *
@@ -157,9 +197,11 @@ namespace adjoint_detail
         {
         }
 
+        /** The fused pass for particle (or SIMD chunk) i: writes the recovered primal and
+         *  the input-state cotangents, and returns the parameter-gradient contributions. */
         template <typename IndexType>
         AMREX_GPU_DEVICE AMREX_FORCE_INLINE
-        void operator() (IndexType const i) const
+        auto compute (IndexType const i) const
         {
             using namespace impactx::elements::mixin::detail;  // load_pdata / store_pdata
 
@@ -184,23 +226,13 @@ namespace adjoint_detail
             m_inverse(x, y, t, px, py, pt, idcpu, m_ref_entrance);
 
             // 2. J^T of the forward element at the INPUT primal, and parameter gradients
-            RealType grad_local[n_param];
+            amrex::GpuArray<RealType, n_param> grad_local;
             for (int p = 0; p < n_param; ++p) { grad_local[p] = RealType(amrex::ParticleReal(0)); }
 
             m_forward.phasespace_adjoint(
                 x, y, t, px, py, pt,
                 gx, gy, gt, gpx, gpy, gpt,
-                grad_local, m_adjc, idcpu, m_ref_exit);
-
-            // One scratch value per particle and parameter. To shrink this memory
-            // footprint (constant in the number of steps, O(particles) per slice), each GPU
-            // thread block -- or each CPU thread over its SIMD chunks -- could sum its
-            // particles' grad_local here and store one partial sum per block, reducing the
-            // scratch from np to n_blocks entries per parameter; sum_columns then runs over
-            // the block partials.
-            for (int p = 0; p < n_param; ++p) {
-                store_grad(grad_local[p], m_grad_scratch + p * m_grad_stride, i);
-            }
+                grad_local.data(), m_adjc, idcpu, m_ref_exit);
 
             // SIMD: write the recovered primal and the cotangents back to memory.
             // On scalar/GPU paths load_pdata returned references, so this is a no-op.
@@ -223,6 +255,19 @@ namespace adjoint_detail
                 store_pdata<P, 11, true>(gpt, m_g_pt, i);
             }
 #endif
+            return grad_local;
+        }
+
+        /** The fused pass for particle (or SIMD chunk) i, storing the parameter-gradient
+         *  contributions: one scratch value per particle and parameter. */
+        template <typename IndexType>
+        AMREX_GPU_DEVICE AMREX_FORCE_INLINE
+        void operator() (IndexType const i) const
+        {
+            auto const grad_local = compute(i);
+            for (int p = 0; p < n_param; ++p) {
+                store_grad(grad_local[p], m_grad_scratch + p * m_grad_stride, i);
+            }
         }
 
     private:
@@ -318,11 +363,18 @@ namespace adjoint_detail
         static_assert(std::is_same_v<Pusher, T_GPU>,
             "adjoint (VJP): elements with a separate pusher type are not yet supported");
 
-        // Parameter-gradient scratch for this slice: one value per particle and parameter,
-        // parameter-major ([p * n_local + tile offset + i]). Each tile writes its own
-        // disjoint segment, so the tiles run concurrently -- OpenMP threads on CPU,
-        // per-box streams on GPU -- without synchronization, as in push_all. See the
-        // particle functor for reducing this footprint with per-block partial sums.
+        // The parameter gradients of this slice are summed over the particles either in
+        // the fused kernel (AdjointReduction::fused, GPU builds), or by a separate kernel
+        // over a scratch of one value per particle and parameter, parameter-major
+        // ([p * n_local + tile offset + i]). Each tile writes its own disjoint segment, so
+        // the tiles run concurrently -- OpenMP threads on CPU, per-box streams on GPU --
+        // without synchronization, as in push_all.
+#ifdef AMREX_USE_GPU
+        constexpr bool fused = elements::mixin::adjoint_reduction_v<T_GPU>
+                               == elements::mixin::AdjointReduction::fused;
+#else
+        constexpr bool fused = false;
+#endif
         int const nLevel = pc.finestLevel();
         std::vector<std::map<std::pair<int, int>, amrex::Long>> tile_offset(nLevel + 1);
         amrex::Long n_local = 0;
@@ -334,8 +386,11 @@ namespace adjoint_detail
                 n_local += tile.numParticles();
             }
         }
-        amrex::Gpu::DeviceVector<amrex::ParticleReal> scratch(std::size_t(n_local) * n_param);
+        amrex::Gpu::DeviceVector<amrex::ParticleReal> scratch(
+            fused ? 0 : std::size_t(n_local) * n_param);
         amrex::ParticleReal * const AMREX_RESTRICT scratch_ptr = scratch.dataPtr();
+        std::optional<adjoint_detail::GradSums<n_param>> fused_sums;
+        if constexpr (fused) { fused_sums.emplace(); }
 
         for (int lev = 0; lev <= nLevel; ++lev)
         {
@@ -371,20 +426,31 @@ namespace adjoint_detail
                     inverse, ref_part, forward, adjc, ref_exit,
                     part_x, part_y, part_t, part_px, part_py, part_pt,
                     g_x, g_y, g_t, g_px, g_py, g_pt,
-                    part_idcpu, scratch_ptr + offset, n_local);
+                    part_idcpu, fused ? nullptr : scratch_ptr + offset, n_local);
 
-                // same scalar/SIMD choice as the element's own phase-space push, so the
-                // inverse push recovers the primal as back-tracking does (up to FMA
-                // contraction, which the compiler may choose differently per kernel)
-                impactx::ParallelFor<
-                    Pusher, elements::mixin::detail::push_simd_ps<Pusher>::value>(np, func);
+                if constexpr (fused) {
+                    fused_sums->eval(np, func);
+                } else {
+                    // same scalar/SIMD choice as the element's own phase-space push, so
+                    // the inverse push recovers the primal as back-tracking does (up to
+                    // FMA contraction, which the compiler may choose differently per
+                    // kernel)
+                    impactx::ParallelFor<
+                        Pusher, elements::mixin::detail::push_simd_ps<Pusher>::value>(np, func);
+                }
             } // tiles
         } // levels
 
-        // all tiles have written their segments: one reduction for all parameters
-        amrex::Gpu::streamSynchronizeAll();
-        auto const sums = adjoint_detail::sum_columns<n_param>(
-            scratch_ptr, n_local, std::make_index_sequence<n_param>{});
+        std::array<amrex::ParticleReal, n_param> sums;
+        if constexpr (fused) {
+            // the tile loops synchronized their streams when they ended
+            sums = fused_sums->value();
+        } else {
+            // all tiles have written their segments: one reduction for all parameters
+            amrex::Gpu::streamSynchronizeAll();
+            sums = adjoint_detail::sum_columns<n_param>(
+                scratch_ptr, n_local, std::make_index_sequence<n_param>{});
+        }
         for (int p = 0; p < n_param; ++p) { grad_out[p] += sums[p]; }
     }
 

@@ -15,24 +15,44 @@
 
 namespace impactx::elements::mixin
 {
+    /** How the backward pass sums an element's parameter gradients over the particles.
+     *
+     * Both give the same sums: the same AMReX reduction over the same particles.
+     * Chosen per element type, with the element's @c Adjoint mixin. The choice can
+     * depend on the precision: a kernel can be too heavy for @c fused in double
+     * precision and light enough in single precision.
+     */
+    enum class AdjointReduction
+    {
+        /** The fused backward kernel stores one value per particle and parameter, and
+         *  a separate kernel sums them after it. This adds no registers to the fused
+         *  kernel, but needs a scratch of particles x parameters values per slice and
+         *  a second pass over it. */
+        separate,
+        /** On GPU, the fused backward kernel sums the gradients per thread block, with
+         *  no scratch and no second pass. The sums add registers to the fused kernel
+         *  and can lower its occupancy: this pays off for elements with light kernels,
+         *  while elements with heavy kernels can get slower. CPU builds use
+         *  @c separate. */
+        fused
+    };
+
     /** Mixin that marks a lattice element as providing a per-element VJP (adjoint).
      *
      *  This is the capability tag for reverse-mode automatic differentiation. It
      *  mirrors @c mixin::LinearTransport: a CRTP-style marker carrying a
      *  compile-time @c has_adjoint flag. Elements that provide an analytic
-     *  vector-Jacobian product inherit @c mixin::Adjoint<MyElement> (i.e.
-     *  @c Implemented == true). Elements that do not yet have a VJP simply do not
-     *  inherit this mixin; the dispatch in @c impactx::push_adjoint uses
+     *  vector-Jacobian product inherit @c mixin::Adjoint<MyElement>, or
+     *  @c mixin::Adjoint<MyElement, AdjointReduction::fused> to sum the parameter
+     *  gradients inside the fused backward kernel. Elements that do not yet have a VJP
+     *  simply do not inherit this mixin; the dispatch in @c impactx::push_adjoint uses
      *  @c has_adjoint_v as the "has a VJP" trait and throws a clear runtime error
      *  otherwise. The mixin goes on the element's GPU type (e.g. @c DriftGPU), which is
      *  what @c elements::make_particle_pusher prepares for a kernel.
      *
-     *  @tparam T_Element   the concrete element type (CRTP).
-     *  @tparam Implemented whether the element provides a real VJP. Defaults to
-     *                      @c true. The boolean parameter exists so the trait
-     *                      @c Adjoint<T,true> is unambiguous and so an element may
-     *                      explicitly document a not-yet-implemented VJP as
-     *                      @c Adjoint<T,false> if desired.
+     *  @tparam T_Element the concrete element type (CRTP).
+     *  @tparam Reduction how the backward pass sums the element's parameter gradients
+     *                    (@see AdjointReduction)
      *
      *  The primary template is intentionally an empty tag (no method bodies): the
      *  element declares its own templated adjoint members and defines them in the
@@ -83,10 +103,11 @@ namespace impactx::elements::mixin
      *  generically. Each name must be a settable Python property of the element: the
      *  Python glue reads and writes the parameters through it.
      */
-    template <typename T_Element, bool Implemented = true>
+    template <typename T_Element, AdjointReduction Reduction = AdjointReduction::separate>
     struct Adjoint
     {
-        static constexpr bool has_adjoint = Implemented;
+        static constexpr bool has_adjoint = true;
+        static constexpr AdjointReduction adjoint_reduction = Reduction;
     };
 
     /** Element-uniform parts of an element's VJP, computed once per slice.
@@ -110,6 +131,14 @@ namespace adjoint_detail
     template <typename T>
     struct has_adjoint<T, std::void_t<decltype(T::has_adjoint)>>
       : std::bool_constant<T::has_adjoint> {};
+
+    template <typename T, typename = void>
+    struct adjoint_reduction
+      : std::integral_constant<AdjointReduction, AdjointReduction::separate> {};
+
+    template <typename T>
+    struct adjoint_reduction<T, std::void_t<decltype(T::adjoint_reduction)>>
+      : std::integral_constant<AdjointReduction, T::adjoint_reduction> {};
 } // namespace adjoint_detail
 
     /** Does this element provide a per-element VJP (@see Adjoint)?
@@ -121,6 +150,12 @@ namespace adjoint_detail
     template <typename T_Element>
     inline constexpr bool has_adjoint_v =
         adjoint_detail::has_adjoint<std::decay_t<T_Element>>::value;
+
+    /** How the backward pass sums this element's parameter gradients
+     *  (@see AdjointReduction; @c separate for elements without the mixin's choice). */
+    template <typename T_Element>
+    inline constexpr AdjointReduction adjoint_reduction_v =
+        adjoint_detail::adjoint_reduction<std::decay_t<T_Element>>::value;
 
 } // namespace impactx::elements::mixin
 

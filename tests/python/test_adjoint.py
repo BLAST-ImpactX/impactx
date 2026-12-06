@@ -804,6 +804,29 @@ def test_misaligned_element_rejected(misalignment):
         sim.finalize()
 
 
+def test_negative_element_positions():
+    """A parameter passed at a negative lattice position, counted from the end, gets
+    the gradient of the same parameter passed at its position from the start."""
+    from impactx import autograd as ixad
+
+    def gradients(position):
+        sim = _make_sim(_drift_chrquad())
+        try:
+            state = ixad.beam_state(sim, requires_grad=True)
+            k = ixad.lattice_param(sim, position, "k")
+            ds = ixad.lattice_param(sim, position - 1, "ds")
+            out = ixad.track(
+                sim, *state, params={(position, "k"): k, (position - 1, "ds"): ds}
+            )
+            _normalized_loss(out).backward()
+            return [_np(s.grad) for s in state] + [float(k.grad), float(ds.grad)]
+        finally:
+            sim.finalize()
+
+    for a, b in zip(gradients(-1), gradients(1)):
+        np.testing.assert_array_equal(a, b)
+
+
 def test_linearmap_R_gradients_match_torch():
     """The gradients w.r.t. the transport map R and the state equal those of the same
     map written in PyTorch: (x, px, y, py, t, pt)_out = R (x, px, y, py, t, pt)_in."""

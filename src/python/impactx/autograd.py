@@ -264,6 +264,8 @@ def _build_manifest(sim, params):
     element, name, offset, size) aligns with param_tensors[slot]: the parameter's
     values are gradients [offset, offset + size) of the element. ``element`` is the
     tracked lattice element itself, so setting its attribute retunes the lattice.
+    A negative element_index counts from the end of the lattice, as in Python
+    lists; the manifest holds the position from the start.
 
     An element can occupy several lattice positions; its parameter is then one
     physical quantity and may be passed only once, at any of its positions.
@@ -272,8 +274,10 @@ def _build_manifest(sim, params):
     manifest = []
     param_tensors = []
     seen = {}
-    for (eidx, name), tens in (params or {}).items():
-        element = lattice[eidx]
+    for (position, name), tens in (params or {}).items():
+        element = lattice[position]
+        # the position from the start, as the backward pass reports the gradients
+        eidx = int(position) + len(lattice) if position < 0 else int(position)
         avail = _adjoint_param_names(element)
         if name not in avail:
             raise KeyError(
@@ -441,7 +445,8 @@ def track(sim, x, y, t, px, py, pt, params=None):
     @param sim an :class:`ImpactX` whose lattice and beam are configured
     @param x,y,t,px,py,pt initial beam-state tensors (see :func:`beam_state`)
     @param params optional dict ``{(element_index, name): tensor}`` of element
-                  float parameters to differentiate w.r.t.
+                  float parameters to differentiate w.r.t.; a negative element_index
+                  counts from the end of the lattice
     @return a 6-tuple of output beam-state tensors (x,y,t,px,py,pt)
     """
     _require_torch()

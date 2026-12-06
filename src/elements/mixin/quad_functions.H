@@ -57,8 +57,18 @@ namespace quad_functions_detail
              - z * (1.0_prt/90720.0_prt)));
     }
 
-    //! below this |z|, the series replace the closed forms (removable singularity)
-    inline constexpr amrex::ParticleReal series_threshold = amrex::ParticleReal(1.0e-3);
+    /** Below this |z|, the series replace the closed forms (removable singularity).
+     *
+     * In single precision, the series are used up to |z| = 1/4, where their first
+     * omitted terms are below 4e-9 relative. The closed forms divide a small sine there,
+     * which the fast-math sine of CUDA computes with an absolute error of about 2e-7,
+     * a relative error of 2e-7/sqrt(|z|).
+     *
+     * @tparam T_Scalar the floating-point type of z (of a lane, for SIMD)
+     */
+    template<typename T_Scalar>
+    inline constexpr T_Scalar series_threshold =
+        std::is_same_v<T_Scalar, float> ? T_Scalar(0.25) : T_Scalar(1.0e-3);
 } // namespace quad_functions_detail
 
     /** The entire focusing functions of one argument z, evaluated together.
@@ -110,7 +120,7 @@ namespace quad_functions_detail
 
         if constexpr (std::is_floating_point_v<T_Real>)
         {
-            if (abs(z) < series_threshold) {
+            if (abs(z) < series_threshold<T_Real>) {
                 return {cosc_series(z), sinc_series(z), dsinc_series(z)};
             }
             T_Real const w = sqrt(abs(z));
@@ -136,7 +146,7 @@ namespace quad_functions_detail
 
             // every lane evaluates finite candidates, then selects its own: the series
             // lanes divide by 1 instead of by a vanishing sqrt(|z|) or z
-            auto const series = abs(z) < series_threshold;
+            auto const series = abs(z) < series_threshold<typename T_Real::value_type>;
             auto const focusing = z > 0.0_prt;
             T_Real w = sqrt(abs(z));
             where(series, w) = 1.0_prt;

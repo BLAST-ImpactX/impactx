@@ -335,6 +335,63 @@ namespace impactx::elements
         int m_nslice_original; //! slice count to restore on scope exit
     };
 
+    /** Reverse an element in place, reversing it back on scope exit
+     *
+     * Backward tracking applies the inverse map of an element by reversing the element in
+     * place (@see reverse). Reversing it back on scope exit keeps the lattice consistent
+     * even if the pushes in between throw.
+     */
+    template<ElementRepr T_Element>
+    class ScopedReverse
+    {
+    public:
+        /** Reverse an element for the lifetime of this object, or until restore()
+         *
+         * @param[in,out] element_variant the element to reverse
+         */
+        explicit ScopedReverse (T_Element & element_variant)
+        : m_element_variant(element_variant)
+        {
+            elements::reverse(m_element_variant);
+        }
+
+        /** Reverse the element back now, reporting a failure by throwing */
+        void restore ()
+        {
+            if (m_reversed)
+            {
+                elements::reverse(m_element_variant);
+                m_reversed = false;
+            }
+        }
+
+        /** Reverse the element back, unless restore() did
+         *
+         * The element was reversed once already, so reversing it back is not expected to
+         * fail; a destructor may not throw if it somehow did.
+         */
+        ~ScopedReverse ()
+        {
+            if (m_reversed)
+            {
+                try
+                {
+                    elements::reverse(m_element_variant);
+                }
+                catch (...) {}
+            }
+        }
+
+        ScopedReverse (ScopedReverse const &) = delete;
+        ScopedReverse & operator= (ScopedReverse const &) = delete;
+        ScopedReverse (ScopedReverse &&) = delete;
+        ScopedReverse & operator= (ScopedReverse &&) = delete;
+
+    private:
+        T_Element & m_element_variant; //! the reversed element
+        bool m_reversed = true; //! the element is reversed and not yet restored
+    };
+
 } // namespace impactx::elements
 
 #endif // IMPACTX_ELEMENTS_HELPER_ACCESSORS_H

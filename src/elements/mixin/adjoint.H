@@ -94,6 +94,12 @@ namespace impactx::elements::mixin
      *  applied to the incoming cotangent) and accumulates the per-particle parameter
      *  gradients via @c += . No intermediate state is stored.
      *
+     *  An element that pushes with an integrator of Integrators.H instead provides the
+     *  VJPs of the maps of its integrator, and its @c phasespace_adjoint recovers the
+     *  input primal itself, with the adjoint integrators of IntegratorsAdjoint.H: its
+     *  phase-space arguments enter as the OUTPUT primal and leave as the INPUT primal
+     *  (@see IMPACTX_DECLARE_INTEGRATED_ADJOINT_MEMBERS, @c adjoint_recovers_primal_v).
+     *
      *  Spin-capable elements additionally define @c spin_and_phasespace_adjoint with the
      *  spin cotangents @c gsx,gsy,gsz interleaved (mirroring the forward spin push).
      *
@@ -163,6 +169,13 @@ namespace adjoint_detail
     template <typename T>
     struct adjoint_reduction<T, std::void_t<decltype(T::adjoint_reduction)>>
       : std::integral_constant<AdjointReduction, T::adjoint_reduction> {};
+
+    template <typename T, typename = void>
+    struct adjoint_recovers_primal : std::false_type {};
+
+    template <typename T>
+    struct adjoint_recovers_primal<T, std::void_t<decltype(T::adjoint_recovers_primal)>>
+      : std::bool_constant<T::adjoint_recovers_primal> {};
 } // namespace adjoint_detail
 
     /** Does this element provide a per-element VJP (@see Adjoint)?
@@ -186,6 +199,14 @@ namespace adjoint_detail
     template <typename T_Element>
     inline constexpr AdjointReduction adjoint_reduction_v =
         adjoint_detail::adjoint_reduction<std::decay_t<T_Element>>::value;
+
+    /** Does the element's @c phasespace_adjoint recover the element's input primal
+     *  itself, from the output primal (an element that pushes with an integrator, @see
+     *  IMPACTX_DECLARE_INTEGRATED_ADJOINT_MEMBERS)? Then the backward pass applies no
+     *  inverse push before it. */
+    template <typename T_Element>
+    inline constexpr bool adjoint_recovers_primal_v =
+        adjoint_detail::adjoint_recovers_primal<std::decay_t<T_Element>>::value;
 
 } // namespace impactx::elements::mixin
 
@@ -239,8 +260,68 @@ namespace adjoint_detail
         mixin::AdjointConstants<Self> const & AMREX_RESTRICT adjc,                          \
         T_IdCpu const & AMREX_RESTRICT idcpu, RefPart const & AMREX_RESTRICT refpart)       \
         const;
+
+/** Declare the adjoint member functions inside an element struct that pushes with an
+ *  integrator of Integrators.H.
+ *
+ *  The phase-space arguments of @c phasespace_adjoint enter as the element OUTPUT
+ *  primal and leave as its INPUT primal: it runs the adjoint integrator of
+ *  IntegratorsAdjoint.H, which recovers the inputs of the maps of the integrator with
+ *  their inverses and calls the VJPs of the maps, @c map1_adjoint and
+ *  @c map2_adjoint. All definitions are auto-generated in <Element>_adjoint.H. Use
+ *  inside the struct body, guarded by @c ImpactX_ADJOINT, right after the
+ *  @c adjoint_param_names table.
+ *
+ *  @param Self the element's GPU type, e.g. ExactQuadGPU
+ */
+#define IMPACTX_DECLARE_INTEGRATED_ADJOINT_MEMBERS(Self)                                    \
+    /** The backward pass applies no inverse push: phasespace_adjoint recovers the input. */\
+    static constexpr bool adjoint_recovers_primal = true;                                   \
+    /** Element-uniform parts of the VJP, once per slice; see mixin::AdjointConstants. */   \
+    mixin::AdjointConstants<Self>                                                           \
+    adjoint_constants (RefPart const & AMREX_RESTRICT refpart) const;                       \
+    /** Per-particle phase-space VJP; the phase space enters as the OUTPUT primal and       \
+     *  leaves as the INPUT primal. */                                                      \
+    template<typename T_Real = amrex::ParticleReal, typename T_IdCpu = uint64_t>            \
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE                                                \
+    void phasespace_adjoint (                                                               \
+        T_Real & AMREX_RESTRICT x, T_Real & AMREX_RESTRICT y, T_Real & AMREX_RESTRICT t,    \
+        T_Real & AMREX_RESTRICT px, T_Real & AMREX_RESTRICT py,                             \
+        T_Real & AMREX_RESTRICT pt,                                                         \
+        T_Real & AMREX_RESTRICT gx, T_Real & AMREX_RESTRICT gy, T_Real & AMREX_RESTRICT gt, \
+        T_Real & AMREX_RESTRICT gpx, T_Real & AMREX_RESTRICT gpy,                           \
+        T_Real & AMREX_RESTRICT gpt,                                                        \
+        T_Real * AMREX_RESTRICT grad_params,                                                \
+        mixin::AdjointConstants<Self> const & AMREX_RESTRICT adjc,                          \
+        T_IdCpu const & AMREX_RESTRICT idcpu, RefPart const & AMREX_RESTRICT refpart)       \
+        const;                                                                              \
+    /** VJP of map1 at its input; see IntegratorsAdjoint.H. */                              \
+    template<typename T_Real>                                                               \
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE                                                \
+    void map1_adjoint (                                                                     \
+        amrex::ParticleReal tau,                                                            \
+        amrex::SmallVector<T_Real, 6, 1> const & AMREX_RESTRICT particle,                   \
+        amrex::ParticleReal zeval,                                                          \
+        amrex::SmallVector<T_Real, 6, 1> & AMREX_RESTRICT cot,                              \
+        T_Real & AMREX_RESTRICT g_zeval, T_Real & AMREX_RESTRICT g_tau,                     \
+        T_Real * AMREX_RESTRICT grad_params,                                                \
+        mixin::AdjointConstants<Self> const & AMREX_RESTRICT adjc,                          \
+        RefPart const & AMREX_RESTRICT refpart) const;                                      \
+    /** VJP of map2 at its input; see IntegratorsAdjoint.H. */                              \
+    template<typename T_Real>                                                               \
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE                                                \
+    void map2_adjoint (                                                                     \
+        amrex::ParticleReal tau,                                                            \
+        amrex::SmallVector<T_Real, 6, 1> const & AMREX_RESTRICT particle,                   \
+        amrex::ParticleReal zeval,                                                          \
+        amrex::SmallVector<T_Real, 6, 1> & AMREX_RESTRICT cot,                              \
+        T_Real & AMREX_RESTRICT g_zeval, T_Real & AMREX_RESTRICT g_tau,                     \
+        T_Real * AMREX_RESTRICT grad_params,                                                \
+        mixin::AdjointConstants<Self> const & AMREX_RESTRICT adjc,                          \
+        RefPart const & AMREX_RESTRICT refpart) const;
 #else
 #define IMPACTX_DECLARE_ADJOINT_MEMBERS(Self)
+#define IMPACTX_DECLARE_INTEGRATED_ADJOINT_MEMBERS(Self)
 #endif
 
 #endif // IMPACTX_ELEMENTS_MIXIN_ADJOINT_H

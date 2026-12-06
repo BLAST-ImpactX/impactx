@@ -45,6 +45,84 @@ PHASE = (X, Y, T, PX, PY, PT)
 # integer number of slices (constant per element instance)
 NSLICE = sp.Symbol("nslice", positive=True)
 
+# the inputs of the maps of an integrator (src/particles/integrators/Integrators.H)
+# besides the phase space: the step size of the map and the independent variable
+TAU = sp.Symbol("tau", real=True)
+ZEVAL = sp.Symbol("zeval", real=True)
+
+#: the step-size coefficients c_k of one step of the integrators, tau_k = c_k * dz, in
+#: the order of their maps (each step is palindromic). The same values as the
+#: symp*_steps functions of Integrators.H: they generate the Python reference
+#: integration that validates the adjoint integrators.
+_W6 = (
+    sp.Float("1.31518632068391121888424973", 30),
+    sp.Float("-1.17767998417887100694641568", 30),
+    sp.Float("0.23557321335935813368479318", 30),
+    sp.Float("0.78451361047755726381949763", 30),
+)
+_ALPHA4 = sp.Float("-0.2599210498948732", 30)
+
+
+def integrator_steps(order: int) -> list[tuple[int, sp.Expr]]:
+    """The maps of one step of the integrator of an order: (map number, c_k)."""
+    if order == 4:
+        c2 = 1 / (1 + _ALPHA4)
+        c1 = c2 / 2
+        c3 = _ALPHA4 * c1
+        c4 = (_ALPHA4 - 1) * c2
+        half = [(1, c1), (2, c2), (1, c3), (2, c4)]
+    elif order == 6:
+        w0, w1, w2, w3 = _W6
+        half = [
+            (1, w3 / 2),
+            (2, w3),
+            (1, (w3 + w2) / 2),
+            (2, w2),
+            (1, (w2 + w1) / 2),
+            (2, w1),
+            (1, (w1 + w0) / 2),
+            (2, w0),
+        ]
+    else:
+        half = [(1, sp.Rational(1, 2)), (2, sp.Integer(1))]
+    return half + half[-2::-1]
+
+
+@dataclass
+class Integration:
+    """The integration of an element whose operator() pushes with an integrator of
+    Integrators.H, e.g. ``integrators::symp_integrate_particle(particle, zin, zout,
+    nsteps, m_int_order, refpart, *this)``.
+
+    The phase space enters the integration as a vector; its maps (``map1``, ``map2``)
+    advance the vector and the independent variable ``zeval`` by a step ``tau``.
+    """
+
+    #: the C++ integrator, e.g. "symp_integrate_particle"
+    call: str
+    #: the phase-space names of the entries of the integrated vector, in order, e.g.
+    #: ["x", "px", "y", "py", "t", "pt"]
+    entries: list[str]
+    #: the bounds of the integration and their C++ expressions in the element
+    zin: sp.Expr
+    zout: sp.Expr
+    cxx_zin: str
+    cxx_zout: str
+    #: the C++ expressions of the number of steps and of the order of the integrator
+    cxx_nsteps: str
+    cxx_order: str
+    #: the orders the element's integrator can take
+    orders: tuple[int, ...]
+    #: the maps: name -> outputs {"particle": 6 expressions, "zeval": expression} of
+    #: the inputs: the entries' PHASE symbols, TAU and ZEVAL
+    maps: dict[str, dict] = field(default_factory=dict)
+
+    @property
+    def entry_symbols(self) -> list[sp.Symbol]:
+        """The PHASE symbols of the entries of the integrated vector."""
+        names = ["x", "y", "t", "px", "py", "pt"]
+        return [PHASE[names.index(n)] for n in self.entries]
+
 
 @dataclass
 class ElementMap:
@@ -78,6 +156,10 @@ class ElementMap:
     settings_cases: list[dict[str, int]] = field(default_factory=lambda: [{}])
     #: does the map compute with complex values (amrex::GpuComplex)?
     complex_values: bool = False
+    #: the integration, for an element that pushes with an integrator; forward() is
+    #: then not available (the integration has a runtime number of steps), and the VJP
+    #: consists of the VJPs of the integrator's maps
+    integration: Integration | None = None
 
     @property
     def gpu_class(self) -> str:

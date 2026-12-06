@@ -13,6 +13,7 @@
 #include "particles/ImpactXParticleContainer.H"
 #include "mixin/gpuelement.H"
 #include "particles/integrators/Integrators.H"
+#include "mixin/adjoint.H"
 #include "mixin/alignment.H"
 #include "mixin/pipeaperture.H"
 #include "mixin/beamoptic.H"
@@ -28,6 +29,7 @@
 #include <AMReX_REAL.H>
 #include <AMReX_SIMD.H>
 
+#include <array>
 #include <cmath>
 #include <stdexcept>
 
@@ -41,6 +43,9 @@ namespace impactx::elements
       public mixin::PipeAperture,
       public mixin::SpinTransport,
       public mixin::NoFinalize,
+#ifdef ImpactX_ADJOINT
+      public mixin::Adjoint<ExactQuadGPU>,
+#endif
       public amrex::simd::Vectorized<amrex::simd::native_simd_size_particlereal>
     {
         static constexpr auto type = "ExactQuad";
@@ -535,6 +540,12 @@ namespace impactx::elements
         int m_int_order; //! order used for the symplectic integration (2 or 4)
         int m_mapsteps; //! number of integration steps per slice
 
+#ifdef ImpactX_ADJOINT
+        /** Differentiable float parameters, in grad_* order (autograd glue). */
+        static constexpr std::array<char const *, 2> adjoint_param_names = {"ds", "k"};
+        IMPACTX_DECLARE_INTEGRATED_ADJOINT_MEMBERS(ExactQuadGPU)
+#endif // ImpactX_ADJOINT
+
     private:
         // constants that are independent of the individually tracked particle,
         // see: compute_constants() to refresh
@@ -550,6 +561,9 @@ namespace impactx::elements
     using ExactQuad = Element<ExactQuadGPU>;
 
 } // namespace impactx
+
+// auto-generated per-element VJP definitions (guarded by ImpactX_ADJOINT inside)
+#include "ExactQuad_adjoint.H"
 
 IMPACTX_PUSH_EXTERN_TEMPLATE(impactx::elements::ExactQuadGPU)
 

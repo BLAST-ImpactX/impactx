@@ -404,6 +404,44 @@ def test_quad_gradcheck(k):
         sim.finalize()
 
 
+@pytest.mark.parametrize("int_order", [2, 4, 6])
+@pytest.mark.parametrize(
+    ("k", "unit"),
+    [(2.0, 0), (-2.0, 0), (0.0, 0), (5.0, 1)],
+    ids=["focus", "defocus", "drift", "si"],
+)
+def test_exactquad_gradcheck(int_order, k, unit):
+    """gradcheck of an exact quadrupole w.r.t. state, ds and k.
+
+    ExactQuad pushes with the symplectic integrator of its order: its VJP is the
+    adjoint integrator with the VJPs of the integrator's maps. ds enters through the
+    step sizes of the maps; the map with the quadrupole is written with the focusing
+    functions of z=k*tau^2, smooth across focusing, defocusing and the drift k=0.
+    """
+    from impactx import autograd as ixad
+
+    quad = elements.ExactQuad(
+        ds=0.3, k=k, unit=unit, int_order=int_order, mapsteps=3, nslice=2, name="q"
+    )
+    sim = _make_sim([quad])
+    try:
+        x, y, t, px, py, pt = ixad.beam_state(sim, requires_grad=True)
+        ds = ixad.lattice_param(sim, 0, "ds", requires_grad=True)
+        kk = ixad.lattice_param(sim, 0, "k", requires_grad=True)
+
+        def f(x, y, t, px, py, pt, ds, kk):
+            out = ixad.track(
+                sim, x, y, t, px, py, pt, params={(0, "ds"): ds, (0, "k"): kk}
+            )
+            return _normalized_loss(out)
+
+        assert torch.autograd.gradcheck(
+            f, (x, y, t, px, py, pt, ds, kk), eps=1e-6, atol=1e-6, rtol=1e-3
+        )
+    finally:
+        sim.finalize()
+
+
 def _coupled_linear_map(*, ds=0.5, name="lm"):
     """A LinearMap whose symplectic transport map couples the planes: a rolled
     quadrupole, a bend and a solenoid."""
@@ -1066,7 +1104,9 @@ def test_backward_recovers_primal_like_back_tracking():
     """The backward pass recovers the beam with the elements' own inverse push.
 
     So the recovered beam and reference particle agree with plain back-tracking
-    (reverse each element, push it) from the same final state, to a few ULP.
+    (reverse each element, push it) from the same final state, to a few ULP. An
+    element that pushes with an integrator (ExactQuad) recovers it in its adjoint
+    integrator, with the maps of the reversed push.
     """
     from impactx import autograd as ixad
 
@@ -1074,6 +1114,9 @@ def test_backward_recovers_primal_like_back_tracking():
         elements.ExactDrift(ds=0.4, nslice=2, name="d1"),
         elements.ChrQuad(ds=0.3, k=1.5, nslice=3, name="q"),
         elements.Sbend(ds=1.0, rc=-3.0, nslice=2, name="b"),
+        elements.ExactQuad(
+            ds=0.3, k=-1.2, int_order=6, mapsteps=2, nslice=2, name="eq"
+        ),
         elements.Drift(ds=0.2, nslice=1, name="d2"),
     ]
     sim = _make_sim(lattice)
@@ -1296,7 +1339,9 @@ def test_element_without_vjp_raises():
     """The C++ backward pass must reject elements without a VJP, before any state changes."""
     lattice = [
         elements.Drift(ds=0.5, nslice=1, name="d1"),
-        elements.ExactQuad(ds=0.3, k=1.2, name="qx"),
+        elements.ExactMultipole(
+            ds=0.3, k_normal=[0.0, 1.2], k_skew=[0.0, 0.0], name="qx"
+        ),
     ]
     from impactx import autograd as ixad
 
@@ -1311,7 +1356,7 @@ def test_element_without_vjp_raises():
         ixad._scatter(sim, cotangents, [ones] * 6)
 
         # calling the C++ adjoint loop directly (no Python-side guard)
-        with pytest.raises(RuntimeError, match=r"element 1: ExactQuad 'qx'"):
+        with pytest.raises(RuntimeError, match=r"element 1: ExactMultipole 'qx'"):
             impactx_pybind.track_particles_adjoint(sim)
 
         # nothing was reversed: primal and cotangents are unchanged
@@ -1327,10 +1372,16 @@ def test_element_without_vjp_raises_autograd():
     """autograd.track rejects elements without a VJP before the forward pass."""
     from impactx import autograd as ixad
 
-    sim = _make_sim([elements.ExactQuad(ds=0.3, k=1.2, name="qx")])
+    sim = _make_sim(
+        [
+            elements.ExactMultipole(
+                ds=0.3, k_normal=[0.0, 1.2], k_skew=[0.0, 0.0], name="qx"
+            )
+        ]
+    )
     try:
         state = ixad.beam_state(sim, requires_grad=True)
-        with pytest.raises(RuntimeError, match="ExactQuad"):
+        with pytest.raises(RuntimeError, match="ExactMultipole"):
             ixad.track(sim, *state)
     finally:
         sim.finalize()
@@ -1416,6 +1467,7 @@ def test_adjoint_param_names_are_settable_properties():
         "DipEdge",
         "Drift",
         "ExactDrift",
+        "ExactQuad",
         "LinearMap",
         "NonlinearLens",
         "Quad",
@@ -1449,6 +1501,12 @@ _MANY_PARTICLE_CASES = {
     "ConstF": (
         lambda: elements.ConstF(ds=0.4, kx=1.2, ky=-0.8, kt=5e-4, nslice=2, name="e"),
         ["ds", "kx", "ky", "kt"],
+    ),
+    "ExactQuad": (
+        lambda: elements.ExactQuad(
+            ds=0.3, k=1.7, int_order=4, mapsteps=3, nslice=2, name="e"
+        ),
+        ["ds", "k"],
     ),
     "LinearMap": (lambda: _coupled_linear_map(name="e"), ["ds"]),
     "DipEdge": (

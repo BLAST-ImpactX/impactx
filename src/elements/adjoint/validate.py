@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import numpy as np
 import sympy as sp
-from forward_maps import NSLICE, PHASE, ElementMap
+from forward_maps import NSLICE, PHASE, TAU, ZEVAL, ElementMap, integrator_steps
 
 
 # numpy implementations of the focusing special functions, for lambdify
@@ -128,16 +128,24 @@ def _constant_values(el: ElementMap, settings: dict) -> dict:
             values[sym] = _MEMBERS[sym.name]
         elif sym.name in settings:
             values[sym] = settings[sym.name]
-    for sym, definition in el.definitions.items():
-        subs = {
-            s: _REFERENCE.get(s.name, _MEMBERS.get(s.name))
-            for s in definition.free_symbols
-        }
-        if None in subs.values():
+    # cached members, from their definitions; a definition can read other cached
+    # members (e.g. m_ibetgam2 = 1/m_betgam2)
+    known = {}
+    for sym in el.definitions:
+        for s in el.definitions[sym].free_symbols:
+            if s.name in _REFERENCE or s.name in _MEMBERS:
+                known[s] = _REFERENCE.get(s.name, _MEMBERS.get(s.name))
+    pending = dict(el.definitions)
+    while pending:
+        ready = {sym: d for sym, d in pending.items() if d.free_symbols <= set(known)}
+        if not ready:
+            sym, definition = next(iter(pending.items()))
             raise KeyError(
                 f"validate.py: no value for a symbol of {sym} = {definition}"
             )
-        values[sym] = float(definition.xreplace(subs))
+        for sym, definition in ready.items():
+            known[sym] = values[sym] = float(definition.xreplace(known))
+            del pending[sym]
     missing = [s.name for s in el.const_syms if s not in values]
     if missing:
         raise KeyError(
@@ -156,6 +164,11 @@ def validate_element(
 ) -> float:
     """Return the max relative error of the symbolic VJP vs. finite differences, over
     the covered values of the settings the map reads (e.g. the models)."""
+    if el.integration is not None:
+        return max(
+            _validate_integrated(el, settings, n_trials=n_trials, eps=eps, seed=seed)
+            for settings in el.settings_cases
+        )
     return max(
         _validate_settings(
             el, settings, n_trials=n_trials, eps=eps, rtol=rtol, seed=seed
@@ -250,6 +263,148 @@ def _validate_settings(el, settings, *, n_trials, eps, rtol, seed) -> float:
 
         max_err = max(max_err, relerr(gin_sym, gin_fd), relerr(gpar_sym, gpar_fd))
 
+    return max_err
+
+
+class _IntegratedMaps:
+    """The maps of an element's integrator and their VJPs, as numerical functions, and
+    a Python integration and adjoint integration with them, as in Integrators.H and
+    IntegratorsAdjoint.H."""
+
+    def __init__(self, el: ElementMap, settings: dict):
+        integ = el.integration
+        self.integ = integ
+        entries = integ.entry_symbols
+        self.params = [s for _, s in el.params]
+        fixed = _constant_values(el, settings)
+        fixed[NSLICE] = 1
+        consts = list(fixed)
+        self.fixed = [float(fixed[c]) for c in consts]
+        g = sp.symbols("g_0:6", real=True)
+        gz = sp.Symbol("g_z", real=True)
+        args = [*entries, TAU, ZEVAL, *g, gz, *self.params, *consts]
+        self.maps = {}
+        for name, outputs in integ.maps.items():
+            outs = [*outputs["particle"], outputs["zeval"]]
+            cots = [*g, gz]
+
+            def vjp(var, outs=outs, cots=cots):
+                return sum(c * sp.diff(o, var) for c, o in zip(cots, outs))
+
+            exprs = [
+                *(vjp(sym) for sym in entries),
+                vjp(ZEVAL),
+                vjp(TAU),
+                *(vjp(p) for p in self.params),
+            ]
+            self.maps[int(name.removeprefix("map"))] = (
+                sp.lambdify(args, outs, modules=_LAMBDIFY_MODULES),
+                sp.lambdify(args, exprs, modules=_LAMBDIFY_MODULES),
+            )
+        bound_args = [*self.params, *consts]
+        self.zin = sp.lambdify(bound_args, integ.zin, modules=_LAMBDIFY_MODULES)
+        self.zout = sp.lambdify(bound_args, integ.zout, modules=_LAMBDIFY_MODULES)
+        self.dzin = sp.lambdify(
+            bound_args, [sp.diff(integ.zin, p) for p in self.params], "numpy"
+        )
+        self.dzout = sp.lambdify(
+            bound_args, [sp.diff(integ.zout, p) for p in self.params], "numpy"
+        )
+
+    def _call(self, fn, v, tau, zeval, cot, gz, pvals):
+        return fn(*v, tau, zeval, *cot, gz, *pvals, *self.fixed)
+
+    def _bounds(self, pvals, nsteps):
+        zin = float(self.zin(*pvals, *self.fixed))
+        zout = float(self.zout(*pvals, *self.fixed))
+        return zin, zout, (zout - zin) / nsteps
+
+    def forward(self, v, pvals, order, nsteps):
+        zin, _, dz = self._bounds(pvals, nsteps)
+        zeval = zin
+        for _ in range(nsteps):
+            for m, c in integrator_steps(order):
+                out = self._call(
+                    self.maps[m][0], v, float(c) * dz, zeval, [0.0] * 6, 0.0, pvals
+                )
+                v, zeval = np.array(out[:6], dtype=float), float(out[6])
+        return v
+
+    def adjoint(self, v, cot, pvals, order, nsteps):
+        """(recovered input, input cotangent, parameter gradients) from the output."""
+        zin, zout, dz = self._bounds(pvals, nsteps)
+        zeval, g_zeval, g_dz = zout, 0.0, 0.0
+        grads = np.zeros(len(self.params))
+        for _ in range(nsteps):
+            for m, c in reversed(integrator_steps(order)):
+                tau = float(c) * dz
+                out = self._call(self.maps[m][0], v, -tau, zeval, cot, g_zeval, pvals)
+                v, zeval = np.array(out[:6], dtype=float), float(out[6])
+                res = np.real_if_close(
+                    self._call(self.maps[m][1], v, tau, zeval, cot, g_zeval, pvals)
+                ).astype(float)
+                cot, g_zeval, g_tau = res[:6], res[6], res[7]
+                grads += res[8:]
+                g_dz += float(c) * g_tau
+        g_zout = g_dz / nsteps
+        g_zin = g_zeval - g_zout
+        grads += g_zin * np.asarray(self.dzin(*pvals, *self.fixed), dtype=float)
+        grads += g_zout * np.asarray(self.dzout(*pvals, *self.fixed), dtype=float)
+        return v, cot, grads
+
+
+def _validate_integrated(el, settings, *, n_trials, eps, seed) -> float:
+    """The max relative error of the adjoint integration with the VJPs of the maps vs.
+    finite differences of the integration, and of the recovered input of the
+    integration (the inverse contract of the maps)."""
+    rng = np.random.default_rng(seed)
+    maps = _IntegratedMaps(el, settings)
+    pvals0 = np.array([_PARAMETERS[name] for name, _ in el.params], dtype=float)
+
+    def relerr(a_, b_):
+        return np.max(np.abs(a_ - b_) / (np.abs(b_) + 1e-9)) if len(b_) else 0.0
+
+    max_err = 0.0
+    for order in el.integration.orders:
+        for nsteps in (1, 3):
+            for _ in range(max(1, n_trials // 4)):
+                v0 = np.array(
+                    [
+                        rng.normal(0, 1e-3 if n in ("x", "y", "t") else 1e-4)
+                        for n in el.integration.entries
+                    ]
+                )
+                gvec = rng.normal(size=6)
+                v1 = maps.forward(v0, pvals0, order, nsteps)
+                v_rec, g_in, g_par = maps.adjoint(v1, gvec, pvals0, order, nsteps)
+                # the inverse contract: the adjoint recovers the input
+                max_err = max(max_err, np.max(np.abs(v_rec - v0)) / 1e-3)
+
+                g_fd = np.zeros(6)
+                for i in range(6):
+                    dv = np.zeros(6)
+                    dv[i] = eps
+                    g_fd[i] = (
+                        gvec
+                        @ (
+                            maps.forward(v0 + dv, pvals0, order, nsteps)
+                            - maps.forward(v0 - dv, pvals0, order, nsteps)
+                        )
+                        / (2 * eps)
+                    )
+                gp_fd = np.zeros(len(pvals0))
+                for ip in range(len(pvals0)):
+                    dp = np.zeros(len(pvals0))
+                    dp[ip] = eps
+                    gp_fd[ip] = (
+                        gvec
+                        @ (
+                            maps.forward(v0, pvals0 + dp, order, nsteps)
+                            - maps.forward(v0, pvals0 - dp, order, nsteps)
+                        )
+                        / (2 * eps)
+                    )
+                max_err = max(max_err, relerr(g_in, g_fd), relerr(g_par, gp_fd))
     return max_err
 
 

@@ -510,6 +510,138 @@ def test_translate_branches_calls_complex():
         on_parameter.forward()
 
 
+# Elements that push with an integrator of Integrators.H: IntegrationTestGPU packs the
+# phase space, integrates with the order of a member, and unpacks it; its maps assign
+# entries of the vector and advance zeval. IntegrationScaledGPU transforms the
+# vector before the integration, which is not supported.
+_INTEGRATION_ELEMENT = r"""
+    struct NAMEGPU
+    {
+        static constexpr std::array<char const *, 2> adjoint_param_names = {"ds", "k"};
+
+        amrex::ParticleReal m_ds = 1;
+        amrex::ParticleReal m_k = 1;
+        int m_int_order = 4;
+        int m_mapsteps = 3;
+        amrex::ParticleReal m_slice_ds = 0;
+
+        int nslice () const { return 1; }
+
+        void compute_constants (RefPart const & refpart)
+        {
+            m_slice_ds = m_ds / nslice();
+        }
+
+        template<typename T_Real, typename T_IdCpu>
+        void operator() (
+            T_Real & AMREX_RESTRICT x, T_Real & AMREX_RESTRICT y,
+            T_Real & AMREX_RESTRICT t, T_Real & AMREX_RESTRICT px,
+            T_Real & AMREX_RESTRICT py, T_Real & AMREX_RESTRICT pt,
+            T_IdCpu const & AMREX_RESTRICT idcpu,
+            RefPart const & AMREX_RESTRICT refpart) const
+        {
+            amrex::ParticleReal const zin = 0_prt;
+            amrex::ParticleReal const zout = m_slice_ds;
+            int const nsteps = m_mapsteps;
+            amrex::SmallVector<T_Real, 6, 1> particle{x, PX, y, py, t, pt};
+            integrators::symp_integrate_particle(
+                particle, zin, zout, nsteps, m_int_order, refpart, *this);
+            x = particle(1);
+            px = particle(2);
+            y = particle(3);
+            py = particle(4);
+            t = particle(5);
+            pt = particle(6);
+        }
+
+        template<typename T_Real>
+        void map1 (amrex::ParticleReal const tau,
+                   amrex::SmallVector<T_Real, 6, 1> & particle,
+                   amrex::ParticleReal & zeval,
+                   RefPart const & AMREX_RESTRICT refpart) const
+        {
+            particle(1) = particle(1) + tau * particle(2);
+            particle(3) += tau * particle(4) * refpart.beta();
+            zeval += tau;
+        }
+
+        template<typename T_Real>
+        void map2 (amrex::ParticleReal const tau,
+                   amrex::SmallVector<T_Real, 6, 1> & particle,
+                   amrex::ParticleReal & zeval,
+                   [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart) const
+        {
+            particle(2) -= tau * m_k * particle(1) * zeval;
+            zeval += 0_prt;
+        }
+    };
+"""
+# Elements that push with an integrator of Integrators.H: IntegrationTestGPU packs the
+# phase space, integrates with the order of a member, and unpacks it; its maps assign
+# entries of the vector and advance zeval. IntegrationScaledGPU transforms the
+# vector before the integration (2 px), which is not supported.
+_INTEGRATION_ELEMENTS = (
+    '#include "elements/All.H"\n\nnamespace impactx::elements\n{\n'
+    "    using namespace amrex::literals;\n"
+    + _INTEGRATION_ELEMENT.replace("NAME", "IntegrationTest").replace("PX", "px")
+    + _INTEGRATION_ELEMENT.replace("NAME", "IntegrationScaled").replace("PX", "2 * px")
+    + "}\n"
+)
+
+
+def test_translate_integration():
+    """operator() with an integrator: the integration is recorded (the vector entries,
+    the bounds and their C++ expressions, the steps and the order), and the maps are
+    translated with the step size and zeval as inputs; a transformation of the vector
+    around the integration is an error."""
+    compile_commands = _compile_commands()
+    cxx_frontend, forward_maps, generate_adjoints, _ = _generator()
+    import sympy as sp
+
+    try:
+        classes = cxx_frontend.parse_elements(
+            compile_commands, generate_adjoints.REPO, source=_INTEGRATION_ELEMENTS
+        )
+    except cxx_frontend.UnsupportedBuild as e:
+        pytest.skip(str(e))
+
+    translator = cxx_frontend.ElementTranslator(
+        classes["IntegrationTest"], "IntegrationTest"
+    )
+    integration = translator.integration()
+    assert integration.call == "symp_integrate_particle"
+    assert integration.entries == ["x", "px", "y", "py", "t", "pt"]
+    assert integration.cxx_zin == "0_prt"
+    assert integration.cxx_zout == "m_slice_ds"
+    assert integration.cxx_nsteps == "m_mapsteps"
+    assert integration.cxx_order == "m_int_order"
+    assert integration.orders == (2, 4, 6)
+    ds, k = translator.params["ds"], translator.params["k"]
+    assert integration.zin == 0
+    assert sp.simplify(integration.zout - ds / forward_maps.NSLICE) == 0
+
+    x, y, t, px, py, pt = forward_maps.PHASE
+    tau, zeval = forward_maps.TAU, forward_maps.ZEVAL
+    beta = translator.bindings  # the reference-particle constant
+    (b,) = [s for s, cxx in beta.items() if cxx == "refpart.beta()"]
+    map1, map2 = integration.maps["map1"], integration.maps["map2"]
+    assert map1["particle"] == [x + tau * px, px, y + tau * py * b, py, t, pt]
+    assert map1["zeval"] == zeval + tau
+    assert map2["particle"] == [x, px - tau * k * x * zeval, y, py, t, pt]
+    assert map2["zeval"] == zeval
+
+    element_map = translator.element_map()
+    assert element_map.integration is integration or element_map.integration
+    with pytest.raises(cxx_frontend.TranslationError):
+        element_map.forward()
+
+    scaled = cxx_frontend.ElementTranslator(
+        classes["IntegrationScaled"], "IntegrationScaled"
+    )
+    with pytest.raises(cxx_frontend.TranslationError, match="phase space"):
+        scaled.integration()
+
+
 # Elements that exercise the translation of amrex::SmallMatrix values: members of
 # matrix type (start index 1 and 0), brace lists (a vector padded with zeros, nested
 # rows of a matrix), products, element access of locals and members, and no
@@ -658,33 +790,101 @@ def _mp_sinc(z):
 
 @functools.lru_cache(maxsize=None)
 def _map_functions(compile_commands, name):
-    """An element's translated map as mpmath functions of (state, params, constants).
+    """An element's translated map as an mpmath function of (state, params, constants).
 
     Returns (parameter slots, the parameters' and the constants' C++ bindings,
-    {coordinate: function}); a matrix parameter has one slot per entry.
+    evaluate(state, args, element) -> {coordinate: value}, the enum names, the number
+    of maps the push of an element evaluates); a matrix parameter has one slot per
+    entry. For an element that pushes with an integrator, evaluate integrates with its
+    translated maps, in the integrator's order and number of steps of the element.
     """
     import sympy as sp
 
     _, forward_maps, _, _ = _generator()
     translator = _translators(compile_commands)[name]
-    fwd = translator.forward(inline=True)
+    integration = translator.integration()
+
+    def inline(e):
+        for _ in range(len(translator.definitions) + 1):
+            e = e.xreplace(translator.definitions)
+        return e
+
+    if integration is None:
+        fwd = translator.forward(inline=True)
+        exprs = list(fwd.values())
+    else:
+        maps = {
+            int(m.removeprefix("map")): [
+                inline(e) for e in [*outputs["particle"], outputs["zeval"]]
+            ]
+            for m, outputs in integration.maps.items()
+        }
+        bounds = [inline(integration.zin), inline(integration.zout)]
+        exprs = [*bounds, *(e for outs in maps.values() for e in outs)]
     params = [sym for _, sym, _ in translator.param_slots]
-    symbols = set().union(*(e.free_symbols for e in fwd.values()))
-    consts = sorted(
-        symbols - set(forward_maps.PHASE) - set(params) - {forward_maps.NSLICE}, key=str
-    )
-    args = [*forward_maps.PHASE, *params, *consts, forward_maps.NSLICE]
+    symbols = set().union(*(e.free_symbols for e in exprs))
+    inputs = {forward_maps.NSLICE, forward_maps.TAU, forward_maps.ZEVAL}
+    consts = sorted(symbols - set(forward_maps.PHASE) - set(params) - inputs, key=str)
+    args = [*params, *consts, forward_maps.NSLICE]
     import mpmath as mp
 
     modules = [
         {"quad_cosc": _mp_cosc, "quad_sinc": _mp_sinc, "Re": mp.re, "Im": mp.im},
         "mpmath",
     ]
-    fns = {k: sp.lambdify(args, e, modules=modules) for k, e in fwd.items()}
+    if integration is None:
+        fns = {
+            k: sp.lambdify([*forward_maps.PHASE, *args], e, modules=modules)
+            for k, e in fwd.items()
+        }
+
+        def evaluate(state, values, element):
+            return {k: f(*state, *values) for k, f in fns.items()}
+
+        def maps_per_push(element):
+            return 1
+
+    else:
+        entries = integration.entry_symbols
+        map_fns = {
+            m: sp.lambdify(
+                [*entries, forward_maps.TAU, forward_maps.ZEVAL, *args],
+                outs,
+                modules=modules,
+            )
+            for m, outs in maps.items()
+        }
+        zin, zout = (sp.lambdify(args, b, modules=modules) for b in bounds)
+        names = ["x", "y", "t", "px", "py", "pt"]
+
+        def evaluate(state, values, element):
+            v = [state[names.index(n)] for n in integration.entries]
+            nsteps = element.mapsteps
+            z0, z1 = zin(*values), zout(*values)
+            dz = (z1 - z0) / nsteps
+            zeval = z0
+            for _ in range(nsteps):
+                for m, c in forward_maps.integrator_steps(element.int_order):
+                    tau = mp.mpf(str(sp.N(c, 40))) * dz
+                    out = map_fns[m](*v, tau, zeval, *values)
+                    v, zeval = list(out[:6]), out[6]
+            return dict(zip(integration.entries, v))
+
+        def maps_per_push(element):
+            steps = forward_maps.integrator_steps(element.int_order)
+            return element.mapsteps * len(steps)
+
     slots = [slot for slot, _, _ in translator.param_slots]
     param_bindings = [cxx for _, _, cxx in translator.param_slots]
     const_bindings = [translator.bindings[c] for c in consts]
-    return slots, param_bindings, const_bindings, fns, translator.enum_names
+    return (
+        slots,
+        param_bindings,
+        const_bindings,
+        evaluate,
+        translator.enum_names,
+        maps_per_push,
+    )
 
 
 def _constant_value(cxx, ref, element, enum_names=None):
@@ -777,6 +977,12 @@ _PARITY_CASES = (
     # (its arcsin is the logarithm of a number near 1), more than 16 eps of the
     # momenta there; the translated map is the same.
     + [("NonlinearLens", {"knll": 2.0e-9, "cnll": 1.0e-3})]
+    # pushes with the integrator of its order: the translated maps, integrated
+    + [
+        ("ExactQuad", {"ds": 0.3, "k": k, "int_order": order, "mapsteps": 3})
+        for k in (2.0, -2.0, 0.0, 1e-5, 40.0)
+        for order in (2, 4, 6)
+    ]
 )
 
 
@@ -816,15 +1022,21 @@ def test_forward_map_parity(name, params, reverse):
     digits (mpmath), the push in the build's particle precision, for a forward and a
     reversed (ds < 0) element. Errors are in units of the precision's eps, relative to
     each coordinate's magnitude; for t relative to ds, since the t update cancels
-    terms of order ds.
+    terms of order ds. An element that pushes with an integrator is compared with the
+    integration of its translated maps.
     """
     compile_commands = _compile_commands()
     _generator()
     import mpmath as mp
 
-    slots, param_bindings, const_bindings, fns, enum_names = _map_functions(
-        compile_commands, name
-    )
+    (
+        slots,
+        param_bindings,
+        const_bindings,
+        evaluate,
+        enum_names,
+        maps_per_push,
+    ) = _map_functions(compile_commands, name)
     element = _make_element(name, params)
     if reverse:
         element.reverse()
@@ -852,13 +1064,19 @@ def test_forward_map_parity(name, params, reverse):
         args = values + consts + [mp.mpf(1)]
         for i in range(len(before[0])):
             state = [mp.mpf(float(c[i])) for c in before]
+            outputs = evaluate(state, args, element)
             for j, k in enumerate(order):
-                expected = fns[k](*state, *args)
+                expected = outputs[k]
                 magnitude = max(abs(expected), abs(state[j]), mp.mpf("1e-300"))
                 if k == "t" and "ds" in slots:
                     magnitude = max(magnitude, abs(values[slots.index("ds")]))
                 error = abs(mp.mpf(float(after[j][i])) - expected)
                 worst[k] = max(worst.get(k, 0.0), float(error / magnitude) / eps)
-    assert max(worst.values()) <= 16, (
+    # 16 eps for one map; an integration composes n maps, each rounding like one map
+    # (on GPU with the fast-math sine and cosine, a few eps each): their errors add up
+    # like a random walk
+    bound = 16 * math.sqrt(maps_per_push(element))
+    assert max(worst.values()) <= bound, (
         f"{name}: C++ push vs translated map, max error in eps per coordinate: {worst}"
+        f" (bound {bound:.0f} eps)"
     )

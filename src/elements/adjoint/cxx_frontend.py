@@ -61,7 +61,17 @@ from pathlib import Path
 
 import clang.cindex as ci
 import sympy as sp
-from forward_maps import FUNCTION_FAMILIES, NSLICE, PHASE, ElementMap, Im, Re
+from forward_maps import (
+    FUNCTION_FAMILIES,
+    NSLICE,
+    PHASE,
+    TAU,
+    ZEVAL,
+    ElementMap,
+    Im,
+    Integration,
+    Re,
+)
 
 K = ci.CursorKind
 
@@ -91,6 +101,15 @@ _IGNORED_CALLS = {"compute_constants"}
 
 # the environment key of the return value of a function body
 _RETURN = "$return"
+
+# the integrators of Integrators.H that an element's operator() can push with: their
+# orders (None: the order is an argument) and the element's maps they call
+_INTEGRATORS = {
+    "symp_integrate_particle": (None, ("map1", "map2")),
+    "symp2_integrate_particle": ((2,), ("map1", "map2")),
+    "symp4_integrate_particle": ((4,), ("map1", "map2")),
+    "symp6_integrate_particle": ((6,), ("map1", "map2")),
+}
 
 
 class TranslationError(RuntimeError):
@@ -190,6 +209,18 @@ def _tokens(c) -> list[str]:
 
 def _text(c) -> str:
     return " ".join(_tokens(c))
+
+
+def _source(c) -> str:
+    """The source text of a cursor on one line: its tokens, separated by a space where
+    the source separates them (also for a source that is not a file on disk)."""
+    text, end = "", None
+    for token in c.get_tokens():
+        if end is not None and token.extent.start.offset != end:
+            text += " "
+        text += token.spelling
+        end = token.extent.end.offset
+    return text
 
 
 def _children(c) -> list:
@@ -407,6 +438,7 @@ class ElementTranslator:
         self.enum_values: dict[sp.Symbol, int] = {}  # enum constant -> its value
         self.discrete: dict[sp.Symbol, list[int]] = {}  # setting -> its values
         self._depth = 0  # of member function calls evaluated in place
+        self._integrated = None  # the integrator call of operator(), while translated
         self._path = []  # the conditions on settings of the enclosing branches
         self.supported = sp.true  # the settings the VJP covers
         self.supported = self._translate_supported()
@@ -677,8 +709,9 @@ class ElementTranslator:
             )
         return MatrixValue(sp.ImmutableMatrix(a.matrix * b.matrix), a.start)
 
-    def _element(self, m: MatrixValue, args, c, env):
-        """The entry m(i) of a vector or m(i, j) of a matrix value."""
+    def _index(self, m: MatrixValue, args, c, env):
+        """The 0-based (row, column) of the entry m(i) of a vector or m(i, j) of a
+        matrix value, or an Unsupported."""
         index = [self.expr(a, env) for a in args]
         rows, cols = m.shape
         if len(index) not in (1, 2) or not all(
@@ -696,7 +729,59 @@ class ElementTranslator:
             return Unsupported(f"{self.name}: one index of a matrix in {_text(c)}")
         if not (0 <= i < rows and 0 <= j < cols):
             return Unsupported(f"{self.name}: index out of range in {_text(c)}")
-        return m.matrix[i, j]
+        return i, j
+
+    def _element(self, m: MatrixValue, args, c, env):
+        """The entry m(i) of a vector or m(i, j) of a matrix value."""
+        index = self._index(m, args, c, env)
+        if isinstance(index, Unsupported):
+            return index
+        return m.matrix[index]
+
+    @staticmethod
+    def _index_arguments(c):
+        """The index arguments of an entry access m(i) or m(i, j): a resolved call
+        has the operator() reference after the object."""
+        return [
+            x
+            for x in _children(c)[1:]
+            if not (
+                _strip(x).kind == K.DECL_REF_EXPR and _strip(x).spelling == "operator()"
+            )
+        ]
+
+    def _assign_entry(self, st, op, lhs, rhs, env, assignable):
+        """An assignment to an entry of a local matrix value, e.g. particle(1) = x."""
+        obj = _strip(_children(lhs)[0]) if _children(lhs) else None
+        name = obj.spelling if obj is not None else None
+        if (
+            obj is None
+            or obj.kind != K.DECL_REF_EXPR
+            or name not in assignable
+            or name not in env
+        ):
+            raise TranslationError(
+                f"{self.name}: unsupported assignment target: {_text(st)}"
+            )
+        m = env[name]
+        if isinstance(m, Unsupported):
+            return  # the reason the matrix could not be translated stays
+        if not isinstance(m, MatrixValue):
+            raise TranslationError(f"{self.name}: not a matrix value: {_text(st)}")
+        index = self._index(m, self._index_arguments(lhs), lhs, env)
+        value = self.expr(rhs, env)
+        if not isinstance(index, Unsupported) and op != "=":
+            value = self._binary(op[0], m.matrix[index], value)
+        for v in (index, value):
+            if isinstance(v, Unsupported):
+                env[name] = v
+                return
+        if not isinstance(value, sp.Basic):
+            env[name] = Unsupported(f"{self.name}: a non-scalar entry in {_text(st)}")
+            return
+        entries = sp.Matrix(m.matrix)
+        entries[index] = value
+        env[name] = MatrixValue(sp.ImmutableMatrix(entries), m.start)
 
     def _element_access(self, c, env):
         """m(i) or m(i, j) of a local or member matrix value m, else None."""
@@ -718,15 +803,7 @@ class ElementTranslator:
             return m  # the reason the matrix could not be translated
         if not isinstance(m, MatrixValue):
             return None
-        # a resolved call has the operator() reference after the object
-        args = [
-            x
-            for x in ch[1:]
-            if not (
-                _strip(x).kind == K.DECL_REF_EXPR and _strip(x).spelling == "operator()"
-            )
-        ]
-        return self._element(m, args, c, env)
+        return self._element(m, self._index_arguments(c), c, env)
 
     def _init_list(self, init, shape, env):
         """A matrix value from a brace list: flat for a vector (missing entries are
@@ -1151,6 +1228,9 @@ class ElementTranslator:
             op = _binary_opcode(st)
             lhs, rhs = _children(st)
             lhs = _strip(lhs)
+            if lhs.kind == K.CALL_EXPR:  # an entry of a matrix value, e.g. v(1) = a
+                self._assign_entry(st, op, lhs, rhs, env, assignable)
+                return
             if lhs.kind not in (K.DECL_REF_EXPR, K.MEMBER_REF_EXPR):
                 raise TranslationError(
                     f"{self.name}: unsupported assignment target: {_text(st)}"
@@ -1168,6 +1248,9 @@ class ElementTranslator:
             env[target] = value
             return
         if k == K.CALL_EXPR and _callee_name(st) in _IGNORED_CALLS:
+            return
+        if k == K.CALL_EXPR and _callee_name(st) in _INTEGRATORS:
+            self._integrate(st, env)
             return
         if k == K.CALL_EXPR and self._own_method(st) is not None:
             self.expr(st, env)  # its effect: on its output arguments
@@ -1259,7 +1342,204 @@ class ElementTranslator:
             return "identity"
         return None
 
+    # -- the integration ----------------------------------------------------
+
+    def _integrate(self, st, env):
+        """A call of an integrator of Integrators.H: records the integration. The
+        integrated vector holds opaque values afterwards (the result of the
+        integration), which operator() may only unpack."""
+        name = _callee_name(st)
+        orders, maps = _INTEGRATORS[name]
+        args = _children(st)[1:]
+        if len(args) != (7 if orders is None else 6):
+            raise TranslationError(f"{self.name}: unexpected arguments: {_text(st)}")
+        vector = _strip(args[0])
+        packed = env.get(vector.spelling) if vector.kind == K.DECL_REF_EXPR else None
+        if not isinstance(packed, MatrixValue) or packed.shape != (6, 1):
+            raise TranslationError(
+                f"{self.name}: the integrator must advance a local 6-vector: {_text(st)}"
+            )
+        if self._integrated is not None:
+            raise TranslationError(f"{self.name}: operator() integrates twice")
+        outputs = [sp.Symbol(f"integrated_{i}", real=True) for i in range(6)]
+        self._integrated = {
+            "call": name,
+            "packed": packed,
+            "zin": _value(self.expr(args[1], env)),
+            "zout": _value(self.expr(args[2], env)),
+            "cxx_zin": self._argument_source(args[1]),
+            "cxx_zout": self._argument_source(args[2]),
+            "cxx_nsteps": self._argument_source(args[3]),
+            "cxx_order": (
+                self._argument_source(args[4]) if orders is None else str(orders[0])
+            ),
+            "orders": orders or (2, 4, 6),
+            "maps": maps,
+            "outputs": outputs,
+        }
+        env[vector.spelling] = MatrixValue(
+            sp.ImmutableMatrix(6, 1, outputs), packed.start
+        )
+
+    def _argument_source(self, a) -> str:
+        """The C++ expression of an argument of the integrator call that the generated
+        VJP can evaluate in the same way: a literal or a member, also through a local
+        of operator() that is initialized with one."""
+        a = _strip(a)
+        if a.kind == K.DECL_REF_EXPR and a.referenced is not None:
+            if a.referenced.kind == K.VAR_DECL:
+                init = _initializer(a.referenced)
+                if init is None:
+                    raise TranslationError(
+                        f"{self.name}: no initializer of {a.spelling} for the integrator"
+                    )
+                a = _strip(init)
+        allowed = self.members | {"nslice", "this"}
+        unknown = [t for t in _tokens(a) if t.isidentifier() and t not in allowed]
+        if unknown:
+            raise TranslationError(
+                f"{self.name}: an integrator argument must be a literal or computed from "
+                f"members, found {unknown} in '{_text(a)}'"
+            )
+        return _source(a)
+
+    def sub_map(self, name: str, entries: list[sp.Symbol], start: int = 1) -> dict:
+        """The map ``name`` (e.g. map1) of the element's integrator: its outputs
+        {"particle": 6 expressions, "zeval": expression} of the inputs, the vector
+        with the given entries, TAU and ZEVAL."""
+        params, body = self._method(name, 4)
+        names = [x.spelling for x in params]
+        env = {
+            names[0]: TAU,
+            names[1]: MatrixValue(sp.ImmutableMatrix(6, 1, entries), start),
+            names[2]: ZEVAL,
+            names[3]: Unsupported(f"{self.name}: refpart used as a value"),
+        }
+        self._run(body, env, {names[1], names[2]})
+        out = env[names[1]]
+        if isinstance(out, Unsupported):
+            raise TranslationError(out.reason)
+        return {
+            "particle": [_value(out.matrix[i, 0]) for i in range(6)],
+            "zeval": _value(env[names[2]]),
+        }
+
+    def integration(self) -> Integration | None:
+        """The Integration of an element whose operator() pushes with an integrator of
+        Integrators.H; None for an element that does not."""
+        params, body = self._method("operator()", 8)
+        if not any(
+            x.kind == K.CALL_EXPR and _callee_name(x) in _INTEGRATORS
+            for x in body.walk_preorder()
+        ):
+            return None
+        names = [p.spelling for p in params]
+        if names[:6] != PHASE_NAMES or names[7] != "refpart":
+            raise TranslationError(f"{self.name}: operator() arguments {names}")
+        env = dict(zip(PHASE_NAMES, PHASE))
+        env["refpart"] = Unsupported(f"{self.name}: refpart used as a value")
+        env["idcpu"] = Unsupported(f"{self.name}: the map depends on idcpu")
+        self._integrated = None
+        try:
+            self._run(body, env, set(PHASE_NAMES))
+            call = self._integrated
+        finally:
+            self._integrated = None
+        if call is None:
+            raise TranslationError(f"{self.name}: the integrator call is not reached")
+        # the integrated vector holds the phase space, and operator() unpacks it: no
+        # transformation before or after the integration (not yet supported)
+        packed = [call["packed"].matrix[i, 0] for i in range(6)]
+        if sorted(packed, key=str) != sorted(PHASE, key=str):
+            raise TranslationError(
+                f"{self.name}: the integrated vector must hold the phase space, "
+                f"found {packed}"
+            )
+        for n, sym in zip(PHASE_NAMES, PHASE):
+            if _value(env[n]) != call["outputs"][packed.index(sym)]:
+                raise TranslationError(
+                    f"{self.name}: operator() must assign {n} the integrated {n}, "
+                    f"found {env[n]}"
+                )
+        integration = Integration(
+            call=call["call"],
+            entries=[s.name for s in packed],
+            zin=call["zin"],
+            zout=call["zout"],
+            cxx_zin=call["cxx_zin"],
+            cxx_zout=call["cxx_zout"],
+            cxx_nsteps=call["cxx_nsteps"],
+            cxx_order=call["cxx_order"],
+            orders=tuple(call["orders"]),
+        )
+        for m in call["maps"]:
+            integration.maps[m] = self.sub_map(m, packed, call["packed"].start)
+        return integration
+
+    def _integrated_element_map(self, integration: Integration) -> ElementMap:
+        """The ElementMap of an element that pushes with an integrator."""
+        exprs = [integration.zin, integration.zout]
+        for outputs in integration.maps.values():
+            exprs += [*outputs["particle"], outputs["zeval"]]
+        symbols = set().union(*(e.free_symbols for e in exprs))
+        bindings = {sym.name: cxx for _, sym, cxx in self.param_slots}
+        consts = sorted((s for s in symbols if s in self.bindings), key=str)
+        for s in consts:
+            bindings[s.name] = self.bindings[s]
+        bindings["nslice"] = "nslice()"
+        uses_family = any(
+            e.atoms(*family.members) for e in exprs for family in FUNCTION_FAMILIES
+        )
+        settings = [s for s in consts if s in self.discrete]
+        cases = []
+        for case in self._cases(settings):
+            values = {s.name: int(v) for s, v in case.items() if s in settings}
+            if values not in cases:
+                cases.append(values)
+
+        # the definitions of the cached members the maps read, and of those these read
+        definitions = {}
+        todo = [s for s in symbols if s in self.definitions]
+        while todo:
+            sym = todo.pop()
+            if sym not in definitions:
+                definitions[sym] = self.definitions[sym]
+                todo += [
+                    s for s in definitions[sym].free_symbols if s in self.definitions
+                ]
+        for sym in definitions:
+            if sym in self.bindings and sym not in consts:
+                consts.append(sym)
+                bindings[sym.name] = self.bindings[sym]
+
+        def no_forward():
+            raise TranslationError(
+                f"{self.name}: integrates with a runtime number of steps; "
+                "its map is the integration of its maps (ElementMap.integration)"
+            )
+
+        maps = ", ".join(f"{m}()" for m in integration.maps)
+        return ElementMap(
+            name=self.name,
+            params=[(slot, sym) for slot, sym, _ in self.param_slots],
+            const_syms=consts,
+            cxx_bindings=bindings,
+            forward=no_forward,
+            spin=None,
+            extra_includes=["mixin/quad_functions.H"] if uses_family else [],
+            definitions=definitions,
+            source=(
+                f"src/elements/{self.name}.H compute_constants() + operator() + {maps}"
+            ),
+            settings_cases=cases or [{}],
+            complex_values=any(e.has(sp.I, Re, Im) for e in exprs),
+            integration=integration,
+        )
+
     def element_map(self) -> ElementMap:
+        integration = self.integration()
+        if integration is not None:
+            return self._integrated_element_map(integration)
         fwd = self.forward()
         symbols = set().union(*(e.free_symbols for e in fwd.values()))
         bindings = {sym.name: cxx for _, sym, cxx in self.param_slots}

@@ -317,7 +317,9 @@ namespace adjoint_detail
      * Back-tracking with gradients, fused into one pass over the particle data. Per
      * particle, it
      *   1. recovers the slice INPUT primal with the element's own inverse push: the
-     *      ordinary particle push of the reversed element (no tape), and
+     *      ordinary particle push of the reversed element (no tape); an element that
+     *      pushes with an integrator recovers it in its VJP instead
+     *      (@see elements::mixin::adjoint_recovers_primal_v), and
      *   2. applies the VJP of the forward element at that input primal: it overwrites
      *      the cotangents with J^T g and returns the parameter-gradient contributions
      *      (compute). As a ParallelFor functor, it stores them into this tile's segment
@@ -394,8 +396,11 @@ namespace adjoint_detail
 
             using RealType = std::decay_t<decltype(x)>;
 
-            // 1. slice OUTPUT -> INPUT primal: the reversed element's own push (M^-1)
-            m_inverse(x, y, t, px, py, pt, idcpu, m_ref_entrance);
+            // 1. slice OUTPUT -> INPUT primal: the reversed element's own push (M^-1);
+            //    an element that pushes with an integrator recovers it in its VJP (2.)
+            if constexpr (!elements::mixin::adjoint_recovers_primal_v<T_Pusher>) {
+                m_inverse(x, y, t, px, py, pt, idcpu, m_ref_entrance);
+            }
 
             // 2. J^T of the forward element at the INPUT primal, and parameter gradients
             amrex::GpuArray<RealType, n_param> grad_local;

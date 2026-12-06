@@ -46,6 +46,8 @@ from forward_maps import (
     FUNCTION_FAMILIES,
     NSLICE,
     PHASE,
+    TAU,
+    ZEVAL,
     ElementMap,
     Im,
     Re,
@@ -126,15 +128,22 @@ def _share_square_roots(exprs: list[sp.Expr]) -> list[sp.Expr]:
     return [rewrite(e) for e in exprs]
 
 
-def _emit_cse_block(pairs, printer, counter, indent="    ", real_type="T_Real"):
+def _emit_cse_block(
+    pairs, printer, counter, indent="    ", real_type="T_Real", varying=None
+):
     """CSE a list of (lhs, expr) and return C++ lines (temps + assignments).
 
     ``lhs`` is either a target string (e.g. "x", "gpx = ", "grad_ds += ") with the
     operator already attached, paired with the rhs expr.
+
+    ``varying``: the symbols that differ per particle. If given, a temporary that
+    depends on none of them is a scalar (amrex::ParticleReal), the others real_type
+    (e.g. a SIMD register).
     """
     exprs = _share_square_roots([e for _, e in pairs])
     repl, reduced = sp.cse(exprs, symbols=counter, optimizations="basic", order="none")
     lines = []
+    varying = None if varying is None else set(varying)
     for sym, sub in repl:
         # a condition (e.g. on an enum setting) is a bool
         condition = (
@@ -143,52 +152,79 @@ def _emit_cse_block(pairs, printer, counter, indent="    ", real_type="T_Real"):
             sp.logic.boolalg.BooleanAtom,
         )
         kind = "bool" if isinstance(sub, condition) else real_type
+        if varying is not None and kind == real_type:
+            if sub.free_symbols & varying:
+                varying.add(sym)
+            else:
+                kind = "amrex::ParticleReal"
         lines.append(f"{indent}{kind} const {sym} = {printer.doprint(sub)};")
     for (lhs, _), e in zip(pairs, reduced):
         lines.append(f"{indent}{lhs}{printer.doprint(e)};")
     return lines
 
 
-def _emit_block(pairs, printer, counter, indent, real_type, families=FUNCTION_FAMILIES):
+def _emit_block(
+    pairs,
+    printer,
+    counter,
+    indent,
+    real_type,
+    families=FUNCTION_FAMILIES,
+    varying=None,
+):
     """Emit a CSE block, evaluating each function family once per distinct argument.
 
     All member applications with one argument (e.g. C(z), S(z), dS(z)) become the fields
     of one call of the family's C++ helper. The arguments are emitted first (their own
     CSE block), then the helper calls, then the expressions using their fields.
+
+    ``varying``: see _emit_cse_block; a helper call of a scalar argument is scalar too.
     """
     members = {f: family for family in families for f in family.members}
     apps = set()
     for _, e in pairs:
         apps |= e.atoms(*members) if members else set()
     if not apps:
-        return _emit_cse_block(pairs, printer, counter, indent, real_type)
+        return _emit_cse_block(
+            pairs, printer, counter, indent, real_type, varying=varying
+        )
 
     # one fused evaluation per (family, argument), in a deterministic order
     keys = sorted(
         {(families.index(members[type(app)]), app.args[0]) for app in apps},
         key=lambda k: (k[0], sp.default_sort_key(k[1])),
     )
+
+    def arg_type(arg):
+        if varying is not None and not (arg.free_symbols & set(varying)):
+            return "amrex::ParticleReal"
+        return real_type
+
     arg_pairs = [
-        (f"{real_type} const fz_{n} = ", arg) for n, (_, arg) in enumerate(keys)
+        (f"{arg_type(arg)} const fz_{n} = ", arg) for n, (_, arg) in enumerate(keys)
     ]
-    lines = _emit_cse_block(arg_pairs, printer, counter, indent, real_type)
+    lines = _emit_cse_block(
+        arg_pairs, printer, counter, indent, real_type, varying=varying
+    )
     subs = {}
+    scalar_fields = set()
     for n, (fi, arg) in enumerate(keys):
         family = families[fi]
         lines.append(f"{indent}auto const f_{n} = {family.cxx}(fz_{n});")
         for f, field in family.members.items():
             subs[f(arg)] = sp.Symbol(f"f_{n}.{field}", real=True)
+            if arg_type(arg) != real_type:
+                scalar_fields.add(subs[f(arg)])
     fused = [(lhs, e.xreplace(subs)) for lhs, e in pairs]
-    return lines + _emit_cse_block(fused, printer, counter, indent, real_type)
+    if varying is not None:
+        varying = set(varying) | ({s for s in subs.values()} - scalar_fields)
+    return lines + _emit_cse_block(
+        fused, printer, counter, indent, real_type, varying=varying
+    )
 
 
 # symbols that differ per particle: the input phase space and the output cotangents
 _PARTICLE_SYMBOLS = frozenset(PHASE) | frozenset(G_OUT)
-
-
-def _is_uniform(expr: sp.Expr) -> bool:
-    """Is this expression the same for every particle of an element slice?"""
-    return not (expr.free_symbols & _PARTICLE_SYMBOLS)
 
 
 def _is_complex(expr) -> bool:
@@ -198,11 +234,6 @@ def _is_complex(expr) -> bool:
     if expr is sp.I:
         return True
     return any(_is_complex(a) for a in expr.args)
-
-
-def _hoistable(expr: sp.Expr) -> bool:
-    """Can this expression be a per-slice constant (uniform and real)?"""
-    return _is_uniform(expr) and not _is_complex(expr)
 
 
 class _Hoister:
@@ -217,10 +248,20 @@ class _Hoister:
     Maximal uniform subtrees are hoisted; for products and sums, the uniform factors
     and terms are grouped into one constant (e.g. k*s**2 of k*s**2*x). The constants
     are real: uniform complex values stay in the per-particle code.
+
+    ``varying``: the symbols that are not uniform over a slice; by default the phase
+    space and the cotangents. The maps of an integrator also vary with their step
+    size and the independent variable.
     """
 
-    def __init__(self):
+    def __init__(self, varying=_PARTICLE_SYMBOLS):
         self.constants = {}  # uniform expr -> constant symbol, in creation order
+        #: the symbols that are not uniform over a slice
+        self.varying = frozenset(varying)
+
+    def _hoistable(self, expr: sp.Expr) -> bool:
+        """Can this expression be a per-slice constant (uniform and real)?"""
+        return not (expr.free_symbols & self.varying) and not _is_complex(expr)
 
     def _constant(self, expr: sp.Expr) -> sp.Expr:
         if expr.is_Atom:
@@ -230,13 +271,13 @@ class _Hoister:
         return self.constants[expr]
 
     def __call__(self, expr: sp.Expr) -> sp.Expr:
-        if _hoistable(expr):
+        if self._hoistable(expr):
             return self._constant(expr)
         if expr.is_Atom:
             return expr  # a per-particle symbol or the imaginary unit
         if isinstance(expr, (sp.Add, sp.Mul)):
-            uniform = [a for a in expr.args if _hoistable(a)]
-            varying = [self(a) for a in expr.args if not _hoistable(a)]
+            uniform = [a for a in expr.args if self._hoistable(a)]
+            varying = [self(a) for a in expr.args if not self._hoistable(a)]
             if uniform:
                 varying.append(self._constant(expr.func(*uniform)))
             return expr.func(*varying)
@@ -328,14 +369,10 @@ def _signature(
     )
 
 
-def generate_header(el: ElementMap) -> str:
-    printer = CxxPrinter(complex_values=el.complex_values)
-    counter = sp.numbered_symbols("cse_")
-    cg_pairs, used_phase, constants = _build(el)
-    # temporaries: complex or real, as C++ deduces it for an element with complex values
-    temp_type = "auto" if el.complex_values else "T_Real"
+def _header_begin(el: ElementMap, printer, constants, includes) -> list[str]:
+    """The generated header up to and with adjoint_constants: the per-slice constants
+    of the VJP."""
     const_temp_type = "auto" if el.complex_values else "amrex::ParticleReal"
-
     out = []
     out.append(
         "/* THIS FILE IS AUTO-GENERATED by src/elements/adjoint/generate_adjoints.py"
@@ -363,9 +400,9 @@ def generate_header(el: ElementMap) -> str:
     out.append("")
     out.append("#ifdef ImpactX_ADJOINT")
     out.append("")
-    for inc in el.extra_includes:
+    for inc in includes:
         out.append(f'#include "{inc}"')
-    if el.extra_includes:
+    if includes:
         out.append("")
     # the per-slice constants: one member per hoisted element-uniform expression
     out.append("namespace impactx::elements::mixin")
@@ -430,6 +467,39 @@ def generate_header(el: ElementMap) -> str:
     out.append("        return adjc;")
     out.append("    }")
     out.append("")
+    return out
+
+
+def _header_end(el: ElementMap) -> list[str]:
+    """The end of the generated header."""
+    out = []
+    out.append("")
+    out.append("} // namespace impactx::elements")
+    out.append("")
+    out.append("// declare the per-element push_all_adjoint<> instantiation")
+    out.append(
+        f"// (defined once in {el.name}.cpp via IMPACTX_PUSH_ADJOINT_INSTANTIATE)"
+    )
+    out.append(
+        f"IMPACTX_PUSH_ADJOINT_EXTERN_TEMPLATE(impactx::elements::{el.gpu_class})"
+    )
+    out.append("")
+    out.append("#endif // ImpactX_ADJOINT")
+    out.append(f"#endif // IMPACTX_{el.name.upper()}_ADJOINT_H")
+    out.append("")
+    return out
+
+
+def generate_header(el: ElementMap) -> str:
+    if el.integration is not None:
+        return _generate_integrated_header(el)
+    printer = CxxPrinter(complex_values=el.complex_values)
+    counter = sp.numbered_symbols("cse_")
+    cg_pairs, used_phase, constants = _build(el)
+    # temporaries: complex or real, as C++ deduces it for an element with complex values
+    temp_type = "auto" if el.complex_values else "T_Real"
+
+    out = _header_begin(el, printer, constants, el.extra_includes)
     out.append("    /** Per-particle VJP of " + el.name + ".")
     out.append("     *")
     out.append(
@@ -504,20 +574,213 @@ def generate_header(el: ElementMap) -> str:
         out.append(f"            {grad_args}adjc, idcpu, refpart);")
         out.append("    }")
 
-    out.append("")
-    out.append("} // namespace impactx::elements")
-    out.append("")
-    out.append("// declare the per-element push_all_adjoint<> instantiation")
-    out.append(
-        f"// (defined once in {el.name}.cpp via IMPACTX_PUSH_ADJOINT_INSTANTIATE)"
+    out += _header_end(el)
+    return "\n".join(out)
+
+
+# the cotangents of the maps of an integrator besides the phase space: of zeval after a
+# map, and of the bounds of the integration
+GZ_OUT = sp.Symbol("gzeval_out", real=True)
+G_ZIN, G_ZOUT = sp.symbols("g_zin g_zout", real=True)
+
+
+def _build_integrated(el: ElementMap):
+    """The VJPs of the maps of an element that pushes with an integrator, and the
+    parameter gradients through the bounds of its integration.
+
+    Returns ({map name: pairs}, bound pairs, constants, varying, cotangent symbols).
+    The VJP of a map is evaluated at its INPUT, which the adjoint integrator
+    (IntegratorsAdjoint.H) recovers with the inverse of the map.
+    """
+    integ = el.integration
+    entries = integ.entry_symbols
+    # cot(i) holds the cotangent of the vector entry i, e.g. gpx_out for px
+    g_entries = [G_OUT[PHASE_NAMES.index(n)] for n in integ.entries]
+    per_particle = frozenset(entries) | frozenset(g_entries) | {GZ_OUT, G_ZIN, G_ZOUT}
+    # not uniform over a slice: the particles, and the step size and position of a map
+    hoist = _Hoister(per_particle | {TAU, ZEVAL})
+
+    maps = {}
+    for name, outputs in integ.maps.items():
+        outs = [*outputs["particle"], outputs["zeval"]]
+        cots = [*g_entries, GZ_OUT]
+
+        def vjp(var, outs=outs, cots=cots):
+            return _cxx_subs(sum(c * sp.diff(o, var) for c, o in zip(cots, outs)), el)
+
+        pairs = []
+        for i, sym in enumerate(entries):
+            e = vjp(sym)
+            if e != g_entries[i]:  # unchanged: cot(i) already holds it
+                pairs.append((f"cot({i + 1}) = ", e))
+        e = vjp(ZEVAL)
+        if e != GZ_OUT:
+            pairs.append(("g_zeval = ", e))
+        e = vjp(TAU)
+        if e != 0:
+            pairs.append(("g_tau += ", e))
+        for idx, (_, p) in enumerate(el.params):
+            e = vjp(p)
+            if e != 0:
+                pairs.append((f"grad_params[{idx}] += ", e))
+        maps[name] = [(lhs, hoist(e)) for lhs, e in pairs]
+
+    bounds = []
+    for idx, (_, p) in enumerate(el.params):
+        e = _cxx_subs(
+            G_ZIN * sp.diff(integ.zin, p) + G_ZOUT * sp.diff(integ.zout, p), el
+        )
+        if e != 0:
+            bounds.append((f"grad_params[{idx}] += ", hoist(e)))
+    return maps, bounds, hoist.constants, per_particle, g_entries
+
+
+def _maybe_unused(used: bool) -> str:
+    return "" if used else "[[maybe_unused]] "
+
+
+def _map_adjoint(el, name, pairs, printer, varying, g_entries) -> list[str]:
+    """The definition of the VJP mapK_adjoint of the map mapK of an integrator."""
+    entries = el.integration.entry_symbols
+    read = set().union(*(e.free_symbols for _, e in pairs)) if pairs else set()
+    sets_cot = any(lhs.startswith("cot(") for lhs, _ in pairs)
+    reads_cot = any(g in read for g in g_entries)
+    sets_gz = any(lhs.startswith("g_zeval") for lhs, _ in pairs)
+    sets_tau = any(lhs.startswith("g_tau") for lhs, _ in pairs)
+    writes_grads = any(lhs.startswith("grad_params") for lhs, _ in pairs)
+    lines = _emit_block(
+        pairs,
+        printer,
+        sp.numbered_symbols("cse_"),
+        "        ",
+        "T_Real",
+        varying=varying,
     )
+    adjc_type = f"mixin::AdjointConstants<{el.gpu_class}>"
+    args = [
+        f"{_maybe_unused(TAU in read)}amrex::ParticleReal const tau",
+        f"{_maybe_unused(any(s in read for s in entries))}"
+        "amrex::SmallVector<T_Real, 6, 1> const & AMREX_RESTRICT particle",
+        f"{_maybe_unused(ZEVAL in read)}amrex::ParticleReal const zeval",
+        f"{_maybe_unused(sets_cot or reads_cot)}"
+        "amrex::SmallVector<T_Real, 6, 1> & AMREX_RESTRICT cot",
+        f"{_maybe_unused(sets_gz or GZ_OUT in read)}T_Real & AMREX_RESTRICT g_zeval",
+        f"{_maybe_unused(sets_tau)}T_Real & AMREX_RESTRICT g_tau",
+        f"{_maybe_unused(writes_grads)}T_Real * AMREX_RESTRICT grad_params",
+        f"[[maybe_unused]] {adjc_type} const & AMREX_RESTRICT adjc",
+        "[[maybe_unused]] RefPart const & AMREX_RESTRICT refpart",
+    ]
+    out = [
+        f"    /** The VJP of {name}, at its input (see IntegratorsAdjoint.H).",
+        "     *",
+        "     * @c cot and @c g_zeval enter as the cotangents of the output of the map and",
+        "     * leave as those of its input; @c g_tau and the parameter gradients",
+        "     * accumulate (+=).",
+        "     */",
+        "    template<typename T_Real>",
+        "    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE",
+        f"    void {el.gpu_class}::{name}_adjoint (",
+        "        " + ",\n        ".join(args),
+        "    ) const",
+        "    {",
+        "        using namespace amrex::literals; // for _prt",
+        "        using namespace std; // unqualified math for SIMD ADL",
+        "",
+        "        // the input of the map, and the cotangents of its output",
+    ]
+    for i, sym in enumerate(entries):
+        if sym in read:
+            out.append(f"        T_Real const {sym} = particle({i + 1});")
+    for i, g in enumerate(g_entries):
+        if g in read:
+            out.append(f"        T_Real const {g} = cot({i + 1});")
+    if GZ_OUT in read:
+        out.append(f"        T_Real const {GZ_OUT} = g_zeval;")
+    out.append("")
     out.append(
-        f"IMPACTX_PUSH_ADJOINT_EXTERN_TEMPLATE(impactx::elements::{el.gpu_class})"
+        "        // the cotangents of its input, of tau, and parameter gradients (+=)"
     )
-    out.append("")
-    out.append("#endif // ImpactX_ADJOINT")
-    out.append(f"#endif // IMPACTX_{el.name.upper()}_ADJOINT_H")
-    out.append("")
+    out += lines
+    out.append("    }")
+    return out
+
+
+def _integrated_phasespace_adjoint(el, bounds, printer, varying) -> list[str]:
+    """The phase-space VJP of an element that pushes with an integrator: the adjoint
+    integrator, which also recovers the input of the integration."""
+    integ = el.integration
+    read = set().union(*(e.free_symbols for _, e in bounds)) if bounds else set()
+    names = integ.entries
+    g_names = [COT_NAMES[PHASE_NAMES.index(n)] for n in names]
+    bound_lines = _emit_block(
+        bounds,
+        printer,
+        sp.numbered_symbols("cse_"),
+        "        ",
+        "T_Real",
+        varying=varying,
+    )
+    order = [] if integ.call != "symp_integrate_particle" else [integ.cxx_order]
+    call_args = [integ.cxx_zin, integ.cxx_zout, integ.cxx_nsteps, *order]
+    phase = ",\n        ".join(f"T_Real & AMREX_RESTRICT {n}" for n in PHASE_NAMES)
+    cots = ",\n        ".join(f"T_Real & AMREX_RESTRICT {n}" for n in COT_NAMES)
+    out = [
+        f"    /** Per-particle VJP of {el.name}.",
+        "     *",
+        "     * The phase-space args enter as the element OUTPUT primal and leave as its",
+        "     * INPUT primal, which the adjoint integrator recovers with the inverse maps",
+        "     * (no tape); the g* cotangents enter as the OUTPUT adjoint and leave as the",
+        "     * INPUT adjoint (J^T g); grad_params accumulate the per-particle parameter",
+        "     * gradients (+=).",
+        "     */",
+        "    template<typename T_Real, typename T_IdCpu>",
+        "    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE",
+        f"    void {el.gpu_class}::phasespace_adjoint (",
+        f"        {phase},",
+        f"        {cots},",
+        "        T_Real * AMREX_RESTRICT grad_params,",
+        f"        mixin::AdjointConstants<{el.gpu_class}> const & AMREX_RESTRICT adjc,",
+        "        [[maybe_unused]] T_IdCpu const & AMREX_RESTRICT idcpu,",
+        "        RefPart const & AMREX_RESTRICT refpart",
+        "    ) const",
+        "    {",
+        "        using namespace amrex::literals; // for _prt",
+        "        using namespace std; // unqualified math for SIMD ADL",
+        "",
+        "        // the integration of operator(), backward",
+        f"        amrex::SmallVector<T_Real, 6, 1> particle{{{', '.join(names)}}};",
+        f"        amrex::SmallVector<T_Real, 6, 1> cot{{{', '.join(g_names)}}};",
+        f"        {_maybe_unused(G_ZIN in read)}T_Real g_zin = T_Real(0.0_prt);",
+        f"        {_maybe_unused(G_ZOUT in read)}T_Real g_zout = T_Real(0.0_prt);",
+        f"        integrators::{integ.call}_adjoint(",
+        "            particle, cot, g_zin, g_zout, grad_params,",
+        f"            {', '.join(call_args)}, refpart, *this, adjc);",
+    ]
+    for i, (n, g) in enumerate(zip(names, g_names)):
+        out.append(f"        {n} = particle({i + 1});")
+    for i, g in enumerate(g_names):
+        out.append(f"        {g} = cot({i + 1});")
+    if bound_lines:
+        out.append("")
+        out.append(
+            "        // parameter gradients through the bounds of the integration (+=)"
+        )
+        out += bound_lines
+    out.append("    }")
+    return out
+
+
+def _generate_integrated_header(el: ElementMap) -> str:
+    """The generated header of an element that pushes with an integrator."""
+    printer = CxxPrinter(complex_values=el.complex_values)
+    maps, bounds, constants, varying, g_entries = _build_integrated(el)
+    includes = ["particles/integrators/IntegratorsAdjoint.H", *el.extra_includes]
+    out = _header_begin(el, printer, constants, includes)
+    for name, pairs in maps.items():
+        out += _map_adjoint(el, name, pairs, printer, varying, g_entries)
+        out.append("")
+    out += _integrated_phasespace_adjoint(el, bounds, printer, varying)
+    out += _header_end(el)
     return "\n".join(out)
 
 

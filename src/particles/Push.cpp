@@ -164,17 +164,24 @@ namespace
 
     void validate_adjoint_lattice (Lattice const & lattice)
     {
+        // a line of an error message: the position, type and name of an element
+        auto describe = [&lattice] (std::size_t i)
+        {
+            std::string line = "\n  element " + std::to_string(i) + ": "
+                               + elements::type(lattice[i]);
+            if (elements::has_name(lattice[i])) {
+                line += " '" + elements::name(lattice[i]) + "'";
+            }
+            return line;
+        };
+
         std::string unsupported;
         for (std::size_t i = 0; i < lattice.size(); ++i)
         {
             auto const & element_variant = lattice[i];
             if (!has_adjoint(element_variant) && !is_adjoint_identity(element_variant))
             {
-                unsupported += "\n  element " + std::to_string(i) + ": "
-                               + elements::type(element_variant);
-                if (elements::has_name(element_variant)) {
-                    unsupported += " '" + elements::name(element_variant) + "'";
-                }
+                unsupported += describe(i);
             }
         }
 
@@ -203,12 +210,7 @@ namespace
                 lattice[i]);
             if (!requirement.empty())
             {
-                not_covered += "\n  element " + std::to_string(i) + ": "
-                               + elements::type(lattice[i]);
-                if (elements::has_name(lattice[i])) {
-                    not_covered += " '" + elements::name(lattice[i]) + "'";
-                }
-                not_covered += ": needs " + requirement;
+                not_covered += describe(i) + ": needs " + requirement;
             }
         }
         if (!not_covered.empty())
@@ -216,6 +218,32 @@ namespace
             throw std::runtime_error(
                 "Differentiable tracking: the VJP of the following lattice elements does "
                 "not cover their settings:" + not_covered);
+        }
+
+        // the VJPs do not cover element misalignment (dx, dy, rotation) yet
+        std::string misaligned;
+        for (std::size_t i = 0; i < lattice.size(); ++i)
+        {
+            bool const is_misaligned = elements::visit(
+                [](auto const & element)
+                {
+                    if constexpr (elements::mixin::has_alignment_v<decltype(element)>) {
+                        return element.misaligned();
+                    } else {
+                        return false;
+                    }
+                },
+                lattice[i]);
+            if (is_misaligned)
+            {
+                misaligned += describe(i);
+            }
+        }
+        if (!misaligned.empty())
+        {
+            throw std::runtime_error(
+                "Differentiable tracking: the VJP of the following lattice elements does "
+                "not cover their misalignment (dx, dy, rotation) yet:" + misaligned);
         }
 
         // the backward pass inverts each element with reverse(), which for a LinearMap

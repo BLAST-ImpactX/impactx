@@ -769,6 +769,41 @@ def test_linearmap_not_symplectic_raises():
         sim.finalize()
 
 
+@pytest.mark.parametrize(
+    "misalignment",
+    [{"dx": 1e-4}, {"dy": -1e-4}, {"rotation": 0.5}],
+    ids=["dx", "dy", "rotation"],
+)
+def test_misaligned_element_rejected(misalignment):
+    """The VJPs do not cover element misalignment yet: a misaligned element is
+    rejected before tracking (track) and before the backward pass
+    (track_particles_adjoint), with the beam and lattice unchanged."""
+    from impactx import autograd as ixad
+
+    lattice = [
+        elements.Drift(ds=0.5, nslice=1, name="d"),
+        elements.Quad(ds=0.25, k=2.0, nslice=1, name="q", **misalignment),
+    ]
+    sim = _make_sim(lattice)
+    try:
+        state = ixad.beam_state(sim, requires_grad=True)
+        with pytest.raises(
+            RuntimeError, match=r"misalignment.*\n.*element 1: Quad 'q'"
+        ):
+            ixad.track(sim, *state)
+
+        sim.track_particles()  # the forward push covers misalignment
+        final = [_np(s).copy() for s in ixad.beam_state(sim)]
+        impactx_pybind.add_cotangent_components(sim, False)
+        with pytest.raises(RuntimeError, match="misalignment"):
+            impactx_pybind.track_particles_adjoint(sim)
+        for a, b in zip(ixad.beam_state(sim), final):
+            np.testing.assert_array_equal(_np(a), b)
+        assert sim.lattice[1].ds == 0.25 and sim.lattice[1].k == 2.0  # not reversed
+    finally:
+        sim.finalize()
+
+
 def test_linearmap_R_gradients_match_torch():
     """The gradients w.r.t. the transport map R and the state equal those of the same
     map written in PyTorch: (x, px, y, py, t, pt)_out = R (x, px, y, py, t, pt)_in."""

@@ -27,8 +27,8 @@ namespace impactx::elements::mixin
     struct AdjointConstants<ChrDriftGPU>
     {
         amrex::ParticleReal u_0;  //!< -2/refpart.beta()
-        amrex::ParticleReal u_1;  //!< m_ds/nslice()
-        amrex::ParticleReal u_2;  //!< -2*m_const1*m_ds*((refpart.beta())*(refpart.beta()))*((refpart.gamma())*(refpart.gamma()))/nslice()
+        amrex::ParticleReal u_1;  //!< m_ds/amrex::ParticleReal(nslice())
+        amrex::ParticleReal u_2;  //!< -2*m_const1*m_ds*((refpart.beta())*(refpart.beta()))*((refpart.gamma())*(refpart.gamma()))/amrex::ParticleReal(nslice())
         amrex::ParticleReal u_3;  //!< ((refpart.beta())*(refpart.beta()))
         amrex::ParticleReal u_4;  //!< -4*refpart.beta()
         amrex::ParticleReal u_5;  //!< ((refpart.gamma())*(refpart.gamma()))
@@ -36,10 +36,10 @@ namespace impactx::elements::mixin
         amrex::ParticleReal u_7;  //!< 4*((refpart.beta())*(refpart.beta()))
         amrex::ParticleReal u_8;  //!< m_const1*((refpart.gamma())*(refpart.gamma()))
         amrex::ParticleReal u_9;  //!< 3/refpart.beta()
-        amrex::ParticleReal u_10;  //!< -m_ds/nslice()
+        amrex::ParticleReal u_10;  //!< -m_ds/amrex::ParticleReal(nslice())
         amrex::ParticleReal u_11;  //!< 1.0_prt/(refpart.beta())
-        amrex::ParticleReal u_12;  //!< -1/nslice()
-        amrex::ParticleReal u_13;  //!< 1.0_prt/(nslice())
+        amrex::ParticleReal u_12;  //!< -1/amrex::ParticleReal(nslice())
+        amrex::ParticleReal u_13;  //!< 1.0_prt/(amrex::ParticleReal(nslice()))
     };
 } // namespace impactx::elements::mixin
 
@@ -60,7 +60,7 @@ namespace impactx::elements
 
         mixin::AdjointConstants<ChrDriftGPU> adjc;
         amrex::ParticleReal const cse_0 = 1.0_prt/(refpart.beta());
-        amrex::ParticleReal const cse_1 = 1.0_prt/(nslice());
+        amrex::ParticleReal const cse_1 = 1.0_prt/(amrex::ParticleReal(nslice()));
         amrex::ParticleReal const cse_2 = cse_1*m_ds;
         amrex::ParticleReal const cse_3 = ((refpart.beta())*(refpart.beta()));
         amrex::ParticleReal const cse_4 = ((refpart.gamma())*(refpart.gamma()));

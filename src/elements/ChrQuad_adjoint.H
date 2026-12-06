@@ -29,53 +29,53 @@ namespace impactx::elements::mixin
     struct AdjointConstants<ChrQuadGPU>
     {
         amrex::ParticleReal u_0;  //!< -2/refpart.beta()
-        amrex::ParticleReal u_1;  //!< ((m_ds)*(m_ds))*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((nslice())*(nslice()))
-        amrex::ParticleReal u_2;  //!< -m_ds*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/nslice()
-        amrex::ParticleReal u_3;  //!< 2*((m_ds)*(m_ds))*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((nslice())*(nslice()))
-        amrex::ParticleReal u_4;  //!< -2*m_ds*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/nslice()
+        amrex::ParticleReal u_1;  //!< ((m_ds)*(m_ds))*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_2;  //!< -m_ds*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/amrex::ParticleReal(nslice())
+        amrex::ParticleReal u_3;  //!< 2*((m_ds)*(m_ds))*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_4;  //!< -2*m_ds*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/amrex::ParticleReal(nslice())
         amrex::ParticleReal u_5;  //!< (1.0_prt/4.0_prt)/refpart.beta()
-        amrex::ParticleReal u_6;  //!< -((m_ds)*(m_ds))*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((nslice())*(nslice()))
-        amrex::ParticleReal u_7;  //!< m_ds*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/nslice()
-        amrex::ParticleReal u_8;  //!< -2*((m_ds)*(m_ds))*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((nslice())*(nslice()))
-        amrex::ParticleReal u_9;  //!< 2*m_ds*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/nslice()
-        amrex::ParticleReal u_10;  //!< m_ds/nslice()
-        amrex::ParticleReal u_11;  //!< -2*m_ds/nslice()
+        amrex::ParticleReal u_6;  //!< -((m_ds)*(m_ds))*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_7;  //!< m_ds*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/amrex::ParticleReal(nslice())
+        amrex::ParticleReal u_8;  //!< -2*((m_ds)*(m_ds))*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_9;  //!< 2*m_ds*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/amrex::ParticleReal(nslice())
+        amrex::ParticleReal u_10;  //!< m_ds/amrex::ParticleReal(nslice())
+        amrex::ParticleReal u_11;  //!< -2*m_ds/amrex::ParticleReal(nslice())
         amrex::ParticleReal u_12;  //!< 1.0_prt/(refpart.beta())
-        amrex::ParticleReal u_13;  //!< -((m_ds)*(m_ds)*(m_ds))*((m_unit == 1) ? (((m_k)*(m_k))/((refpart.rigidity_Tm())*(refpart.rigidity_Tm()))) : (((m_k)*(m_k))))/((nslice())*(nslice())*(nslice()))
-        amrex::ParticleReal u_14;  //!< -1.0_prt/2.0_prt*((m_ds)*(m_ds))*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((nslice())*(nslice()))
-        amrex::ParticleReal u_15;  //!< (1.0_prt/2.0_prt)*((m_ds)*(m_ds))*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((nslice())*(nslice()))
-        amrex::ParticleReal u_16;  //!< -m_ds/nslice()
+        amrex::ParticleReal u_13;  //!< -((m_ds)*(m_ds)*(m_ds))*((m_unit == 1) ? (((m_k)*(m_k))/((refpart.rigidity_Tm())*(refpart.rigidity_Tm()))) : (((m_k)*(m_k))))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_14;  //!< -1.0_prt/2.0_prt*((m_ds)*(m_ds))*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_15;  //!< (1.0_prt/2.0_prt)*((m_ds)*(m_ds))*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_16;  //!< -m_ds/amrex::ParticleReal(nslice())
         amrex::ParticleReal u_17;  //!< -1/refpart.beta()
-        amrex::ParticleReal u_18;  //!< 4*((m_ds)*(m_ds)*(m_ds)*(m_ds))*((m_unit == 1) ? (((m_k)*(m_k))/((refpart.rigidity_Tm())*(refpart.rigidity_Tm()))) : (((m_k)*(m_k))))/((nslice())*(nslice())*(nslice())*(nslice()))
+        amrex::ParticleReal u_18;  //!< 4*((m_ds)*(m_ds)*(m_ds)*(m_ds))*((m_unit == 1) ? (((m_k)*(m_k))/((refpart.rigidity_Tm())*(refpart.rigidity_Tm()))) : (((m_k)*(m_k))))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
         amrex::ParticleReal u_19;  //!< 3/refpart.beta()
-        amrex::ParticleReal u_20;  //!< ((m_ds)*(m_ds)*(m_ds))*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((nslice())*(nslice())*(nslice()))
-        amrex::ParticleReal u_21;  //!< -((m_ds)*(m_ds)*(m_ds))*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((nslice())*(nslice())*(nslice()))
-        amrex::ParticleReal u_22;  //!< -((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/nslice()
-        amrex::ParticleReal u_23;  //!< -m_ds*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((nslice())*(nslice()))
-        amrex::ParticleReal u_24;  //!< -2*((m_ds)*(m_ds))*((m_unit == 1) ? (((m_k)*(m_k))/((refpart.rigidity_Tm())*(refpart.rigidity_Tm()))) : (((m_k)*(m_k))))/((nslice())*(nslice())*(nslice()))
-        amrex::ParticleReal u_25;  //!< ((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/nslice()
-        amrex::ParticleReal u_26;  //!< m_ds*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((nslice())*(nslice()))
-        amrex::ParticleReal u_27;  //!< -1/nslice()
-        amrex::ParticleReal u_28;  //!< 2*m_ds*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((nslice())*(nslice()))
-        amrex::ParticleReal u_29;  //!< -2*m_ds*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((nslice())*(nslice()))
-        amrex::ParticleReal u_30;  //!< -4*m_ds*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((nslice())*(nslice()))
-        amrex::ParticleReal u_31;  //!< 4*m_ds*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((nslice())*(nslice()))
-        amrex::ParticleReal u_32;  //!< 8*((m_ds)*(m_ds)*(m_ds))*((m_unit == 1) ? (((m_k)*(m_k))/((refpart.rigidity_Tm())*(refpart.rigidity_Tm()))) : (((m_k)*(m_k))))/((nslice())*(nslice())*(nslice())*(nslice()))
-        amrex::ParticleReal u_33;  //!< 1.0_prt/(nslice())
-        amrex::ParticleReal u_34;  //!< 2*((m_ds)*(m_ds))*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((nslice())*(nslice())*(nslice()))
-        amrex::ParticleReal u_35;  //!< -2*((m_ds)*(m_ds))*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((nslice())*(nslice())*(nslice()))
-        amrex::ParticleReal u_36;  //!< -m_ds*((m_unit == 1) ? (1.0_prt/(refpart.rigidity_Tm())) : (1))/nslice()
-        amrex::ParticleReal u_37;  //!< -1.0_prt/2.0_prt*((m_ds)*(m_ds))*((m_unit == 1) ? (1.0_prt/(refpart.rigidity_Tm())) : (1))/((nslice())*(nslice()))
-        amrex::ParticleReal u_38;  //!< -((m_ds)*(m_ds)*(m_ds))*((m_unit == 1) ? (1.0_prt/(refpart.rigidity_Tm())) : (1))*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((nslice())*(nslice())*(nslice()))
-        amrex::ParticleReal u_39;  //!< m_ds*((m_unit == 1) ? (1.0_prt/(refpart.rigidity_Tm())) : (1))/nslice()
-        amrex::ParticleReal u_40;  //!< (1.0_prt/2.0_prt)*((m_ds)*(m_ds))*((m_unit == 1) ? (1.0_prt/(refpart.rigidity_Tm())) : (1))/((nslice())*(nslice()))
-        amrex::ParticleReal u_41;  //!< ((m_ds)*(m_ds)*(m_ds))*((m_unit == 1) ? (1.0_prt/(refpart.rigidity_Tm())) : (1))/((nslice())*(nslice())*(nslice()))
-        amrex::ParticleReal u_42;  //!< -((m_ds)*(m_ds)*(m_ds))*((m_unit == 1) ? (1.0_prt/(refpart.rigidity_Tm())) : (1))/((nslice())*(nslice())*(nslice()))
-        amrex::ParticleReal u_43;  //!< ((m_ds)*(m_ds))*((m_unit == 1) ? (1.0_prt/(refpart.rigidity_Tm())) : (1))/((nslice())*(nslice()))
-        amrex::ParticleReal u_44;  //!< -((m_ds)*(m_ds))*((m_unit == 1) ? (1.0_prt/(refpart.rigidity_Tm())) : (1))/((nslice())*(nslice()))
-        amrex::ParticleReal u_45;  //!< -2*((m_ds)*(m_ds))*((m_unit == 1) ? (1.0_prt/(refpart.rigidity_Tm())) : (1))/((nslice())*(nslice()))
-        amrex::ParticleReal u_46;  //!< 2*((m_ds)*(m_ds))*((m_unit == 1) ? (1.0_prt/(refpart.rigidity_Tm())) : (1))/((nslice())*(nslice()))
-        amrex::ParticleReal u_47;  //!< 4*((m_ds)*(m_ds)*(m_ds)*(m_ds))*((m_unit == 1) ? (1.0_prt/(refpart.rigidity_Tm())) : (1))*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((nslice())*(nslice())*(nslice())*(nslice()))
+        amrex::ParticleReal u_20;  //!< ((m_ds)*(m_ds)*(m_ds))*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_21;  //!< -((m_ds)*(m_ds)*(m_ds))*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_22;  //!< -((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/amrex::ParticleReal(nslice())
+        amrex::ParticleReal u_23;  //!< -m_ds*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_24;  //!< -2*((m_ds)*(m_ds))*((m_unit == 1) ? (((m_k)*(m_k))/((refpart.rigidity_Tm())*(refpart.rigidity_Tm()))) : (((m_k)*(m_k))))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_25;  //!< ((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/amrex::ParticleReal(nslice())
+        amrex::ParticleReal u_26;  //!< m_ds*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_27;  //!< -1/amrex::ParticleReal(nslice())
+        amrex::ParticleReal u_28;  //!< 2*m_ds*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_29;  //!< -2*m_ds*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_30;  //!< -4*m_ds*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_31;  //!< 4*m_ds*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_32;  //!< 8*((m_ds)*(m_ds)*(m_ds))*((m_unit == 1) ? (((m_k)*(m_k))/((refpart.rigidity_Tm())*(refpart.rigidity_Tm()))) : (((m_k)*(m_k))))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_33;  //!< 1.0_prt/(amrex::ParticleReal(nslice()))
+        amrex::ParticleReal u_34;  //!< 2*((m_ds)*(m_ds))*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_35;  //!< -2*((m_ds)*(m_ds))*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_36;  //!< -m_ds*((m_unit == 1) ? (1.0_prt/(refpart.rigidity_Tm())) : (1))/amrex::ParticleReal(nslice())
+        amrex::ParticleReal u_37;  //!< -1.0_prt/2.0_prt*((m_ds)*(m_ds))*((m_unit == 1) ? (1.0_prt/(refpart.rigidity_Tm())) : (1))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_38;  //!< -((m_ds)*(m_ds)*(m_ds))*((m_unit == 1) ? (1.0_prt/(refpart.rigidity_Tm())) : (1))*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_39;  //!< m_ds*((m_unit == 1) ? (1.0_prt/(refpart.rigidity_Tm())) : (1))/amrex::ParticleReal(nslice())
+        amrex::ParticleReal u_40;  //!< (1.0_prt/2.0_prt)*((m_ds)*(m_ds))*((m_unit == 1) ? (1.0_prt/(refpart.rigidity_Tm())) : (1))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_41;  //!< ((m_ds)*(m_ds)*(m_ds))*((m_unit == 1) ? (1.0_prt/(refpart.rigidity_Tm())) : (1))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_42;  //!< -((m_ds)*(m_ds)*(m_ds))*((m_unit == 1) ? (1.0_prt/(refpart.rigidity_Tm())) : (1))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_43;  //!< ((m_ds)*(m_ds))*((m_unit == 1) ? (1.0_prt/(refpart.rigidity_Tm())) : (1))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_44;  //!< -((m_ds)*(m_ds))*((m_unit == 1) ? (1.0_prt/(refpart.rigidity_Tm())) : (1))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_45;  //!< -2*((m_ds)*(m_ds))*((m_unit == 1) ? (1.0_prt/(refpart.rigidity_Tm())) : (1))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_46;  //!< 2*((m_ds)*(m_ds))*((m_unit == 1) ? (1.0_prt/(refpart.rigidity_Tm())) : (1))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_47;  //!< 4*((m_ds)*(m_ds)*(m_ds)*(m_ds))*((m_unit == 1) ? (1.0_prt/(refpart.rigidity_Tm())) : (1))*((m_unit == 1) ? (m_k/refpart.rigidity_Tm()) : (m_k))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
     };
 } // namespace impactx::elements::mixin
 
@@ -100,27 +100,27 @@ namespace impactx::elements
         amrex::ParticleReal const cse_2 = 1.0_prt/(refpart.rigidity_Tm());
         bool const cse_3 = m_unit == 1;
         amrex::ParticleReal const cse_4 = ((cse_3) ? (cse_2*m_k) : (m_k));
-        amrex::ParticleReal const cse_5 = (1.0_prt/((nslice())*(nslice())));
+        amrex::ParticleReal const cse_5 = (1.0_prt/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))));
         amrex::ParticleReal const cse_6 = cse_4*cse_5;
         amrex::ParticleReal const cse_7 = cse_1*cse_6;
-        amrex::ParticleReal const cse_8 = 1.0_prt/(nslice());
+        amrex::ParticleReal const cse_8 = 1.0_prt/(amrex::ParticleReal(nslice()));
         amrex::ParticleReal const cse_9 = cse_8*m_ds;
         amrex::ParticleReal const cse_10 = cse_4*cse_9;
         amrex::ParticleReal const cse_11 = 2*cse_7;
         amrex::ParticleReal const cse_12 = 2*cse_10;
         amrex::ParticleReal const cse_13 = ((m_k)*(m_k));
         amrex::ParticleReal const cse_14 = ((cse_3) ? (cse_13/((refpart.rigidity_Tm())*(refpart.rigidity_Tm()))) : (cse_13));
-        amrex::ParticleReal const cse_15 = ((m_ds)*(m_ds)*(m_ds));
-        amrex::ParticleReal const cse_16 = (1.0_prt/((nslice())*(nslice())*(nslice())));
+        amrex::ParticleReal const cse_15 = (1.0_prt/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))));
+        amrex::ParticleReal const cse_16 = ((m_ds)*(m_ds)*(m_ds));
         amrex::ParticleReal const cse_17 = cse_15*cse_16;
         amrex::ParticleReal const cse_18 = (1.0_prt/2.0_prt)*cse_7;
-        amrex::ParticleReal const cse_19 = (1.0_prt/((nslice())*(nslice())*(nslice())*(nslice())));
+        amrex::ParticleReal const cse_19 = (1.0_prt/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))));
         amrex::ParticleReal const cse_20 = cse_14*cse_19;
         amrex::ParticleReal const cse_21 = 4*((m_ds)*(m_ds)*(m_ds)*(m_ds));
         amrex::ParticleReal const cse_22 = cse_17*cse_4;
         amrex::ParticleReal const cse_23 = cse_4*cse_8;
         amrex::ParticleReal const cse_24 = cse_6*m_ds;
-        amrex::ParticleReal const cse_25 = 2*cse_1*cse_16;
+        amrex::ParticleReal const cse_25 = 2*cse_1*cse_15;
         amrex::ParticleReal const cse_26 = 2*cse_24;
         amrex::ParticleReal const cse_27 = 4*cse_24;
         amrex::ParticleReal const cse_28 = cse_25*cse_4;
@@ -162,7 +162,7 @@ namespace impactx::elements
         adjc.u_29 = -cse_26;
         adjc.u_30 = -cse_27;
         adjc.u_31 = cse_27;
-        adjc.u_32 = 8*cse_15*cse_20;
+        adjc.u_32 = 8*cse_16*cse_20;
         adjc.u_33 = cse_8;
         adjc.u_34 = cse_28;
         adjc.u_35 = -cse_28;

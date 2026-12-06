@@ -28,31 +28,31 @@ namespace impactx::elements::mixin
     template<>
     struct AdjointConstants<QuadGPU>
     {
-        amrex::ParticleReal u_0;  //!< quad_cosc(((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))
-        amrex::ParticleReal u_1;  //!< -m_ds*m_k*quad_sinc(((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/nslice()
-        amrex::ParticleReal u_2;  //!< quad_cosc(-((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))
-        amrex::ParticleReal u_3;  //!< m_ds*m_k*quad_sinc(-((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/nslice()
-        amrex::ParticleReal u_4;  //!< m_ds*quad_sinc(((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/nslice()
-        amrex::ParticleReal u_5;  //!< m_ds*quad_sinc(-((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/nslice()
-        amrex::ParticleReal u_6;  //!< m_ds/(m_betgam2*nslice())
-        amrex::ParticleReal u_7;  //!< -m_k*quad_sinc(((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/nslice()
-        amrex::ParticleReal u_8;  //!< -m_ds*m_k*quad_sinc(((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/((nslice())*(nslice()))
-        amrex::ParticleReal u_9;  //!< -2*((m_ds)*(m_ds))*((m_k)*(m_k))*quad_dsinc(((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/((nslice())*(nslice())*(nslice()))
-        amrex::ParticleReal u_10;  //!< m_k*quad_sinc(-((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/nslice()
-        amrex::ParticleReal u_11;  //!< m_ds*m_k*quad_sinc(-((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/((nslice())*(nslice()))
-        amrex::ParticleReal u_12;  //!< -2*((m_ds)*(m_ds))*((m_k)*(m_k))*quad_dsinc(-((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/((nslice())*(nslice())*(nslice()))
-        amrex::ParticleReal u_13;  //!< quad_sinc(((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/nslice()
-        amrex::ParticleReal u_14;  //!< 2*((m_ds)*(m_ds))*m_k*quad_dsinc(((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/((nslice())*(nslice())*(nslice()))
-        amrex::ParticleReal u_15;  //!< quad_sinc(-((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/nslice()
-        amrex::ParticleReal u_16;  //!< -2*((m_ds)*(m_ds))*m_k*quad_dsinc(-((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/((nslice())*(nslice())*(nslice()))
-        amrex::ParticleReal u_17;  //!< 1/(m_betgam2*nslice())
-        amrex::ParticleReal u_18;  //!< -m_ds*quad_sinc(((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/nslice()
-        amrex::ParticleReal u_19;  //!< -1.0_prt/2.0_prt*((m_ds)*(m_ds))*quad_sinc(((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/((nslice())*(nslice()))
-        amrex::ParticleReal u_20;  //!< -((m_ds)*(m_ds)*(m_ds))*m_k*quad_dsinc(((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/((nslice())*(nslice())*(nslice()))
-        amrex::ParticleReal u_21;  //!< (1.0_prt/2.0_prt)*((m_ds)*(m_ds))*quad_sinc(-((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/((nslice())*(nslice()))
-        amrex::ParticleReal u_22;  //!< -((m_ds)*(m_ds)*(m_ds))*m_k*quad_dsinc(-((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/((nslice())*(nslice())*(nslice()))
-        amrex::ParticleReal u_23;  //!< ((m_ds)*(m_ds)*(m_ds))*quad_dsinc(((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/((nslice())*(nslice())*(nslice()))
-        amrex::ParticleReal u_24;  //!< -((m_ds)*(m_ds)*(m_ds))*quad_dsinc(-((m_ds)*(m_ds))*m_k/((nslice())*(nslice())))/((nslice())*(nslice())*(nslice()))
+        amrex::ParticleReal u_0;  //!< quad_cosc(((m_ds)*(m_ds))*m_k/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))
+        amrex::ParticleReal u_1;  //!< -m_ds*m_k*quad_sinc(((m_ds)*(m_ds))*m_k/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))/amrex::ParticleReal(nslice())
+        amrex::ParticleReal u_2;  //!< quad_cosc(-((m_ds)*(m_ds))*m_k/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))
+        amrex::ParticleReal u_3;  //!< m_ds*m_k*quad_sinc(-((m_ds)*(m_ds))*m_k/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))/amrex::ParticleReal(nslice())
+        amrex::ParticleReal u_4;  //!< m_ds*quad_sinc(((m_ds)*(m_ds))*m_k/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))/amrex::ParticleReal(nslice())
+        amrex::ParticleReal u_5;  //!< m_ds*quad_sinc(-((m_ds)*(m_ds))*m_k/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))/amrex::ParticleReal(nslice())
+        amrex::ParticleReal u_6;  //!< m_ds/(amrex::ParticleReal(nslice())*m_betgam2)
+        amrex::ParticleReal u_7;  //!< -m_k*quad_sinc(((m_ds)*(m_ds))*m_k/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))/amrex::ParticleReal(nslice())
+        amrex::ParticleReal u_8;  //!< -m_ds*m_k*quad_sinc(((m_ds)*(m_ds))*m_k/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_9;  //!< -2*((m_ds)*(m_ds))*((m_k)*(m_k))*quad_dsinc(((m_ds)*(m_ds))*m_k/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_10;  //!< m_k*quad_sinc(-((m_ds)*(m_ds))*m_k/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))/amrex::ParticleReal(nslice())
+        amrex::ParticleReal u_11;  //!< m_ds*m_k*quad_sinc(-((m_ds)*(m_ds))*m_k/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_12;  //!< -2*((m_ds)*(m_ds))*((m_k)*(m_k))*quad_dsinc(-((m_ds)*(m_ds))*m_k/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_13;  //!< quad_sinc(((m_ds)*(m_ds))*m_k/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))/amrex::ParticleReal(nslice())
+        amrex::ParticleReal u_14;  //!< 2*((m_ds)*(m_ds))*m_k*quad_dsinc(((m_ds)*(m_ds))*m_k/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_15;  //!< quad_sinc(-((m_ds)*(m_ds))*m_k/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))/amrex::ParticleReal(nslice())
+        amrex::ParticleReal u_16;  //!< -2*((m_ds)*(m_ds))*m_k*quad_dsinc(-((m_ds)*(m_ds))*m_k/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_17;  //!< 1/(amrex::ParticleReal(nslice())*m_betgam2)
+        amrex::ParticleReal u_18;  //!< -m_ds*quad_sinc(((m_ds)*(m_ds))*m_k/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))/amrex::ParticleReal(nslice())
+        amrex::ParticleReal u_19;  //!< -1.0_prt/2.0_prt*((m_ds)*(m_ds))*quad_sinc(((m_ds)*(m_ds))*m_k/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_20;  //!< -((m_ds)*(m_ds)*(m_ds))*m_k*quad_dsinc(((m_ds)*(m_ds))*m_k/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_21;  //!< (1.0_prt/2.0_prt)*((m_ds)*(m_ds))*quad_sinc(-((m_ds)*(m_ds))*m_k/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_22;  //!< -((m_ds)*(m_ds)*(m_ds))*m_k*quad_dsinc(-((m_ds)*(m_ds))*m_k/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_23;  //!< ((m_ds)*(m_ds)*(m_ds))*quad_dsinc(((m_ds)*(m_ds))*m_k/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal u_24;  //!< -((m_ds)*(m_ds)*(m_ds))*quad_dsinc(-((m_ds)*(m_ds))*m_k/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
     };
 } // namespace impactx::elements::mixin
 
@@ -72,21 +72,21 @@ namespace impactx::elements
         using namespace std;
 
         mixin::AdjointConstants<QuadGPU> adjc;
-        amrex::ParticleReal const cse_0 = ((m_ds)*(m_ds))*m_k/((nslice())*(nslice()));
+        amrex::ParticleReal const cse_0 = ((m_ds)*(m_ds))*m_k/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())));
         amrex::ParticleReal const fz_0 = -cse_0;
         amrex::ParticleReal const fz_1 = cse_0;
         auto const f_0 = quad_functions(fz_0);
         auto const f_1 = quad_functions(fz_1);
-        amrex::ParticleReal const cse_1 = 1.0_prt/(nslice());
+        amrex::ParticleReal const cse_1 = 1.0_prt/(amrex::ParticleReal(nslice()));
         amrex::ParticleReal const cse_2 = cse_1*f_1.S;
         amrex::ParticleReal const cse_3 = cse_2*m_ds;
         amrex::ParticleReal const cse_4 = cse_1*f_0.S;
         amrex::ParticleReal const cse_5 = cse_4*m_ds;
         amrex::ParticleReal const cse_6 = cse_1/m_betgam2;
-        amrex::ParticleReal const cse_7 = (1.0_prt/((nslice())*(nslice())));
+        amrex::ParticleReal const cse_7 = (1.0_prt/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))));
         amrex::ParticleReal const cse_8 = cse_7*f_1.S;
         amrex::ParticleReal const cse_9 = m_ds*m_k;
-        amrex::ParticleReal const cse_10 = (1.0_prt/((nslice())*(nslice())*(nslice())));
+        amrex::ParticleReal const cse_10 = (1.0_prt/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))));
         amrex::ParticleReal const cse_11 = ((m_ds)*(m_ds));
         amrex::ParticleReal const cse_12 = 2*cse_10*cse_11;
         amrex::ParticleReal const cse_13 = cse_12*((m_k)*(m_k));

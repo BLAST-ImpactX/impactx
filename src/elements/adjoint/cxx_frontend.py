@@ -102,6 +102,10 @@ _IGNORED_CALLS = {"compute_constants"}
 # the environment key of the return value of a function body
 _RETURN = "$return"
 
+# the C++ of the number of slices: nslice() returns an int, and the products of its
+# powers in the generated expressions must not overflow
+_NSLICE_CXX = "amrex::ParticleReal(nslice())"
+
 # the integrators of Integrators.H that an element's operator() can push with: their
 # orders (None: the order is an argument) and the element's maps they call
 _INTEGRATORS = {
@@ -1486,7 +1490,7 @@ class ElementTranslator:
         consts = sorted((s for s in symbols if s in self.bindings), key=str)
         for s in consts:
             bindings[s.name] = self.bindings[s]
-        bindings["nslice"] = "nslice()"
+        bindings["nslice"] = _NSLICE_CXX
         uses_family = any(
             e.atoms(*family.members) for e in exprs for family in FUNCTION_FAMILIES
         )
@@ -1546,7 +1550,7 @@ class ElementTranslator:
         consts = sorted((s for s in symbols if s in self.bindings), key=str)
         for s in consts:
             bindings[s.name] = self.bindings[s]
-        bindings["nslice"] = "nslice()"
+        bindings["nslice"] = _NSLICE_CXX
         uses_family = any(
             e.atoms(*family.members)
             for e in fwd.values()

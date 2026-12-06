@@ -44,7 +44,7 @@ namespace impactx::elements::mixin
         amrex::ParticleReal u_12;  //!< 2*m_ibeta
         amrex::ParticleReal u_13;  //!< -m_ibeta
         amrex::ParticleReal u_14;  //!< -m_ibetgam2
-        amrex::ParticleReal u_15;  //!< 1.0_prt/(nslice())
+        amrex::ParticleReal u_15;  //!< 1.0_prt/(amrex::ParticleReal(nslice()))
     };
 } // namespace impactx::elements::mixin
 
@@ -87,7 +87,7 @@ namespace impactx::elements
         adjc.u_12 = cse_7;
         adjc.u_13 = -m_ibeta;
         adjc.u_14 = -m_ibetgam2;
-        adjc.u_15 = 1.0_prt/(nslice());
+        adjc.u_15 = 1.0_prt/(amrex::ParticleReal(nslice()));
         return adjc;
     }
 

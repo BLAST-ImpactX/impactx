@@ -1650,3 +1650,47 @@ def test_many_particles_gradients(case):
         )
     finally:
         sim.finalize()
+
+
+# the elements of _MANY_PARTICLE_CASES whose slices compose exactly to the element map
+_EXACT_SLICE_CASES = (
+    "ChrDrift",
+    "ChrQuad",
+    "ConstF",
+    "Drift",
+    "ExactDrift",
+    "Quad",
+    "Sbend",
+)
+
+
+@pytest.mark.parametrize("case", _EXACT_SLICE_CASES)
+def test_many_slices_gradients(case):
+    """With hundreds of slices, the gradients are those of one slice: the slices of
+    these elements compose exactly to the element map. The per-slice constants of the
+    VJPs hold up to the fourth power of the number of slices."""
+    from impactx import autograd as ixad
+
+    factory, names = _MANY_PARTICLE_CASES[case]
+
+    def gradients(nslice):
+        element = factory()
+        element.nslice = nslice
+        sim = _make_sim([element])
+        try:
+            state = ixad.beam_state(sim, requires_grad=True)
+            params = {(0, n): ixad.lattice_param(sim, 0, n) for n in names}
+            out = ixad.track(sim, *state, params=params)
+            _normalized_loss(out).backward()
+            return [_np(s.grad) for s in state] + [
+                float(p.grad) for p in params.values()
+            ]
+        finally:
+            sim.finalize()
+
+    # the rounding errors of 256 slices, with a margin
+    eps = float(torch.finfo(ixad._particle_dtype()).eps)
+    for many, one in zip(gradients(256), gradients(1)):
+        np.testing.assert_allclose(
+            many, one, rtol=4096 * eps, atol=4096 * eps * np.max(np.abs(one))
+        )

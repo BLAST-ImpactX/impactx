@@ -23,6 +23,9 @@ namespace impactx::elements::mixin
     // defined in elements/mixin/beamoptic.H, which includes this header
     template<typename T_Element>
     struct ParticlePush;
+
+    template<typename T_Pusher>
+    bool can_lose_particles (T_Pusher const & pusher, bool spin);
 }
 
 namespace impactx
@@ -106,6 +109,9 @@ namespace impactx
      * prepared from the same exit reference particle, then the inverse reference
      * particle push.
      *
+     * If the push can mark particles lost, this records it on the particle container,
+     * @see ImpactXParticleContainer::may_have_lost_particles.
+     *
      * @param[in,out] pc particle container to push
      * @param[in,out] element the beamline element
      * @param[in] step global step for diagnostics
@@ -151,10 +157,17 @@ namespace impactx
                 return elements::make_particle_pusher(element, ref_part);
             }();
             push_tiles(pc, pusher, ref_part, spin, omp_parallel);
+
+            if (elements::mixin::can_lose_particles(pusher, spin)) {
+                pc.set_may_have_lost_particles(true);
+            }
         }
         else
         {
             push_tiles(pc, element, ref_part, spin, omp_parallel);
+
+            // an opaque push, e.g. a user callback, can mark any particle lost
+            pc.set_may_have_lost_particles(true);
         }
     }
 

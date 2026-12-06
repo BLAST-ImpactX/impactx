@@ -225,8 +225,11 @@ namespace impactx
          *
          * @see m_hook for function signature:
          *   void user_defined_hook (ImpactX *);
+         *
+         * @param name the name of the hook
+         * @return true if a user-defined function was called
          */
-        void call_hook (std::string const & name);
+        bool call_hook (std::string const & name);
 
         std::unordered_map<
             std::string,

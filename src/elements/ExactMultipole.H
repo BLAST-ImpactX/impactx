@@ -176,16 +176,9 @@ namespace impactx::elements
                 x, px, y, py, t, pt
             };
 
-            // call integrator to advance through slice (int_order = 2 or 4, otherwise default 2)
-            if (m_int_order == 2) {
-                integrators::symp2_integrate_particle(particle,zin,zout,nsteps,refpart,*this);
-            } else if (m_int_order == 4) {
-                integrators::symp4_integrate_particle(particle,zin,zout,nsteps,refpart,*this);
-            } else if (m_int_order == 6) {
-                integrators::symp6_integrate_particle(particle,zin,zout,nsteps,refpart,*this);
-            } else {
-                integrators::symp2_integrate_particle(particle,zin,zout,nsteps,refpart,*this);
-            }
+            // advance through the slice with the integrator of order m_int_order
+            integrators::symp_integrate_particle(
+                particle, zin, zout, nsteps, m_int_order, refpart, *this);
 
             // assign updated values
             x = particle(1);

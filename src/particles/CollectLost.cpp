@@ -9,6 +9,7 @@
  */
 #include "CollectLost.H"
 
+#include <AMReX_BLassert.H>
 #include <AMReX_GpuLaunch.H>
 #include <AMReX_GpuQualifiers.H>
 #include <AMReX_Math.H>
@@ -57,6 +58,20 @@ namespace impactx
         // the lost-particle container holds particles at fixed s
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(source.GetCoordSystem() == CoordSystem::s,
                                          "collect_lost_particles: the particles must be at fixed s.");
+
+        // nothing since the last collection can have marked particles lost
+        if (!source.may_have_lost_particles())
+        {
+            // checked in builds with assertions: an operation that marked particles lost
+            // without recording it would leave them in the beam
+            AMREX_ASSERT_WITH_MESSAGE(
+                source.TotalNumberOfParticles(false, true) ==
+                    source.TotalNumberOfParticles(true, true),
+                "collect_lost_particles: particles are marked lost, but nothing since the "
+                "last collection called set_may_have_lost_particles(true)."
+            );
+            return;
+        }
 
         using SrcData = ImpactXParticleContainer::ParticleTileType::ConstParticleTileDataType;
         ImpactXParticleContainer& dest = *source.GetLostParticleContainer();
@@ -165,5 +180,7 @@ namespace impactx
                 amrex::removeInvalidParticles(ptile_source);
             } // particle tile loop
         } // lev
+
+        source.set_may_have_lost_particles(false);
     }
 } // namespace impactx

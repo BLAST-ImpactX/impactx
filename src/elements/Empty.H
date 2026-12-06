@@ -15,6 +15,7 @@
 #include "mixin/thin.H"
 #include "mixin/lineartransport.H"
 #include "mixin/nofinalize.H"
+#include "mixin/noparticleloss.H"
 
 #include <AMReX_Extension.H>
 #include <AMReX_REAL.H>
@@ -28,6 +29,7 @@ namespace impactx::elements
     : public mixin::Thin,
       public mixin::LinearTransport<EmptyGPU>,
       public mixin::NoFinalize,
+      public mixin::NoParticleLoss,
       public amrex::simd::Vectorized<amrex::simd::native_simd_size_particlereal>
     {
         static constexpr auto type = "None";

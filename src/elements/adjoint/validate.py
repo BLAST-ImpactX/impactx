@@ -17,7 +17,15 @@ from __future__ import annotations
 
 import numpy as np
 import sympy as sp
-from forward_maps import NSLICE, PHASE, TAU, ZEVAL, ElementMap, integrator_steps
+from forward_maps import (
+    NAMED_CONSTANTS,
+    NSLICE,
+    PHASE,
+    TAU,
+    ZEVAL,
+    ElementMap,
+    integrator_steps,
+)
 
 
 # numpy implementations of the focusing special functions, for lambdify
@@ -80,6 +88,8 @@ _PARAMETERS = {
     # NonlinearLens: strength and singularity distance (x, y ~ 1e-3: |zeta| ~ 0.1)
     "knll": 2.0e-3,
     "cnll": 1.0e-2,
+    # ShortRF: RF frequency in Hz, with a phase k t ~ 1 at t ~ 1e-3 m
+    "freq": 4.0e10,
 }
 
 
@@ -112,8 +122,15 @@ _PARAMETERS.update(
     }
 )
 
+# the values of the named constants (e.g. pi), by the name of their symbol
+_CONSTANTS = dict(NAMED_CONSTANTS.values())
+
 _MEMBERS = {
     "m_unit": 0,  # ChrQuad: quadrupole strength in 1/m^2 (MAD-X convention)
+    # ShortRF: normalized voltage and synchronous phase in degrees, off the crest
+    # and off the zero crossing
+    "m_V": 1.0e-3,
+    "m_phase": -60.0,
 }
 
 
@@ -124,17 +141,20 @@ def _constant_values(el: ElementMap, settings: dict) -> dict:
     for sym in el.const_syms:
         if sym.name in _REFERENCE:
             values[sym] = _REFERENCE[sym.name]
+        elif sym.name in _CONSTANTS:
+            values[sym] = _CONSTANTS[sym.name]
         elif sym.name in _MEMBERS:
             values[sym] = _MEMBERS[sym.name]
         elif sym.name in settings:
             values[sym] = settings[sym.name]
     # cached members, from their definitions; a definition can read other cached
     # members (e.g. m_ibetgam2 = 1/m_betgam2)
+    given = {**_REFERENCE, **_CONSTANTS, **_MEMBERS}
     known = {}
     for sym in el.definitions:
         for s in el.definitions[sym].free_symbols:
-            if s.name in _REFERENCE or s.name in _MEMBERS:
-                known[s] = _REFERENCE.get(s.name, _MEMBERS.get(s.name))
+            if s.name in given:
+                known[s] = given[s.name]
     pending = dict(el.definitions)
     while pending:
         ready = {sym: d for sym, d in pending.items() if d.free_symbols <= set(known)}
@@ -175,6 +195,13 @@ def validate_element(
         )
         for settings in el.settings_cases
     )
+
+
+def _parameter_scales(values) -> np.ndarray:
+    """The magnitude of each parameter value, at least 1: finite differences step a
+    parameter by eps times it and compare its gradient times it, so that a parameter
+    like an RF frequency in Hz (~1e10) is checked on its own scale."""
+    return np.maximum(1.0, np.abs(np.asarray(values, dtype=float)))
 
 
 def _validate_settings(el, settings, *, n_trials, eps, rtol, seed) -> float:
@@ -244,24 +271,30 @@ def _validate_settings(el, settings, *, n_trials, eps, rtol, seed) -> float:
                 ) / (2 * eps)
                 gin_fd[i] += gvec[j] * d
 
-        # finite-difference VJP w.r.t. params
+        # finite-difference VJP w.r.t. params, each on its scale
+        scales = _parameter_scales([param_vals[p] for p in param_syms])
         gpar_fd = np.zeros(len(param_syms))
         for ip, p in enumerate(param_syms):
+            h = eps * scales[ip]
             pv_p = dict(param_vals)
-            pv_p[p] = param_vals[p] + eps
+            pv_p[p] = param_vals[p] + h
             pv_m = dict(param_vals)
-            pv_m[p] = param_vals[p] - eps
+            pv_m[p] = param_vals[p] - h
             for j in range(6):
                 d = (
                     fwd_fns[j](*args(state, gvec, pv_p))
                     - fwd_fns[j](*args(state, gvec, pv_m))
-                ) / (2 * eps)
+                ) / (2 * h)
                 gpar_fd[ip] += gvec[j] * d
 
         def relerr(a_, b_):
             return np.max(np.abs(a_ - b_) / (np.abs(b_) + 1e-9)) if len(b_) else 0.0
 
-        max_err = max(max_err, relerr(gin_sym, gin_fd), relerr(gpar_sym, gpar_fd))
+        max_err = max(
+            max_err,
+            relerr(gin_sym, gin_fd),
+            relerr(scales * gpar_sym, scales * gpar_fd),
+        )
 
     return max_err
 
@@ -392,19 +425,25 @@ def _validate_integrated(el, settings, *, n_trials, eps, seed) -> float:
                         )
                         / (2 * eps)
                     )
+                # each parameter on its scale
+                scales = _parameter_scales(pvals0)
                 gp_fd = np.zeros(len(pvals0))
                 for ip in range(len(pvals0)):
                     dp = np.zeros(len(pvals0))
-                    dp[ip] = eps
+                    dp[ip] = eps * scales[ip]
                     gp_fd[ip] = (
                         gvec
                         @ (
                             maps.forward(v0, pvals0 + dp, order, nsteps)
                             - maps.forward(v0, pvals0 - dp, order, nsteps)
                         )
-                        / (2 * eps)
+                        / (2 * dp[ip])
                     )
-                max_err = max(max_err, relerr(g_in, g_fd), relerr(g_par, gp_fd))
+                max_err = max(
+                    max_err,
+                    relerr(g_in, g_fd),
+                    relerr(scales * g_par, scales * gp_fd),
+                )
     return max_err
 
 

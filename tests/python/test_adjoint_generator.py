@@ -891,7 +891,11 @@ def _constant_value(cxx, ref, element, enum_names=None):
     """The value of a parameter or constant of a translated map, from its C++ binding:
     refpart.<x> or refpart.<x>() is the property ref.<x>, m_<x> the element property
     <x> (for an enum setting, the value of the name the property gives, from
-    enum_names), and m_<x>(i,j) an entry of the element's matrix property <x>."""
+    enum_names), m_<x>(i,j) an entry of the element's matrix property <x>, and a
+    named constant like ablastr::constant::math::pi its value."""
+    _, forward_maps, _, _ = _generator()
+    if cxx in forward_maps.NAMED_CONSTANTS:
+        return forward_maps.NAMED_CONSTANTS[cxx][1]
     if m := re.fullmatch(r"refpart\.(\w+)(?:\(\))?", cxx):
         return getattr(ref, m[1])
     if m := re.fullmatch(r"m_(\w+)\((\d+)(?:,(\d+))?\)", cxx):
@@ -977,6 +981,11 @@ _PARITY_CASES = (
     # (its arcsin is the logarithm of a number near 1), more than 16 eps of the
     # momenta there; the translated map is the same.
     + [("NonlinearLens", {"knll": 2.0e-9, "cnll": 1.0e-3})]
+    # at, below and above the zero crossing; k t ~ 0.3 over the bunch
+    + [
+        ("ShortRF", {"V": 0.5, "freq": 5.0e11, "phase": phase})
+        for phase in (-90.0, -60.0, 30.0)
+    ]
     # pushes with the integrator of its order: the translated maps, integrated
     + [
         ("ExactQuad", {"ds": 0.3, "k": k, "int_order": order, "mapsteps": 3})
@@ -1043,16 +1052,18 @@ def test_forward_map_parity(name, params, reverse):
     sim = _make_sim([element])
     try:
         before = _phase_space(sim)
+        sim.track_particles()
+        after = _phase_space(sim)
+        # the values the push reads: the parameters as stored (rounded to the particle
+        # precision) and the reference particle at the slice exit (an RF cavity
+        # changes its energy)
         ref = sim.beam.ref
-        # the parameter values as stored (rounded to the particle precision)
         values = [
             mp.mpf(_constant_value(c, ref, element, enum_names)) for c in param_bindings
         ]
         consts = [
             mp.mpf(_constant_value(c, ref, element, enum_names)) for c in const_bindings
         ]
-        sim.track_particles()
-        after = _phase_space(sim)
     finally:
         sim.finalize()
 

@@ -17,7 +17,9 @@ Rules of the translation:
   only stay constants, bound to the C++ member (the generated kernels run on the
   prepared element, where these members are valid)
 * reference-particle values (``refpart.pt``, ``refpart.beta()``, ...) and other
-  members (e.g. ``m_unit``) are constants, bound to their C++ expression
+  members (e.g. ``m_unit``) are constants, bound to their C++ expression; so are
+  the constants of ablastr (``pi``, ``c``, see forward_maps.NAMED_CONSTANTS), bound
+  to their qualified name
 * the supported C++: arithmetic, literals (``1_prt``, ``0.5``), ``powi<N>`` (N an
   integer literal, also negative), ``sqrt``, ``abs``, ``log``, trigonometric and
   hyperbolic functions, ``auto const [s, c] = amrex::Math::sincos(a)``, the function
@@ -63,6 +65,7 @@ import clang.cindex as ci
 import sympy as sp
 from forward_maps import (
     FUNCTION_FAMILIES,
+    NAMED_CONSTANTS,
     NSLICE,
     PHASE,
     TAU,
@@ -249,6 +252,16 @@ def _initializer(d):
     ``SmallVector<T_Real, 6, 1>``)."""
     after = [x for x in _children(d) if x.extent.start.offset > d.location.offset]
     return after[0] if len(after) == 1 else None
+
+
+def _qualified_name(d) -> str:
+    """The name of a declaration with its namespaces and classes, e.g.
+    ``ablastr::constant::math::pi``."""
+    parts = []
+    while d is not None and d.kind != K.TRANSLATION_UNIT:
+        parts.append(d.spelling)
+        d = d.semantic_parent
+    return "::".join(reversed(parts))
 
 
 def _strip(c):
@@ -634,6 +647,10 @@ class ElementTranslator:
             ref = c.referenced
             if ref is not None and ref.kind == K.ENUM_CONSTANT_DECL:
                 return self._enum_constant(ref)
+            if ref is not None and ref.kind == K.VAR_DECL:
+                qualified = _qualified_name(ref)
+                if qualified in NAMED_CONSTANTS:
+                    return self._const(qualified, NAMED_CONSTANTS[qualified][0])
             if c.spelling in env:
                 return env[c.spelling]
             return Unsupported(f"{self.name}: unknown name '{_text(c)}'")

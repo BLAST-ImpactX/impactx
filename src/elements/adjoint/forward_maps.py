@@ -29,6 +29,7 @@ Conventions
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -44,6 +45,14 @@ PHASE = (X, Y, T, PX, PY, PT)
 
 # integer number of slices (constant per element instance)
 NSLICE = sp.Symbol("nslice", positive=True)
+
+# the constants of ablastr/constant.H that the element code reads, by their qualified
+# C++ name: the name of their symbol and their value (for the validation). The
+# generated code reads them by the same name, so it computes with the same values.
+NAMED_CONSTANTS = {
+    "ablastr::constant::math::pi": ("const_pi", math.pi),
+    "ablastr::constant::SI::c": ("const_c", 299792458.0),
+}
 
 # the inputs of the maps of an integrator (src/particles/integrators/Integrators.H)
 # besides the phase space: the step size of the map and the independent variable

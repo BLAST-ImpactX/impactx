@@ -536,6 +536,60 @@ def test_nonlinear_lens_gradcheck():
         sim.finalize()
 
 
+@pytest.mark.parametrize(
+    "phase", [-90.0, -60.0, 30.0], ids=["zero-crossing", "bunching", "debunching"]
+)
+def test_shortrf_gradcheck(phase):
+    """gradcheck of a short RF cavity between drifts w.r.t. the beam state and the RF
+    frequency. With k t ~ 0.3 over the bunch, the kick is nonlinear in t; off the zero
+    crossing, the cavity also changes the reference energy of the drift after it.
+
+    The frequency enters in GHz, since gradcheck steps by an absolute eps. Each call
+    starts from the entrance reference particle: the forward pass leaves the
+    reference particle at the exit, at another energy."""
+    from impactx import autograd as ixad
+
+    lattice = [
+        elements.Drift(ds=0.5, nslice=1, name="d1"),
+        elements.ShortRF(V=0.5, freq=5.0e11, phase=phase, name="rf"),
+        elements.Drift(ds=0.5, nslice=1, name="d2"),
+    ]
+    sim = _make_sim(lattice)
+    try:
+        ref_entrance = sim.beam.ref.copy()
+        state = ixad.beam_state(sim, requires_grad=True)
+        freq_ghz = (ixad.lattice_param(sim, 1, "freq") / 1e9).detach()
+        freq_ghz.requires_grad_(True)
+
+        def f(x, y, t, px, py, pt, freq_ghz):
+            sim.beam.set_ref_particle(ref_entrance)
+            out = ixad.track(
+                sim, x, y, t, px, py, pt, params={(1, "freq"): freq_ghz * 1e9}
+            )
+            return _normalized_loss(out)
+
+        assert torch.autograd.gradcheck(
+            f, (*state, freq_ghz), eps=1e-6, atol=1e-6, rtol=1e-3
+        )
+    finally:
+        sim.finalize()
+
+
+def test_shortrf_voltage_and_phase_not_differentiable():
+    """The voltage and phase of a ShortRF also change the reference energy, which the
+    backward pass does not differentiate: only its frequency is a parameter."""
+    from impactx import autograd as ixad
+
+    sim = _make_sim([elements.ShortRF(V=0.5, freq=5.0e11, phase=-60.0, name="rf")])
+    try:
+        assert elements.ShortRF.adjoint_param_names == ("freq",)
+        for name in ("V", "phase"):
+            with pytest.raises(KeyError, match=f"no differentiable parameter '{name}'"):
+                ixad.lattice_param(sim, 0, name)
+    finally:
+        sim.finalize()
+
+
 def _iota_period(ns=1):
     """One period of the IOTA ring of examples/iota_lattice/run_iotalattice_sdep.py,
     without its monitors: drifts, quadrupoles, sector bends with their edges (DipEdge,
@@ -1530,6 +1584,7 @@ def test_adjoint_param_names_are_settable_properties():
         "NonlinearLens",
         "Quad",
         "Sbend",
+        "ShortRF",
     }
 
     for cls_name, cls in vjp_classes.items():
@@ -1574,6 +1629,10 @@ _MANY_PARTICLE_CASES = {
     "NonlinearLens": (
         lambda: elements.NonlinearLens(knll=2.0e-9, cnll=1.0e-3, name="e"),
         ["knll", "cnll"],
+    ),
+    "ShortRF": (
+        lambda: elements.ShortRF(V=0.5, freq=5.0e11, phase=-60.0, name="e"),
+        ["freq"],
     ),
 }
 

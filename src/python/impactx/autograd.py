@@ -47,9 +47,9 @@ Parameters are floats, or matrices like the 6x6 transport map ``R`` of a
 the matrix's shape, and its gradient has that shape too.
 
 A ``LinearMap`` is inverted with the symplectic inverse of its transport map, so the
-map must be symplectic; tracking checks this before it starts. The recovered state
-is then exact up to the symplecticity of the stored map, which the check accepts to
-1e-10 in double and 1e-4 in single precision. To optimize ``R``, keep it symplectic
+map must be symplectic; tracking checks this, for the map and its inverse, before it
+starts. The recovered state is then exact up to the symplecticity of the stored map,
+which the check accepts to 1e-10 in double and 1e-4 in single precision. To optimize ``R``, keep it symplectic
 by construction, e.g. ``R = R0 @ torch.linalg.matrix_exp(J @ S)`` with the symplectic
 form ``J`` and a symmetric ``S``; the gradients then reach ``S`` through PyTorch.
 

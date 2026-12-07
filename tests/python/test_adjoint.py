@@ -802,6 +802,35 @@ def test_backward_keeps_latest_entrance_energy():
         sim.finalize()
 
 
+def test_track_after_plain_tracking():
+    """Differentiable tracking of a simulation that already tracked without gradients,
+    and plain tracking after it: the beam's cotangent attributes, added after the first
+    collection of lost particles, are copied by name into the lost particles."""
+    from impactx import autograd as ixad
+
+    lattice = [
+        elements.Drift(ds=0.5, nslice=2, name="d"),
+        elements.Quad(ds=0.3, k=1.5, nslice=2, name="q"),
+    ]
+    sim = _make_sim(lattice)
+    try:
+        state = ixad.beam_state(sim)
+        sim.track_particles()
+
+        ixad.set_beam_state(sim, *state)
+        x = state[0].clone().requires_grad_(True)
+        out = ixad.track(sim, x, *state[1:])
+        _normalized_loss(out).backward()
+        assert x.grad is not None
+
+        ixad.set_beam_state(sim, *state)
+        sim.track_particles()
+        for a, b in zip(ixad.beam_state(sim), out):
+            np.testing.assert_array_equal(_np(a), _np(b))
+    finally:
+        sim.finalize()
+
+
 def _iota_period(ns=1):
     """One period of the IOTA ring of examples/iota_lattice/run_iotalattice_sdep.py,
     without its monitors: drifts, quadrupoles, sector bends with their edges (DipEdge,
@@ -1029,6 +1058,37 @@ def test_linearmap_not_symplectic_raises():
             np.testing.assert_array_equal(_np(a), b)
         element = sim.lattice[0]
         assert element.R[1, 1] == 2.0 and element.ds == 0.5  # not reversed
+    finally:
+        sim.finalize()
+
+
+def test_linearmap_inverse_not_symplectic_raises():
+    """The backward pass reverses the inverse map too, whose symplecticity check
+    rounds differently: a map whose check passes, but not that of its inverse, is
+    rejected before tracking, with the beam and lattice unchanged.
+
+    A strong x-px scaling with one perturbed entry: its residual R^T J R - J is that
+    of the perturbation divided by the scaling, that of the inverse map is not."""
+    from impactx import Config, Map6x6
+    from impactx import autograd as ixad
+
+    single = Config.precision_particles == "SINGLE"
+    perturbation = 5.0e-4 if single else 5.0e-10  # tolerance 1e-4 or 1e-10
+    R = Map6x6.identity()
+    R[1, 1] = 100.0
+    R[2, 2] = 0.01
+    R[1, 3] = perturbation
+    sim = _make_sim([elements.LinearMap(R=R, ds=0.5, name="squeeze")])
+    try:
+        state = ixad.beam_state(sim, requires_grad=True)
+        before = [_np(s).copy() for s in state]
+        with pytest.raises(RuntimeError, match="not symplectic"):
+            ixad.track(sim, *state)
+        for a, b in zip(ixad.beam_state(sim), before):
+            np.testing.assert_array_equal(_np(a), b)
+        element = sim.lattice[0]
+        assert element.R[1, 1] == 100.0 and element.R[1, 3] == R[1, 3]
+        assert element.ds == 0.5
     finally:
         sim.finalize()
 

@@ -270,12 +270,22 @@ namespace
         }
 
         // the backward pass inverts each element with reverse(), which for a LinearMap
-        // needs a symplectic transport map: check before the pass changes any state
+        // needs a symplectic transport map: check before the pass changes any state.
+        // It also reverses the inverse map (back to the map, exactly: the symplectic
+        // inverse only permutes and negates entries), whose check rounds differently.
         std::string not_symplectic;
         for (std::size_t i = 0; i < lattice.size(); ++i)
         {
             auto const * linear_map = elements::get_if<elements::LinearMap>(lattice[i]);
-            if (linear_map != nullptr && !linear_map->symplectic())
+            if (linear_map == nullptr) { continue; }
+            bool invertible = linear_map->symplectic();
+            if (invertible)
+            {
+                elements::LinearMapGPU inverse = linear_map->gpu();
+                inverse.reverse();
+                invertible = inverse.symplectic();
+            }
+            if (!invertible)
             {
                 not_symplectic += "\n  element " + std::to_string(i);
                 if (elements::has_name(lattice[i])) {

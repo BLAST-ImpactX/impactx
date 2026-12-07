@@ -206,7 +206,13 @@ Collective Effects & Overall Simulation Parameters
       Whether to calculate Coherent Synchrotron Radiation (CSR) effects (default: disabled).
 
       Currently, this is the 1D ultrarelativistic steady-state wakefield model (eq. 19 of
-      `E. L. Saldin et al, NIMA 398, p. 373-394 (1997), DOI:10.1016/S0168-9002(97)00822-X <https://doi.org/10.1016/S0168-9002(97)00822-X>`__).
+      `E. L. Saldin et al., NIMA 398, p. 373-394 (1997), DOI:10.1016/S0168-9002(97)00822-X <https://doi.org/10.1016/S0168-9002(97)00822-X>`__).
+
+      This model does not include:
+
+      * the transient at the bend entrance: the steady-state force acts from the entrance on, while the CSR field builds up over a length of order :math:`(24 \sigma_z R^2)^{1/3}`, with the rms bunch length :math:`\sigma_z` and the bend radius :math:`R` (sec. 7 of Saldin et al.);
+      * CSR in the drift after a bend, where the CSR energy loss can exceed the loss inside the bend (secs. 5 and 6 of Saldin et al.);
+      * the transverse beam size and shielding by the vacuum chamber.
 
       .. note::
 

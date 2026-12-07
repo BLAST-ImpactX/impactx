@@ -178,6 +178,51 @@ def test_lost_particle_collection(case):
     assert num_valid == np.count_nonzero(survive)
 
 
+def test_runtime_attribute_added_after_collection():
+    """A real attribute added to the beam after the first collection of lost particles
+    (which adds the attribute s_lost to the lost particles) is copied by name: the
+    lost particles are collected as before."""
+    sim = ImpactX()
+
+    sim.particle_shape = 2
+    sim.space_charge = False
+    sim.slice_step_diagnostics = False
+    sim.diagnostics = False
+    sim.init_grids()
+
+    ref = sim.beam.ref
+    ref.set_species("proton").set_kin_energy_MeV(KIN_ENERGY_MEV)
+
+    x, y, t, px, py, pt = _beam()
+    if amr.ParallelDescriptor.IOProcessor():
+        sim.beam.add_n_particles(
+            x, y, t, px, py, pt, QM_EEV, bunch_charge=BUNCH_CHARGE_C
+        )
+
+    # the first collection, without losses
+    sim.lattice.append(elements.Drift(name="d1", ds=1.0, nslice=2))
+    sim.track_particles()
+
+    # an attribute after s_lost in the lost particles, then losses
+    sim.beam.add_real_comp("tag")
+    ax, ay = 1.0e-3, 1.5e-3  # half-apertures in m
+    sim.lattice.clear()
+    sim.lattice.append(
+        elements.Drift(name="mark", ds=1.0, aperture_x=ax, aperture_y=ay)
+    )
+    sim.track_particles()
+
+    num_valid = sim.beam.total_number_of_particles(only_valid=True)
+    num_all = sim.beam.total_number_of_particles(only_valid=False)
+
+    sim.finalize()
+
+    survive = (x / ax) ** 2 + (y / ay) ** 2 <= 1.0
+    assert 0 < np.count_nonzero(survive) < NPART
+    assert num_all == num_valid
+    assert num_valid == np.count_nonzero(survive)
+
+
 if __name__ == "__main__":
     for case in [
         "aperture",

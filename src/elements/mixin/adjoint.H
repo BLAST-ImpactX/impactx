@@ -133,6 +133,51 @@ namespace impactx::elements::mixin
     template <typename T_Element>
     struct AdjointConstants;
 
+    /** Element-uniform parts of the VJP by the reference energy, computed once per slice.
+     *
+     * The cotangent of the reference energy @c refpart.pt sums, over the particles, the
+     * derivative of the element's map by the energy of the slice-exit reference particle
+     * its push is prepared with. Specialized in the generated @c <ElementName>_adjoint.H
+     * of an element whose map depends on the reference energy (@see
+     * adjoint_reads_energy_v), like @c AdjointConstants; computed with
+     * @c adjoint_energy_constants, only by backward passes that need this cotangent.
+     *
+     * @tparam T_Element the element's GPU type
+     */
+    template <typename T_Element>
+    struct AdjointEnergyConstants;
+
+    /** Does the map of an element depend on the reference energy?
+     *
+     * Specialized to true in the generated @c <ElementName>_adjoint.H of such an element,
+     * which then defines @c adjoint_energy_constants and @c energy_adjoint (or, for an
+     * element that pushes with an integrator, @c phasespace_energy_adjoint).
+     *
+     * @tparam T_Element the element's GPU type
+     */
+    template <typename T_Element>
+    struct AdjointReadsEnergy : std::false_type {};
+
+    /** Does the push of the reference particle of an element change its energy?
+     *
+     * Specialized in the generated @c <ElementName>_adjoint.H of such an element, which
+     * then defines @c reference_energy_adjoint: the VJP of the push of the reference
+     * particle for its energy.
+     *
+     * @tparam T_Element the element's GPU type
+     */
+    template <typename T_Element>
+    struct AdjointChangesEnergy
+    {
+        /** the push changes the reference energy */
+        static constexpr bool value = false;
+        /** the derivative of the energy after the push by the energy before it is 1:
+         *  the cotangent of the energy passes the element unchanged */
+        static constexpr bool unit_derivative = true;
+        /** does the energy after the push depend on the parameter of a gradient slot? */
+        static constexpr bool depends_on (int /* slot */) { return false; }
+    };
+
 namespace adjoint_detail
 {
     template <typename T, typename = void>
@@ -208,6 +253,12 @@ namespace adjoint_detail
     inline constexpr bool adjoint_recovers_primal_v =
         adjoint_detail::adjoint_recovers_primal<std::decay_t<T_Element>>::value;
 
+    /** Does the map of the element's GPU type depend on the reference energy
+     *  (@see AdjointReadsEnergy)? */
+    template <typename T_Element>
+    inline constexpr bool adjoint_reads_energy_v =
+        AdjointReadsEnergy<std::decay_t<T_Element>>::value;
+
 } // namespace impactx::elements::mixin
 
 #ifdef ImpactX_ADJOINT
@@ -258,6 +309,38 @@ namespace adjoint_detail
         T_Real & AMREX_RESTRICT gsz,                                                        \
         T_Real * AMREX_RESTRICT grad_params,                                                \
         mixin::AdjointConstants<Self> const & AMREX_RESTRICT adjc,                          \
+        T_IdCpu const & AMREX_RESTRICT idcpu, RefPart const & AMREX_RESTRICT refpart)       \
+        const;                                                                              \
+    /** Element-uniform parts of the VJP by the reference energy, once per slice; see       \
+     *  mixin::AdjointEnergyConstants. Defined in <Element>_adjoint.H if the map depends   \
+     *  on the reference energy (mixin::adjoint_reads_energy_v). */                         \
+    /** VJP of the push of the reference particle, for its energy: g_energy enters as the \
+     *  cotangent of the energy after the push and leaves as that before it; the          \
+     *  parameter gradients accumulate (+=). At the reference particle before the push.   \
+     *  Defined in <Element>_adjoint.H if the push changes the reference energy           \
+     *  (mixin::AdjointChangesEnergy). */                                                 \
+    void reference_energy_adjoint (                                                         \
+        RefPart const & AMREX_RESTRICT refpart,                                             \
+        amrex::ParticleReal & AMREX_RESTRICT g_energy,                                      \
+        amrex::ParticleReal * AMREX_RESTRICT grad_params) const;                            \
+    mixin::AdjointEnergyConstants<Self>                                                     \
+    adjoint_energy_constants (RefPart const & AMREX_RESTRICT refpart) const;                \
+    /** Per-particle derivative of the map by the reference energy, at the INPUT primal     \
+     *  and with the OUTPUT cotangents g*_out: g_energy += g_out . dM/d(refpart.pt).        \
+     *  Defined with adjoint_energy_constants. */                                           \
+    template<typename T_Real = amrex::ParticleReal, typename T_IdCpu = uint64_t>            \
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE                                                \
+    void energy_adjoint (                                                                   \
+        T_Real const & AMREX_RESTRICT x, T_Real const & AMREX_RESTRICT y,                   \
+        T_Real const & AMREX_RESTRICT t,                                                    \
+        T_Real const & AMREX_RESTRICT px, T_Real const & AMREX_RESTRICT py,                 \
+        T_Real const & AMREX_RESTRICT pt,                                                   \
+        T_Real const & AMREX_RESTRICT gx_out, T_Real const & AMREX_RESTRICT gy_out,         \
+        T_Real const & AMREX_RESTRICT gt_out,                                               \
+        T_Real const & AMREX_RESTRICT gpx_out, T_Real const & AMREX_RESTRICT gpy_out,       \
+        T_Real const & AMREX_RESTRICT gpt_out,                                              \
+        T_Real & AMREX_RESTRICT g_energy,                                                   \
+        mixin::AdjointEnergyConstants<Self> const & AMREX_RESTRICT adje,                    \
         T_IdCpu const & AMREX_RESTRICT idcpu, RefPart const & AMREX_RESTRICT refpart)       \
         const;
 
@@ -318,6 +401,60 @@ namespace adjoint_detail
         T_Real & AMREX_RESTRICT g_zeval, T_Real & AMREX_RESTRICT g_tau,                     \
         T_Real * AMREX_RESTRICT grad_params,                                                \
         mixin::AdjointConstants<Self> const & AMREX_RESTRICT adjc,                          \
+        RefPart const & AMREX_RESTRICT refpart) const;                                      \
+    /** Element-uniform parts of the VJP by the reference energy, once per slice; see       \
+     *  mixin::AdjointEnergyConstants. Defined in <Element>_adjoint.H if the maps depend   \
+     *  on the reference energy (mixin::adjoint_reads_energy_v). */                         \
+    /** VJP of the push of the reference particle, for its energy: g_energy enters as the \
+     *  cotangent of the energy after the push and leaves as that before it; the          \
+     *  parameter gradients accumulate (+=). At the reference particle before the push.   \
+     *  Defined in <Element>_adjoint.H if the push changes the reference energy           \
+     *  (mixin::AdjointChangesEnergy). */                                                 \
+    void reference_energy_adjoint (                                                         \
+        RefPart const & AMREX_RESTRICT refpart,                                             \
+        amrex::ParticleReal & AMREX_RESTRICT g_energy,                                      \
+        amrex::ParticleReal * AMREX_RESTRICT grad_params) const;                            \
+    mixin::AdjointEnergyConstants<Self>                                                     \
+    adjoint_energy_constants (RefPart const & AMREX_RESTRICT refpart) const;                \
+    /** phasespace_adjoint, which also accumulates the derivative of the integration by    \
+     *  the reference energy: g_energy += g_out . dM/d(refpart.pt). */                      \
+    template<typename T_Real = amrex::ParticleReal, typename T_IdCpu = uint64_t>            \
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE                                                \
+    void phasespace_energy_adjoint (                                                        \
+        T_Real & AMREX_RESTRICT x, T_Real & AMREX_RESTRICT y, T_Real & AMREX_RESTRICT t,    \
+        T_Real & AMREX_RESTRICT px, T_Real & AMREX_RESTRICT py,                             \
+        T_Real & AMREX_RESTRICT pt,                                                         \
+        T_Real & AMREX_RESTRICT gx, T_Real & AMREX_RESTRICT gy, T_Real & AMREX_RESTRICT gt, \
+        T_Real & AMREX_RESTRICT gpx, T_Real & AMREX_RESTRICT gpy,                           \
+        T_Real & AMREX_RESTRICT gpt,                                                        \
+        T_Real * AMREX_RESTRICT grad_params,                                                \
+        T_Real & AMREX_RESTRICT g_energy,                                                   \
+        mixin::AdjointConstants<Self> const & AMREX_RESTRICT adjc,                          \
+        mixin::AdjointEnergyConstants<Self> const & AMREX_RESTRICT adje,                    \
+        T_IdCpu const & AMREX_RESTRICT idcpu, RefPart const & AMREX_RESTRICT refpart)       \
+        const;                                                                              \
+    /** Derivative of map1 by the reference energy, at its input and with the cotangents   \
+     *  of its output (g_energy +=); see IntegratorsAdjoint.H. */                           \
+    template<typename T_Real>                                                               \
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE                                                \
+    void map1_energy_adjoint (                                                              \
+        amrex::ParticleReal tau,                                                            \
+        amrex::SmallVector<T_Real, 6, 1> const & AMREX_RESTRICT particle,                   \
+        amrex::ParticleReal zeval,                                                          \
+        amrex::SmallVector<T_Real, 6, 1> const & AMREX_RESTRICT cot,                        \
+        T_Real const & AMREX_RESTRICT g_zeval, T_Real & AMREX_RESTRICT g_energy,            \
+        mixin::AdjointEnergyConstants<Self> const & AMREX_RESTRICT adje,                    \
+        RefPart const & AMREX_RESTRICT refpart) const;                                      \
+    /** Derivative of map2 by the reference energy; see map1_energy_adjoint. */             \
+    template<typename T_Real>                                                               \
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE                                                \
+    void map2_energy_adjoint (                                                              \
+        amrex::ParticleReal tau,                                                            \
+        amrex::SmallVector<T_Real, 6, 1> const & AMREX_RESTRICT particle,                   \
+        amrex::ParticleReal zeval,                                                          \
+        amrex::SmallVector<T_Real, 6, 1> const & AMREX_RESTRICT cot,                        \
+        T_Real const & AMREX_RESTRICT g_zeval, T_Real & AMREX_RESTRICT g_energy,            \
+        mixin::AdjointEnergyConstants<Self> const & AMREX_RESTRICT adje,                    \
         RefPart const & AMREX_RESTRICT refpart) const;
 #else
 #define IMPACTX_DECLARE_ADJOINT_MEMBERS(Self)

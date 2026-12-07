@@ -29,6 +29,7 @@ Conventions
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -45,6 +46,11 @@ PHASE = (X, Y, T, PX, PY, PT)
 
 # integer number of slices (constant per element instance)
 NSLICE = sp.Symbol("nslice", positive=True)
+
+# the energy of the reference particle, refpart.pt (= -gamma), as the maps read it,
+# and its gradient slot in ElementMap.energy_view
+REFERENCE_ENERGY = sp.Symbol("refpart_pt", real=True)
+REFERENCE_ENERGY_SLOT = "refpart.pt"
 
 # the constants of ablastr/constant.H that the element code reads, by their qualified
 # C++ name: the name of their symbol and their value (for the validation). The
@@ -169,11 +175,69 @@ class ElementMap:
     #: then not available (the integration has a runtime number of steps), and the VJP
     #: consists of the VJPs of the integrator's maps
     integration: Integration | None = None
+    #: the constant symbols of the map that depend on the reference energy (cached
+    #: members, reference-particle accessors like refpart.beta()) -> their definitions
+    #: in terms of REFERENCE_ENERGY and of constants that do not depend on it
+    energy_definitions: dict[sp.Symbol, sp.Expr] = field(default_factory=dict)
+    #: the reference energy after the push of the reference particle, in terms of the
+    #: reference particle before it (REFERENCE_ENERGY), the parameters and constants;
+    #: None if the push leaves it unchanged
+    reference_energy: sp.Expr | None = None
 
     @property
     def gpu_class(self) -> str:
         """The element's GPU type, e.g. "DriftGPU", which holds the kernel members."""
         return f"{self.name}GPU"
+
+    def energy_view(self) -> ElementMap | None:
+        """The map as a function of the reference energy: REFERENCE_ENERGY is one more
+        parameter, the last, in the slot REFERENCE_ENERGY_SLOT, and the constants that
+        depend on it are replaced by their definitions. None if the map does not
+        depend on the reference energy."""
+
+        def explicit(e):
+            return e.xreplace(self.energy_definitions)
+
+        exprs = []
+        if self.integration is None:
+            fwd = {k: explicit(e) for k, e in self.forward().items()}
+            exprs = list(fwd.values())
+            integration = None
+        else:
+            maps = {
+                name: {
+                    "particle": [explicit(e) for e in outputs["particle"]],
+                    "zeval": explicit(outputs["zeval"]),
+                }
+                for name, outputs in self.integration.maps.items()
+            }
+            exprs = [o for outputs in maps.values() for o in outputs["particle"]]
+            exprs += [outputs["zeval"] for outputs in maps.values()]
+            integration = dataclasses.replace(self.integration, maps=maps)
+            bounds = (self.integration.zin, self.integration.zout)
+            if any(REFERENCE_ENERGY in explicit(b).free_symbols for b in bounds):
+                raise ValueError(
+                    f"{self.name}: the bounds of the integration depend on the "
+                    "reference energy"
+                )
+        symbols = set().union(*(e.free_symbols for e in exprs))
+        if REFERENCE_ENERGY not in symbols:
+            return None
+        params = [*self.params, (REFERENCE_ENERGY_SLOT, REFERENCE_ENERGY)]
+        inputs = set(PHASE) | {s for _, s in params} | {NSLICE, TAU, ZEVAL}
+        return dataclasses.replace(
+            self,
+            params=params,
+            const_syms=sorted(symbols - inputs, key=str),
+            forward=(lambda: fwd) if integration is None else self.forward,
+            integration=integration,
+            definitions={
+                s: d
+                for s, d in self.definitions.items()
+                if s not in self.energy_definitions
+            },
+            energy_definitions={},
+        )
 
 
 # ---------------------------------------------------------------------------

@@ -12,8 +12,12 @@
 
 #include "particles/ImpactXParticleContainer.H"
 
+#include <AMReX_INT.H>
+#include <AMReX_REAL.H>
+
 #include <array>
 #include <string>
+#include <vector>
 
 
 namespace impactx
@@ -38,6 +42,54 @@ namespace impactx
         int gx = -1, gy = -1, gt = -1, gpx = -1, gpy = -1, gpt = -1;
         // GetRealData() indices of the spin cotangent components (if with_spin)
         int gsx = -1, gsy = -1, gsz = -1;
+    };
+
+    /** The cotangent of the reference energy in the backward pass.
+     *
+     * The maps of most elements depend on the energy of the reference particle
+     * (refpart.pt, through beta, gamma, the rigidity), and some elements change it (e.g.
+     * ShortRF with V and phase). The gradient of a parameter that changes the reference
+     * energy then includes the cotangent of the energy after the element: the sum, over
+     * all later slices and all particles, of the output cotangents times the derivative
+     * of the slice map by its reference energy.
+     *
+     * All pushes of the reference particle that have a VJP change the energy by an
+     * amount that does not depend on it (d pt_out / d pt_in = 1), so this cotangent is a
+     * plain sum: each particle accumulates its share in @c accumulator, and the sum is
+     * taken only where an element needs it.
+     */
+    struct EnergyCotangent
+    {
+        //! this slice carries the cotangent
+        bool active = false;
+        //! per-particle accumulators, in the order of the tiles of the beam (+=)
+        amrex::ParticleReal * accumulator = nullptr;
+        //! the number of accumulators, the particles of this rank
+        amrex::Long size = 0;
+        //! the part of the cotangent not in the accumulators: the cotangent of the
+        //! reference energy at the lattice exit (on one rank only, see MPI below)
+        amrex::ParticleReal carried = 0;
+        //! the element of this slice changes the reference energy with parameters whose
+        //! gradients are requested: sum the cotangent and apply its reference-push VJP
+        bool flush = false;
+    };
+
+    /** What the backward pass does with the cotangent of the reference energy.
+     *
+     * MPI: every rank passes the same request; @c exit_cotangent is the gradient of the
+     * loss, counted once; @c entrance_cotangent is summed over all ranks.
+     */
+    struct ReferenceEnergyAdjoint
+    {
+        //! lattice positions (0-based) of elements whose push of the reference particle
+        //! changes its energy with parameters whose gradients are requested
+        std::vector<int> elements;
+        //! compute the gradient w.r.t. the reference energy at the lattice entrance
+        bool entrance = false;
+        //! in: dL/d(refpart.pt) at the lattice exit
+        amrex::ParticleReal exit_cotangent = 0;
+        //! out: dL/d(refpart.pt) at the lattice entrance (if @c entrance)
+        amrex::ParticleReal entrance_cotangent = 0;
     };
 
     namespace adjoint_detail

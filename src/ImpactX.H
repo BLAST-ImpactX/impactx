@@ -150,15 +150,29 @@ namespace impactx
          * @param[in] param_elements lattice positions (0-based) whose parameter
          *            gradients are needed; the other elements only propagate the
          *            state cotangents. Default: none.
+         * @param[in,out] reference_energy the cotangent of the reference energy
+         *            (@see ReferenceEnergyAdjoint): the elements whose parameters that
+         *            change the reference energy are differentiated, the gradient of the
+         *            loss w.r.t. the exit energy, and the gradient w.r.t. the entrance
+         *            energy (out). Default (nullptr): all elements of param_elements
+         *            that change the reference energy, no gradient w.r.t. the exit
+         *            and the entrance energy.
          * @return per lattice position, in forward order: the element's parameter
          *         gradients, @c n_adjoint_params() values (zeros where not
          *         requested), summed over the MPI ranks
-         * @throws std::runtime_error if validate_adjoint fails or the cotangent
-         *         components are missing; std::out_of_range for a position outside the
-         *         lattice. The beam state is then unchanged.
+         * @throws std::runtime_error if validate_adjoint fails, the cotangent
+         *         components are missing, or an element of reference_energy does not
+         *         change the reference energy; std::out_of_range for a position outside
+         *         the lattice. The beam state is then unchanged.
+         * @throws std::logic_error if the pass pushed another number of slices than
+         *         the lattice has, which the cotangent of the reference energy relies on
+         *         (an internal error, found after the pass: the beam is then
+         *         back-tracked)
          */
         std::vector<std::vector<amrex::ParticleReal>>
-        track_particles_adjoint (std::vector<int> const & param_elements = {});
+        track_particles_adjoint (
+            std::vector<int> const & param_elements = {},
+            ReferenceEnergyAdjoint * reference_energy = nullptr);
 #endif
 
         /** Run the envelope tracking simulation loop

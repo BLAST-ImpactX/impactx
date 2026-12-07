@@ -312,6 +312,21 @@ namespace adjoint_detail
         }
     };
 
+    /** No cotangent of the reference energy in a slice (@see SliceEnergy). */
+    struct NoSliceEnergy {};
+
+    /** The cotangent of the reference energy in a slice: each particle adds the derivative
+     *  of the element's map by the reference energy, contracted with its output
+     *  cotangents, to its accumulator (@see EnergyCotangent). */
+    template <typename T_Pusher>
+    struct SliceEnergy
+    {
+        //! this tile's segment of the per-particle accumulators (+=)
+        amrex::ParticleReal* AMREX_RESTRICT m_g_energy;
+        //! element-uniform parts of the derivative by the reference energy, this slice
+        elements::mixin::AdjointEnergyConstants<T_Pusher> m_adje;
+    };
+
     /** Per-particle reverse-mode (VJP) functor for a single element slice.
      *
      * Back-tracking with gradients, fused into one pass over the particle data. Per
@@ -328,12 +343,20 @@ namespace adjoint_detail
      * Mirrors detail::PushSingleParticle (same SIMD load/write-back machinery). Works
      * for scalar (CPU/GPU) and SIMD index types.
      *
+     * With a @c SliceEnergy, it also accumulates the per-particle derivative of the map
+     * by the reference energy (energy_adjoint, at the INPUT primal and with the OUTPUT
+     * cotangents); as an empty base, @c NoSliceEnergy adds nothing to the functor.
+     *
      * @tparam T_Pusher a prepared pusher providing phasespace_adjoint (mixin::Adjoint),
      *                  @see elements::make_particle_pusher
+     * @tparam T_Energy NoSliceEnergy, or SliceEnergy<T_Pusher> for an element whose map
+     *                  depends on the reference energy
      */
-    template <typename T_Pusher>
-    struct AdjointSingleParticle
+    template <typename T_Pusher, typename T_Energy = NoSliceEnergy>
+    struct AdjointSingleParticle : T_Energy
     {
+        static constexpr bool with_energy = !std::is_same_v<T_Energy, NoSliceEnergy>;
+
         static constexpr int n_param = elements::mixin::adjoint_param_count_v<T_Pusher>;
         static_assert(n_param >= 1,
             "AdjointSingleParticle currently assumes at least one differentiable parameter.");
@@ -358,8 +381,10 @@ namespace adjoint_detail
             amrex::ParticleReal* AMREX_RESTRICT g_pt,
             uint64_t* AMREX_RESTRICT part_idcpu,
             amrex::ParticleReal* AMREX_RESTRICT grad_scratch,
-            amrex::Long grad_stride)
-            : m_inverse(std::move(inverse)), m_ref_entrance(std::move(ref_entrance)),
+            amrex::Long grad_stride,
+            T_Energy energy = T_Energy{})
+            : T_Energy(std::move(energy)),
+              m_inverse(std::move(inverse)), m_ref_entrance(std::move(ref_entrance)),
               m_forward(std::move(forward)), m_adjc(std::move(adjc)),
               m_ref_exit(std::move(ref_exit)),
               m_part_x(part_x), m_part_y(part_y), m_part_t(part_t),
@@ -406,10 +431,39 @@ namespace adjoint_detail
             amrex::GpuArray<RealType, n_param> grad_local;
             for (int p = 0; p < n_param; ++p) { grad_local[p] = RealType(amrex::ParticleReal(0)); }
 
-            m_forward.phasespace_adjoint(
-                x, y, t, px, py, pt,
-                gx, gy, gt, gpx, gpy, gpt,
-                grad_local.data(), m_adjc, idcpu, m_ref_exit);
+            if constexpr (with_energy) {
+                // the derivative by the reference energy, before the VJP turns the output
+                // cotangents into the input ones
+                decltype(auto) g_energy = load_pdata(this->m_g_energy, i);
+                using IdCpuType = std::decay_t<decltype(idcpu)>;
+                if constexpr (elements::mixin::adjoint_recovers_primal_v<T_Pusher>) {
+                    m_forward.phasespace_energy_adjoint(
+                        x, y, t, px, py, pt,
+                        gx, gy, gt, gpx, gpy, gpt,
+                        grad_local.data(), g_energy, m_adjc, this->m_adje, idcpu,
+                        m_ref_exit);
+                    constexpr auto PE =
+                        &T_Pusher::template phasespace_energy_adjoint<RealType, IdCpuType>;
+                    store_pdata<PE, 13, true>(g_energy, this->m_g_energy, i);
+                } else {
+                    m_forward.energy_adjoint(
+                        x, y, t, px, py, pt,
+                        gx, gy, gt, gpx, gpy, gpt,
+                        g_energy, this->m_adje, idcpu, m_ref_exit);
+                    constexpr auto PE =
+                        &T_Pusher::template energy_adjoint<RealType, IdCpuType>;
+                    store_pdata<PE, 12, true>(g_energy, this->m_g_energy, i);
+                    m_forward.phasespace_adjoint(
+                        x, y, t, px, py, pt,
+                        gx, gy, gt, gpx, gpy, gpt,
+                        grad_local.data(), m_adjc, idcpu, m_ref_exit);
+                }
+            } else {
+                m_forward.phasespace_adjoint(
+                    x, y, t, px, py, pt,
+                    gx, gy, gt, gpx, gpy, gpt,
+                    grad_local.data(), m_adjc, idcpu, m_ref_exit);
+            }
 
             // SIMD: write the recovered primal and the cotangents back to memory.
             // On scalar/GPU paths load_pdata returned references, so this is a no-op.
@@ -495,6 +549,11 @@ namespace adjoint_detail
      * @param[in] period current period (turn/cycle)
      * @param[in] param_grads compute the parameter gradients; without, only the primal
      *            and the state cotangents (grad_out keeps its values)
+     * @param[in] energy the cotangent of the reference energy, if this slice carries it
+     *            (nullptr or not active: it does not): an element whose map depends
+     *            on the reference energy adds its derivative to the accumulators, and
+     *            an element that changes it (flush) adds the cotangent times the
+     *            derivative of the energy by its parameters to grad_out
      */
     template <typename T_GPU>
     void push_all_adjoint (
@@ -504,7 +563,8 @@ namespace adjoint_detail
         amrex::ParticleReal * AMREX_RESTRICT grad_out,
         [[maybe_unused]] int step,
         [[maybe_unused]] int period,
-        bool param_grads = true)
+        bool param_grads = true,
+        EnergyCotangent const * energy = nullptr)
     {
         constexpr int n_param = elements::mixin::adjoint_param_count_v<T_GPU>;
 
@@ -543,6 +603,18 @@ namespace adjoint_detail
         static_assert(std::is_same_v<Pusher, T_GPU>,
             "adjoint (VJP): elements with a separate pusher type are not yet supported");
 
+        // the cotangent of the reference energy, if this slice carries it
+        bool const carry_energy = energy != nullptr && energy->active;
+        constexpr bool reads_energy = elements::mixin::adjoint_reads_energy_v<T_GPU>;
+        using SliceEnergy = std::conditional_t<reads_energy,
+            adjoint_detail::SliceEnergy<Pusher>, adjoint_detail::NoSliceEnergy>;
+        SliceEnergy slice_energy{};
+        if constexpr (reads_energy) {
+            if (carry_energy) {
+                slice_energy.m_adje = forward.adjoint_energy_constants(ref_exit);
+            }
+        }
+
         // The parameter gradients of this slice are summed over the particles either in
         // the fused kernel (AdjointReduction::fused, CUDA and HIP builds), or by a
         // separate kernel over a scratch of one value per particle and parameter,
@@ -565,6 +637,10 @@ namespace adjoint_detail
                 tile_offset[lev][index] = n_local;
                 n_local += tile.numParticles();
             }
+        }
+        if (carry_energy) {
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(energy->size == n_local,
+                "adjoint (VJP): the reference-energy accumulators do not match the beam");
         }
         bool const use_scratch = param_grads && !fused;
         amrex::Gpu::DeviceVector<amrex::ParticleReal> scratch(
@@ -607,30 +683,48 @@ namespace adjoint_detail
 
                 amrex::Long const offset = tile_offset[lev].at(pti.GetPairIndex());
 
-                adjoint_detail::AdjointSingleParticle<Pusher> const func(
-                    inverse, ref_part, forward, adjc, ref_exit,
-                    part_x, part_y, part_t, part_px, part_py, part_pt,
-                    g_x, g_y, g_t, g_px, g_py, g_pt,
-                    part_idcpu, use_scratch ? scratch_ptr + offset : nullptr, n_local);
+                // the fused pass over this tile, with the functor of this slice
+                auto const run = [&] (auto const & func)
+                {
+                    using Func = std::decay_t<decltype(func)>;
+                    if (!param_grads) {
+                        impactx::ParallelFor<
+                            Pusher, elements::mixin::detail::push_simd_ps<Pusher>::value>(
+                            np, adjoint_detail::StateOnly<Func>{func});
+                    } else if constexpr (fused) {
+                        fused_sums->eval(np, func);
+                    } else {
+                        // same scalar/SIMD choice as the element's own phase-space push,
+                        // so the inverse push recovers the primal as back-tracking does
+                        // (up to FMA contraction, which the compiler may choose
+                        // differently per kernel)
+                        impactx::ParallelFor<
+                            Pusher, elements::mixin::detail::push_simd_ps<Pusher>::value>(
+                            np, func);
+                    }
+                };
+                auto const functor = [&] (auto energy_part)
+                {
+                    return adjoint_detail::AdjointSingleParticle<Pusher, decltype(energy_part)>(
+                        inverse, ref_part, forward, adjc, ref_exit,
+                        part_x, part_y, part_t, part_px, part_py, part_pt,
+                        g_x, g_y, g_t, g_px, g_py, g_pt,
+                        part_idcpu, use_scratch ? scratch_ptr + offset : nullptr, n_local,
+                        energy_part);
+                };
 
-                if (!param_grads) {
-                    impactx::ParallelFor<
-                        Pusher, elements::mixin::detail::push_simd_ps<Pusher>::value>(
-                        np, adjoint_detail::StateOnly<decltype(func)>{func});
-                    continue;
+                if constexpr (reads_energy) {
+                    if (carry_energy) {
+                        SliceEnergy tile_energy = slice_energy;
+                        tile_energy.m_g_energy = energy->accumulator + offset;
+                        run(functor(tile_energy));
+                        continue;
+                    }
                 }
-                if constexpr (fused) {
-                    fused_sums->eval(np, func);
-                } else {
-                    // same scalar/SIMD choice as the element's own phase-space push, so
-                    // the inverse push recovers the primal as back-tracking does (up to
-                    // FMA contraction, which the compiler may choose differently per
-                    // kernel)
-                    impactx::ParallelFor<
-                        Pusher, elements::mixin::detail::push_simd_ps<Pusher>::value>(np, func);
-                }
+                run(functor(adjoint_detail::NoSliceEnergy{}));
             } // tiles
         } // levels
+
 
         if (!param_grads) { return; }  // grad_out keeps its values
 
@@ -644,6 +738,23 @@ namespace adjoint_detail
             sums = adjoint_detail::column_sums<n_param>(scratch_ptr, n_local);
         }
         for (int p = 0; p < n_param; ++p) { grad_out[p] += sums[p]; }
+
+        // the element changes the reference energy with requested parameters: the
+        // cotangent of the energy after it, times the derivative of that energy by them
+        using ChangesEnergy = elements::mixin::AdjointChangesEnergy<T_GPU>;
+        if constexpr (ChangesEnergy::value) {
+            static_assert(ChangesEnergy::unit_derivative,
+                "adjoint (VJP): an element whose energy change depends on the reference "
+                "energy needs the accumulators scaled (not yet implemented)");
+            if (carry_energy && energy->flush) {
+                // this slice's kernels added its own derivative to the accumulators
+                amrex::Gpu::streamSynchronizeAll();
+                amrex::ParticleReal g_energy = energy->carried + amrex::Reduce::Sum(
+                    energy->size, energy->accumulator, amrex::ParticleReal(0));
+                // at the slice-entrance reference particle, before the push
+                forward_element.reference_energy_adjoint(ref_part, g_energy, grad_out);
+            }
+        }
     }
 
 } // namespace impactx
@@ -653,12 +764,14 @@ namespace adjoint_detail
 #define IMPACTX_PUSH_ADJOINT_EXTERN_TEMPLATE(ElementType) \
     extern template void impactx::push_all_adjoint<ElementType>( \
         impactx::ImpactXParticleContainer &, impactx::AdjointState const &, \
-        ElementType const &, amrex::ParticleReal *, int, int, bool);
+        ElementType const &, amrex::ParticleReal *, int, int, bool, \
+        impactx::EnergyCotangent const *);
 
 #define IMPACTX_PUSH_ADJOINT_INSTANTIATE(ElementType) \
     template void impactx::push_all_adjoint<ElementType>( \
         impactx::ImpactXParticleContainer &, impactx::AdjointState const &, \
-        ElementType const &, amrex::ParticleReal *, int, int, bool);
+        ElementType const &, amrex::ParticleReal *, int, int, bool, \
+        impactx::EnergyCotangent const *);
 
 #else // !ImpactX_ADJOINT
 

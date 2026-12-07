@@ -168,6 +168,110 @@ namespace impactx::elements
 
 } // namespace impactx::elements
 
+namespace impactx::elements::mixin
+{
+    /** Element-uniform parts of the derivative of ExactDrift by the reference
+     *  energy, computed once per slice.
+     *
+     * Filled by @c ExactDriftGPU::adjoint_energy_constants from the prepared forward
+     * element and its reference particle; read by the per-particle kernel.
+     */
+    template<>
+    struct AdjointEnergyConstants<ExactDriftGPU>
+    {
+        amrex::ParticleReal e_0;  //!< -2/sqrt(1 - 1/((refpart.pt)*(refpart.pt)))
+        amrex::ParticleReal e_1;  //!< 2/sqrt(1 - 1/((refpart.pt)*(refpart.pt)))
+        amrex::ParticleReal e_2;  //!< -1/(((refpart.pt)*(refpart.pt)*(refpart.pt))*((1 - 1/((refpart.pt)*(refpart.pt)))*sqrt(1 - 1/((refpart.pt)*(refpart.pt)))))
+        amrex::ParticleReal e_3;  //!< -2/(((refpart.pt)*(refpart.pt)*(refpart.pt))*((1 - 1/((refpart.pt)*(refpart.pt)))*(1 - 1/((refpart.pt)*(refpart.pt)))))
+        amrex::ParticleReal e_4;  //!< -1/(((refpart.pt)*(refpart.pt)*(refpart.pt))*((1 - 1/((refpart.pt)*(refpart.pt)))*(1 - 1/((refpart.pt)*(refpart.pt)))))
+        amrex::ParticleReal e_5;  //!< m_ds/amrex::ParticleReal(nslice())
+        amrex::ParticleReal e_6;  //!< 1.0_prt/sqrt(1 - 1/((refpart.pt)*(refpart.pt)))
+        amrex::ParticleReal e_7;  //!< -m_ds/(amrex::ParticleReal(nslice())*((refpart.pt)*(refpart.pt)*(refpart.pt))*((1 - 1/((refpart.pt)*(refpart.pt)))*sqrt(1 - 1/((refpart.pt)*(refpart.pt)))))
+    };
+
+    /** The map of ExactDrift depends on the reference energy. */
+    template<>
+    struct AdjointReadsEnergy<ExactDriftGPU> : std::true_type {};
+} // namespace impactx::elements::mixin
+
+namespace impactx::elements
+{
+    /** Compute the element-uniform parts of the derivative by the reference
+     *  energy, once per slice; see adjoint_constants. */
+    inline mixin::AdjointEnergyConstants<ExactDriftGPU>
+    ExactDriftGPU::adjoint_energy_constants (
+        [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart
+    ) const
+    {
+        using namespace amrex::literals; // for _prt
+        using namespace std;
+
+        mixin::AdjointEnergyConstants<ExactDriftGPU> adje;
+        amrex::ParticleReal const cse_0 = 1 - 1/((refpart.pt)*(refpart.pt));
+        amrex::ParticleReal const cse_1 = 1.0_prt/(sqrt(cse_0));
+        amrex::ParticleReal const cse_2 = 2*cse_1;
+        amrex::ParticleReal const cse_3 = (1.0_prt/((refpart.pt)*(refpart.pt)*(refpart.pt)));
+        amrex::ParticleReal const cse_4 = cse_1*cse_3/cse_0;
+        amrex::ParticleReal const cse_5 = cse_3/((cse_0)*(cse_0));
+        amrex::ParticleReal const cse_6 = m_ds/amrex::ParticleReal(nslice());
+        adje.e_0 = -cse_2;
+        adje.e_1 = cse_2;
+        adje.e_2 = -cse_4;
+        adje.e_3 = -2*cse_5;
+        adje.e_4 = -cse_5;
+        adje.e_5 = cse_6;
+        adje.e_6 = cse_1;
+        adje.e_7 = -cse_4*cse_6;
+        return adje;
+    }
+
+    /** Per-particle derivative of the map of ExactDrift by the reference energy.
+     *
+     * The phase-space args are the element INPUT primal, as for
+     * phasespace_adjoint, and the g*_out args the OUTPUT cotangents, before
+     * phasespace_adjoint turns them into the input cotangents;
+     * g_energy += g_out . dM/d(refpart.pt), at the slice-exit reference energy
+     * the push is prepared with.
+     */
+    template<typename T_Real, typename T_IdCpu>
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    void ExactDriftGPU::energy_adjoint (
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT x,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT y,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT t,
+        T_Real const & AMREX_RESTRICT px,
+        T_Real const & AMREX_RESTRICT py,
+        T_Real const & AMREX_RESTRICT pt,
+        T_Real const & AMREX_RESTRICT gx_out,
+        T_Real const & AMREX_RESTRICT gy_out,
+        T_Real const & AMREX_RESTRICT gt_out,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT gpx_out,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT gpy_out,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT gpt_out,
+        T_Real & AMREX_RESTRICT g_energy,
+        [[maybe_unused]] mixin::AdjointEnergyConstants<ExactDriftGPU> const & AMREX_RESTRICT adje,
+        [[maybe_unused]] T_IdCpu const & AMREX_RESTRICT idcpu,
+        [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart
+    ) const
+    {
+        using namespace amrex::literals; // for _prt
+        using namespace std; // unqualified math for SIMD ADL
+
+        T_Real const cse_0 = ((pt)*(pt));
+        T_Real const cse_1 = ((px)*(px));
+        T_Real const cse_2 = ((py)*(py));
+        T_Real const cse_3 = adje.e_0*pt + cse_0 - cse_1 - cse_2 + 1;
+        T_Real const cse_4 = sqrt(cse_3);
+        T_Real const cse_5 = 1.0_prt/(cse_4);
+        T_Real const cse_6 = 1.0_prt/(cse_4 + 1);
+        T_Real const cse_7 = adje.e_1*pt - cse_0 + cse_1 + cse_2;
+        T_Real const cse_8 = cse_6*cse_7;
+        T_Real const cse_9 = adje.e_7*pt/cse_3;
+        g_energy += cse_5*(cse_9*gx_out*px + cse_9*gy_out*py + gt_out*(adje.e_5*cse_6*(adje.e_2*cse_7 + adje.e_3*pt + adje.e_4*cse_5*cse_8*pt) + cse_9*(adje.e_6*cse_8 - pt)));
+    }
+
+} // namespace impactx::elements
+
 // declare the per-element push_all_adjoint<> instantiation
 // (defined once in ExactDrift.cpp via IMPACTX_PUSH_ADJOINT_INSTANTIATE)
 IMPACTX_PUSH_ADJOINT_EXTERN_TEMPLATE(impactx::elements::ExactDriftGPU)

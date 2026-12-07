@@ -175,6 +175,79 @@ namespace impactx::elements
 
 } // namespace impactx::elements
 
+namespace impactx::elements::mixin
+{
+    /** Element-uniform parts of the derivative of Quad by the reference
+     *  energy, computed once per slice.
+     *
+     * Filled by @c QuadGPU::adjoint_energy_constants from the prepared forward
+     * element and its reference particle; read by the per-particle kernel.
+     */
+    template<>
+    struct AdjointEnergyConstants<QuadGPU>
+    {
+        amrex::ParticleReal e_0;  //!< -2*m_ds*refpart.pt/(amrex::ParticleReal(nslice())*((((refpart.pt)*(refpart.pt)) - 1)*(((refpart.pt)*(refpart.pt)) - 1)))
+    };
+
+    /** The map of Quad depends on the reference energy. */
+    template<>
+    struct AdjointReadsEnergy<QuadGPU> : std::true_type {};
+} // namespace impactx::elements::mixin
+
+namespace impactx::elements
+{
+    /** Compute the element-uniform parts of the derivative by the reference
+     *  energy, once per slice; see adjoint_constants. */
+    inline mixin::AdjointEnergyConstants<QuadGPU>
+    QuadGPU::adjoint_energy_constants (
+        [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart
+    ) const
+    {
+        using namespace amrex::literals; // for _prt
+        using namespace std;
+
+        mixin::AdjointEnergyConstants<QuadGPU> adje;
+        adje.e_0 = -2*m_ds*refpart.pt/(amrex::ParticleReal(nslice())*((((refpart.pt)*(refpart.pt)) - 1)*(((refpart.pt)*(refpart.pt)) - 1)));
+        return adje;
+    }
+
+    /** Per-particle derivative of the map of Quad by the reference energy.
+     *
+     * The phase-space args are the element INPUT primal, as for
+     * phasespace_adjoint, and the g*_out args the OUTPUT cotangents, before
+     * phasespace_adjoint turns them into the input cotangents;
+     * g_energy += g_out . dM/d(refpart.pt), at the slice-exit reference energy
+     * the push is prepared with.
+     */
+    template<typename T_Real, typename T_IdCpu>
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    void QuadGPU::energy_adjoint (
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT x,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT y,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT t,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT px,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT py,
+        T_Real const & AMREX_RESTRICT pt,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT gx_out,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT gy_out,
+        T_Real const & AMREX_RESTRICT gt_out,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT gpx_out,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT gpy_out,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT gpt_out,
+        T_Real & AMREX_RESTRICT g_energy,
+        [[maybe_unused]] mixin::AdjointEnergyConstants<QuadGPU> const & AMREX_RESTRICT adje,
+        [[maybe_unused]] T_IdCpu const & AMREX_RESTRICT idcpu,
+        [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart
+    ) const
+    {
+        using namespace amrex::literals; // for _prt
+        using namespace std; // unqualified math for SIMD ADL
+
+        g_energy += adje.e_0*gt_out*pt;
+    }
+
+} // namespace impactx::elements
+
 // declare the per-element push_all_adjoint<> instantiation
 // (defined once in Quad.cpp via IMPACTX_PUSH_ADJOINT_INSTANTIATE)
 IMPACTX_PUSH_ADJOINT_EXTERN_TEMPLATE(impactx::elements::QuadGPU)

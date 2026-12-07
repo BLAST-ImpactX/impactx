@@ -27,9 +27,18 @@ namespace impactx::elements::mixin
     struct AdjointConstants<ShortRFGPU>
     {
         amrex::ParticleReal u_0;  //!< 2*ablastr::constant::math::pi*m_freq/ablastr::constant::SI::c
-        amrex::ParticleReal u_1;  //!< 2*ablastr::constant::math::pi*m_V*m_freq/(ablastr::constant::SI::c*m_bgf)
-        amrex::ParticleReal u_2;  //!< m_bgi/m_bgf
-        amrex::ParticleReal u_3;  //!< 2*ablastr::constant::math::pi*m_V/(ablastr::constant::SI::c*m_bgf)
+        amrex::ParticleReal u_1;  //!< (1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase
+        amrex::ParticleReal u_2;  //!< 2*ablastr::constant::math::pi*m_V*m_freq/(ablastr::constant::SI::c*m_bgf)
+        amrex::ParticleReal u_3;  //!< sqrt(((m_V*cos((1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase) + refpart.pt)*(m_V*cos((1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase) + refpart.pt)) - 1)/m_bgf
+        amrex::ParticleReal u_4;  //!< 2*ablastr::constant::math::pi*m_V/(ablastr::constant::SI::c*m_bgf)
+        amrex::ParticleReal u_5;  //!< (m_V*cos((1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase) + refpart.pt)*cos((1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase)/sqrt(((m_V*cos((1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase) + refpart.pt)*(m_V*cos((1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase) + refpart.pt)) - 1)
+        amrex::ParticleReal u_6;  //!< cos((1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase)
+        amrex::ParticleReal u_7;  //!< 1.0_prt/(m_bgf)
+        amrex::ParticleReal u_8;  //!< (m_V*cos((1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase) + refpart.pt)*cos((1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase)/(m_bgf*sqrt(((m_V*cos((1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase) + refpart.pt)*(m_V*cos((1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase) + refpart.pt)) - 1))
+        amrex::ParticleReal u_9;  //!< (1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_V
+        amrex::ParticleReal u_10;  //!< -1.0_prt/180.0_prt*ablastr::constant::math::pi*m_V*(m_V*cos((1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase) + refpart.pt)*sin((1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase)/sqrt(((m_V*cos((1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase) + refpart.pt)*(m_V*cos((1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase) + refpart.pt)) - 1)
+        amrex::ParticleReal u_11;  //!< -1.0_prt/180.0_prt*ablastr::constant::math::pi*m_V*sin((1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase)
+        amrex::ParticleReal u_12;  //!< -1.0_prt/180.0_prt*ablastr::constant::math::pi*m_V*(m_V*cos((1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase) + refpart.pt)*sin((1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase)/(m_bgf*sqrt(((m_V*cos((1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase) + refpart.pt)*(m_V*cos((1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase) + refpart.pt)) - 1))
     };
 } // namespace impactx::elements::mixin
 
@@ -51,12 +60,31 @@ namespace impactx::elements
         mixin::AdjointConstants<ShortRFGPU> adjc;
         amrex::ParticleReal const cse_0 = 2*ablastr::constant::math::pi/ablastr::constant::SI::c;
         amrex::ParticleReal const cse_1 = cse_0*m_freq;
-        amrex::ParticleReal const cse_2 = 1.0_prt/(m_bgf);
-        amrex::ParticleReal const cse_3 = cse_2*m_V;
+        amrex::ParticleReal const cse_2 = (1.0_prt/180.0_prt)*ablastr::constant::math::pi;
+        amrex::ParticleReal const cse_3 = cse_2*m_phase;
+        amrex::ParticleReal const cse_4 = 1.0_prt/(m_bgf);
+        amrex::ParticleReal const cse_5 = cse_4*m_V;
+        amrex::ParticleReal const cse_6 = cos(cse_3);
+        amrex::ParticleReal const cse_7 = cse_6*m_V + refpart.pt;
+        amrex::ParticleReal const cse_8 = sqrt(((cse_7)*(cse_7)) - 1);
+        amrex::ParticleReal const cse_9 = cse_7/cse_8;
+        amrex::ParticleReal const cse_10 = cse_6*cse_9;
+        amrex::ParticleReal const cse_11 = cse_2*m_V;
+        amrex::ParticleReal const cse_12 = cse_11*sin(cse_3);
+        amrex::ParticleReal const cse_13 = cse_12*cse_9;
         adjc.u_0 = cse_1;
-        adjc.u_1 = cse_1*cse_3;
-        adjc.u_2 = cse_2*m_bgi;
-        adjc.u_3 = cse_0*cse_3;
+        adjc.u_1 = cse_3;
+        adjc.u_2 = cse_1*cse_5;
+        adjc.u_3 = cse_4*cse_8;
+        adjc.u_4 = cse_0*cse_5;
+        adjc.u_5 = cse_10;
+        adjc.u_6 = cse_6;
+        adjc.u_7 = cse_4;
+        adjc.u_8 = cse_10*cse_4;
+        adjc.u_9 = cse_11;
+        adjc.u_10 = -cse_13;
+        adjc.u_11 = -cse_12;
+        adjc.u_12 = -cse_13*cse_4;
         return adjc;
     }
 
@@ -73,9 +101,9 @@ namespace impactx::elements
         [[maybe_unused]] T_Real const & AMREX_RESTRICT x,
         [[maybe_unused]] T_Real const & AMREX_RESTRICT y,
         T_Real const & AMREX_RESTRICT t,
-        [[maybe_unused]] T_Real const & AMREX_RESTRICT px,
-        [[maybe_unused]] T_Real const & AMREX_RESTRICT py,
-        [[maybe_unused]] T_Real const & AMREX_RESTRICT pt,
+        T_Real const & AMREX_RESTRICT px,
+        T_Real const & AMREX_RESTRICT py,
+        T_Real const & AMREX_RESTRICT pt,
         [[maybe_unused]] T_Real & AMREX_RESTRICT gx,
         [[maybe_unused]] T_Real & AMREX_RESTRICT gy,
         T_Real & AMREX_RESTRICT gt,
@@ -98,12 +126,156 @@ namespace impactx::elements
         T_Real const gpt_out = gpt;
 
         // input-state cotangents J^T g_out, and parameter gradients (+=)
-        T_Real const cse_0 = gpt_out*sin(adjc.u_0*t + m_phi);
-        gt = adjc.u_1*cse_0 + gt_out;
-        gpx = adjc.u_2*gpx_out;
-        gpy = adjc.u_2*gpy_out;
-        gpt = adjc.u_2*gpt_out;
-        grad_params[0] += adjc.u_3*cse_0*t;
+        T_Real const cse_0 = adjc.u_0*t + adjc.u_1;
+        T_Real const cse_1 = sin(cse_0);
+        T_Real const cse_2 = cse_1*gpt_out;
+        T_Real const cse_3 = adjc.u_7*gpt_out;
+        T_Real const cse_4 = gpx_out*px;
+        T_Real const cse_5 = gpy_out*py;
+        gt = adjc.u_2*cse_2 + gt_out;
+        gpx = adjc.u_3*gpx_out;
+        gpy = adjc.u_3*gpy_out;
+        gpt = adjc.u_3*gpt_out;
+        grad_params[0] += adjc.u_4*cse_2*t;
+        grad_params[1] += adjc.u_8*cse_4 + adjc.u_8*cse_5 + cse_3*(adjc.u_5*pt + adjc.u_6 - cos(cse_0));
+        grad_params[2] += adjc.u_12*cse_4 + adjc.u_12*cse_5 + cse_3*(adjc.u_10*pt + adjc.u_11 + adjc.u_9*cse_1);
+    }
+
+} // namespace impactx::elements
+
+namespace impactx::elements::mixin
+{
+    /** Element-uniform parts of the derivative of ShortRF by the reference
+     *  energy, computed once per slice.
+     *
+     * Filled by @c ShortRFGPU::adjoint_energy_constants from the prepared forward
+     * element and its reference particle; read by the per-particle kernel.
+     */
+    template<>
+    struct AdjointEnergyConstants<ShortRFGPU>
+    {
+        amrex::ParticleReal e_0;  //!< sqrt(((m_V*cos((1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase) + refpart.pt)*(m_V*cos((1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase) + refpart.pt)) - 1)
+        amrex::ParticleReal e_1;  //!< 2*ablastr::constant::math::pi*m_freq/ablastr::constant::SI::c
+        amrex::ParticleReal e_2;  //!< (1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase
+        amrex::ParticleReal e_3;  //!< -m_V
+        amrex::ParticleReal e_4;  //!< m_V*cos((1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase)
+        amrex::ParticleReal e_5;  //!< -refpart.pt/((((refpart.pt)*(refpart.pt)) - 1)*sqrt(((refpart.pt)*(refpart.pt)) - 1))
+        amrex::ParticleReal e_6;  //!< (m_V*cos((1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase) + refpart.pt)/(sqrt(((refpart.pt)*(refpart.pt)) - 1)*sqrt(((m_V*cos((1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase) + refpart.pt)*(m_V*cos((1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase) + refpart.pt)) - 1))
+        amrex::ParticleReal e_7;  //!< -refpart.pt*sqrt(((m_V*cos((1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase) + refpart.pt)*(m_V*cos((1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase) + refpart.pt)) - 1)/((((refpart.pt)*(refpart.pt)) - 1)*sqrt(((refpart.pt)*(refpart.pt)) - 1))
+    };
+
+    /** The map of ShortRF depends on the reference energy. */
+    template<>
+    struct AdjointReadsEnergy<ShortRFGPU> : std::true_type {};
+} // namespace impactx::elements::mixin
+
+namespace impactx::elements
+{
+    /** Compute the element-uniform parts of the derivative by the reference
+     *  energy, once per slice; see adjoint_constants. */
+    inline mixin::AdjointEnergyConstants<ShortRFGPU>
+    ShortRFGPU::adjoint_energy_constants (
+        [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart
+    ) const
+    {
+        using namespace amrex::literals; // for _prt
+        using namespace std;
+
+        mixin::AdjointEnergyConstants<ShortRFGPU> adje;
+        amrex::ParticleReal const cse_0 = (1.0_prt/180.0_prt)*ablastr::constant::math::pi*m_phase;
+        amrex::ParticleReal const cse_1 = m_V*cos(cse_0);
+        amrex::ParticleReal const cse_2 = cse_1 + refpart.pt;
+        amrex::ParticleReal const cse_3 = sqrt(((cse_2)*(cse_2)) - 1);
+        amrex::ParticleReal const cse_4 = ((refpart.pt)*(refpart.pt)) - 1;
+        amrex::ParticleReal const cse_5 = 1.0_prt/(sqrt(cse_4));
+        amrex::ParticleReal const cse_6 = cse_5*refpart.pt/cse_4;
+        adje.e_0 = cse_3;
+        adje.e_1 = 2*ablastr::constant::math::pi*m_freq/ablastr::constant::SI::c;
+        adje.e_2 = cse_0;
+        adje.e_3 = -m_V;
+        adje.e_4 = cse_1;
+        adje.e_5 = -cse_6;
+        adje.e_6 = cse_2*cse_5/cse_3;
+        adje.e_7 = -cse_3*cse_6;
+        return adje;
+    }
+
+    /** Per-particle derivative of the map of ShortRF by the reference energy.
+     *
+     * The phase-space args are the element INPUT primal, as for
+     * phasespace_adjoint, and the g*_out args the OUTPUT cotangents, before
+     * phasespace_adjoint turns them into the input cotangents;
+     * g_energy += g_out . dM/d(refpart.pt), at the slice-exit reference energy
+     * the push is prepared with.
+     */
+    template<typename T_Real, typename T_IdCpu>
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    void ShortRFGPU::energy_adjoint (
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT x,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT y,
+        T_Real const & AMREX_RESTRICT t,
+        T_Real const & AMREX_RESTRICT px,
+        T_Real const & AMREX_RESTRICT py,
+        T_Real const & AMREX_RESTRICT pt,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT gx_out,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT gy_out,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT gt_out,
+        T_Real const & AMREX_RESTRICT gpx_out,
+        T_Real const & AMREX_RESTRICT gpy_out,
+        T_Real const & AMREX_RESTRICT gpt_out,
+        T_Real & AMREX_RESTRICT g_energy,
+        [[maybe_unused]] mixin::AdjointEnergyConstants<ShortRFGPU> const & AMREX_RESTRICT adje,
+        [[maybe_unused]] T_IdCpu const & AMREX_RESTRICT idcpu,
+        [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart
+    ) const
+    {
+        using namespace amrex::literals; // for _prt
+        using namespace std; // unqualified math for SIMD ADL
+
+        T_Real const cse_0 = adje.e_6 + adje.e_7;
+        g_energy += cse_0*gpx_out*px + cse_0*gpy_out*py + gpt_out*(adje.e_5*(adje.e_0*pt + adje.e_3*cos(adje.e_1*t + adje.e_2) + adje.e_4) + adje.e_6*pt);
+    }
+
+} // namespace impactx::elements
+
+namespace impactx::elements::mixin
+{
+    /** The push of the reference particle of ShortRF changes its energy. */
+    template<>
+    struct AdjointChangesEnergy<ShortRFGPU>
+    {
+        static constexpr bool value = true;
+        static constexpr bool unit_derivative = true;
+        static constexpr bool depends_on ([[maybe_unused]] int slot)
+        {
+            return slot == 1 || slot == 2;
+        }
+    };
+} // namespace impactx::elements::mixin
+
+namespace impactx::elements
+{
+    /** VJP of the push of the reference particle of ShortRF, for its energy.
+     *
+     * g_energy enters as the cotangent of the reference energy after the push
+     * and leaves as that before it; the parameter gradients accumulate (+=).
+     * Evaluated at the reference particle before the push.
+     */
+    inline void
+    ShortRFGPU::reference_energy_adjoint (
+        [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart,
+        amrex::ParticleReal & AMREX_RESTRICT g_energy,
+        amrex::ParticleReal * AMREX_RESTRICT grad_params
+    ) const
+    {
+        using namespace amrex::literals; // for _prt
+        using namespace std;
+
+        amrex::ParticleReal const g_energy_out = g_energy;
+        amrex::ParticleReal const cse_0 = (1.0_prt/180.0_prt)*ablastr::constant::math::pi;
+        amrex::ParticleReal const cse_1 = cse_0*m_phase;
+        grad_params[1] += -g_energy_out*cos(cse_1);
+        grad_params[2] += cse_0*g_energy_out*m_V*sin(cse_1);
     }
 
 } // namespace impactx::elements

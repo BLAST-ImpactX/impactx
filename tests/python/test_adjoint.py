@@ -30,7 +30,7 @@ def _np(tensor):
     return tensor.detach().cpu().numpy()
 
 
-def _assert_ulp_close(actual, expected, max_ulp=4):
+def _assert_ulp_close(actual, expected, max_ulp=4, scale=0.0):
     """Assert agreement within a few units in the last place (ULP), per component.
 
     The backward pass recovers the primal with the same element code as plain
@@ -39,12 +39,16 @@ def _assert_ulp_close(actual, expected, max_ulp=4):
     per inlining context (GCC by default with FMA-capable targets, e.g. -march=native
     with SIMD; NVCC by default on GPU), so a few operations can round differently.
     Agreement is therefore exact up to a few ULP, not bit for bit.
+
+    scale: compare in ULP of at least this magnitude, for a push that computes a
+    value as the difference of larger terms: a different rounding of these terms is
+    many ULP of a value near zero.
     """
     a = np.asarray(_np(actual) if torch.is_tensor(actual) else actual, dtype=float)
     b = np.asarray(
         _np(expected) if torch.is_tensor(expected) else expected, dtype=float
     )
-    ulp = np.spacing(np.maximum(np.abs(a), np.abs(b)))
+    ulp = np.spacing(np.maximum(np.maximum(np.abs(a), np.abs(b)), scale))
     diff = np.abs(a - b)
     assert np.all(diff <= max_ulp * ulp), (
         f"max deviation {np.max(diff / ulp)} ULP exceeds {max_ulp} ULP"
@@ -541,8 +545,9 @@ def test_nonlinear_lens_gradcheck():
 )
 def test_shortrf_gradcheck(phase):
     """gradcheck of a short RF cavity between drifts w.r.t. the beam state and the RF
-    frequency. With k t ~ 0.3 over the bunch, the kick is nonlinear in t; off the zero
-    crossing, the cavity also changes the reference energy of the drift after it.
+    frequency, voltage and phase. With k t ~ 0.3 over the bunch, the kick is nonlinear
+    in t; off the zero crossing, the cavity also changes the reference energy of the
+    drift after it, and the gradients of V and phase include that change.
 
     The frequency enters in GHz, since gradcheck steps by an absolute eps. The calls
     of gradcheck all start from the same reference energy: track() keeps the
@@ -559,31 +564,240 @@ def test_shortrf_gradcheck(phase):
         state = ixad.beam_state(sim, requires_grad=True)
         freq_ghz = (ixad.lattice_param(sim, 1, "freq") / 1e9).detach()
         freq_ghz.requires_grad_(True)
+        voltage = ixad.lattice_param(sim, 1, "V")
+        rf_phase = ixad.lattice_param(sim, 1, "phase")
 
-        def f(x, y, t, px, py, pt, freq_ghz):
-            out = ixad.track(
-                sim, x, y, t, px, py, pt, params={(1, "freq"): freq_ghz * 1e9}
-            )
+        def f(x, y, t, px, py, pt, freq_ghz, voltage, rf_phase):
+            params = {
+                (1, "freq"): freq_ghz * 1e9,
+                (1, "V"): voltage,
+                (1, "phase"): rf_phase,
+            }
+            out = ixad.track(sim, x, y, t, px, py, pt, params=params)
             return _normalized_loss(out)
 
         assert torch.autograd.gradcheck(
-            f, (*state, freq_ghz), eps=1e-6, atol=1e-6, rtol=1e-3
+            f, (*state, freq_ghz, voltage, rf_phase), eps=1e-6, atol=1e-6, rtol=1e-3
         )
     finally:
         sim.finalize()
 
 
-def test_shortrf_voltage_and_phase_not_differentiable():
-    """The voltage and phase of a ShortRF also change the reference energy, which the
-    backward pass does not differentiate: only its frequency is a parameter."""
+def _energy_lattice():
+    """A ShortRF that changes the reference energy (by 0.5 MeV), after a drift and
+    before elements whose maps depend on it, also through the rigidity (strengths in
+    T/m). Its kick V k t is about the energy spread of the beam, so that two periods
+    stay in the range where finite differences converge."""
+    return [
+        elements.Drift(ds=0.3, nslice=1, name="d0"),
+        elements.ShortRF(V=1.0e-3, freq=5.0e10, phase=-60.0, name="rf"),
+        elements.Drift(ds=0.4, nslice=2, name="d1"),
+        elements.Quad(ds=0.2, k=2.0, nslice=2, name="q"),
+        elements.ChrQuad(ds=0.2, k=-2.0, unit=1, nslice=1, name="cq"),
+        elements.Sbend(ds=0.5, rc=3.0, nslice=2, name="b"),
+        elements.ChrDrift(ds=0.3, nslice=1, name="cd"),
+        elements.ExactDrift(ds=0.3, nslice=1, name="ed"),
+        elements.ConstF(ds=0.3, kx=1.0, ky=-0.8, kt=1.0, nslice=1, name="cf"),
+        elements.ExactQuad(
+            ds=0.2, k=1.5, unit=1, int_order=4, mapsteps=2, nslice=1, name="eq"
+        ),
+    ]
+
+
+def _energy_ring():
+    """A compact period with a ShortRF, for two periods: the beam stays within a few
+    times its size, so that finite differences converge."""
+    return [
+        elements.Drift(ds=0.2, nslice=1, name="d0"),
+        elements.ShortRF(V=1.0e-3, freq=5.0e10, phase=-60.0, name="rf"),
+        elements.Quad(ds=0.2, k=2.0, nslice=2, name="q"),
+        elements.ChrDrift(ds=0.2, nslice=1, name="cd"),
+        elements.Sbend(ds=0.3, rc=3.0, nslice=1, name="b"),
+    ]
+
+
+# 100 MeV protons: beta = 0.43, so that the maps depend strongly on the reference energy
+_ENERGY_BEAM = dict(species="proton", kin_energy_MeV=100.0)
+
+
+@pytest.mark.parametrize(
+    "lattice,periods", [(_energy_lattice, 1), (_energy_ring, 2)], ids=["line", "ring"]
+)
+def test_reference_energy_gradcheck(lattice, periods):
+    """gradcheck w.r.t. the voltage and phase of a ShortRF, through the reference
+    energy it changes and the maps of all elements after it, and w.r.t. the reference
+    energy at the entrance, with the exit energy in the loss. With two periods, the
+    energy changes in both, and the first period carries the cotangent from the
+    second.
+
+    The voltage enters in units of 1e-3 and the frequency in GHz, since gradcheck
+    steps by an absolute eps."""
     from impactx import autograd as ixad
 
-    sim = _make_sim([elements.ShortRF(V=0.5, freq=5.0e11, phase=-60.0, name="rf")])
+    sim = _make_sim(lattice(), **_ENERGY_BEAM)
+    sim.periods = periods
     try:
-        assert elements.ShortRF.adjoint_param_names == ("freq",)
-        for name in ("V", "phase"):
-            with pytest.raises(KeyError, match=f"no differentiable parameter '{name}'"):
-                ixad.lattice_param(sim, 0, name)
+        state = ixad.beam_state(sim, requires_grad=True)
+        voltage_milli = (ixad.lattice_param(sim, 1, "V") * 1e3).detach()
+        voltage_milli.requires_grad_(True)
+        freq_ghz = (ixad.lattice_param(sim, 1, "freq") / 1e9).detach()
+        freq_ghz.requires_grad_(True)
+        rf_phase = ixad.lattice_param(sim, 1, "phase")
+        kin_energy = ixad.reference_kin_energy(sim)
+
+        def f(x, y, t, px, py, pt, voltage_milli, freq_ghz, rf_phase, kin_energy):
+            params = {
+                (1, "V"): voltage_milli * 1e-3,
+                (1, "freq"): freq_ghz * 1e9,
+                (1, "phase"): rf_phase,
+            }
+            *out, exit_energy = ixad.track(
+                sim,
+                x,
+                y,
+                t,
+                px,
+                py,
+                pt,
+                params=params,
+                kin_energy_MeV=kin_energy,
+                return_kin_energy=True,
+            )
+            return _normalized_loss(out) + 10.0 * exit_energy
+
+        inputs = (*state, voltage_milli, freq_ghz, rf_phase, kin_energy)
+        assert torch.autograd.gradcheck(f, inputs, eps=1e-6, atol=1e-6, rtol=1e-3)
+    finally:
+        sim.finalize()
+
+
+def test_reference_energy_shared_element():
+    """A ShortRF at two lattice positions is one element: the gradients of its voltage
+    and phase sum both energy changes, each through the maps after it, also when the
+    parameters are named at the later position only."""
+    from impactx import autograd as ixad
+
+    rf = elements.ShortRF(V=1.0e-3, freq=5.0e10, phase=-60.0, name="rf")
+    lattice = [
+        rf,
+        elements.Drift(ds=0.4, nslice=2, name="d"),
+        rf,
+        elements.Quad(ds=0.2, k=2.0, nslice=2, name="q"),
+    ]
+    sim = _make_sim(lattice, **_ENERGY_BEAM)
+    try:
+        state = ixad.beam_state(sim, requires_grad=True)
+        voltage_milli = (ixad.lattice_param(sim, 2, "V") * 1e3).detach()
+        voltage_milli.requires_grad_(True)
+        rf_phase = ixad.lattice_param(sim, 2, "phase")
+
+        def f(x, y, t, px, py, pt, voltage_milli, rf_phase):
+            params = {(2, "V"): voltage_milli * 1e-3, (2, "phase"): rf_phase}
+            out = ixad.track(sim, x, y, t, px, py, pt, params=params)
+            return _normalized_loss(out)
+
+        assert torch.autograd.gradcheck(
+            f, (*state, voltage_milli, rf_phase), eps=1e-6, atol=1e-6, rtol=1e-3
+        )
+    finally:
+        sim.finalize()
+
+
+def test_reference_energy_cotangent():
+    """The backward pass with and without the cotangent of the reference energy.
+
+    It changes only the gradients of the parameters that change the reference energy
+    (V and phase of the ShortRF), here by about 1 %: the state cotangents and the
+    other gradients stay those of the backward pass without it. Without a request, the
+    backward pass carries it from the elements of param_elements that change the
+    reference energy."""
+    from impactx import autograd as ixad
+
+    sim = _make_sim(_energy_lattice(), **_ENERGY_BEAM)
+    try:
+        impactx_pybind.add_cotangent_components(sim, False)
+        names = impactx_pybind.adjoint_cotangent_names
+        state0 = ixad.beam_state(sim)
+        ref0 = sim.beam.ref.copy()
+        positions = list(range(len(sim.lattice)))
+
+        def backward(reference_energy):
+            sim.beam.set_ref_particle(ref0)
+            ixad.set_beam_state(sim, *state0)
+            sim.track_particles()
+            ones = torch.ones_like(ixad.beam_state(sim)[0])
+            ixad._scatter(sim, names, [ones] * 6)
+            grads = impactx_pybind.track_particles_adjoint(
+                sim, positions, reference_energy
+            )
+            return grads, [_np(g).copy() for g in ixad._gather(sim, names)]
+
+        assert impactx_pybind.reference_energy_params(sim, 1) == [1, 2]  # V, phase
+        for i in positions[2:] + [0]:
+            assert impactx_pybind.reference_energy_params(sim, i) == []
+
+        without = impactx_pybind.ReferenceEnergyAdjoint()
+        with_energy = impactx_pybind.ReferenceEnergyAdjoint()
+        with_energy.elements = [1]
+        grads_without, cot_without = backward(without)
+        grads_with, cot_with = backward(with_energy)
+        grads_default, cot_default = backward(None)
+
+        tol = 1e-12 if state0[0].dtype == torch.float64 else 1e-5
+        for a, b in zip(cot_with, cot_without):
+            np.testing.assert_allclose(a, b, rtol=tol, atol=tol * np.abs(b).max())
+        for i in positions:
+            if i != 1:
+                np.testing.assert_allclose(grads_with[i], grads_without[i], rtol=tol)
+        np.testing.assert_allclose(grads_with[1][0], grads_without[1][0], rtol=tol)
+        for slot in (1, 2):  # V, phase
+            assert abs(grads_with[1][slot] - grads_without[1][slot]) > 1e-3 * abs(
+                grads_with[1][slot]
+            ), (slot, grads_with[1], grads_without[1])
+        for a, b in zip(grads_default, grads_with):
+            np.testing.assert_array_equal(a, b)
+        for a, b in zip(cot_default, cot_with):
+            np.testing.assert_array_equal(a, b)
+
+        not_changing = impactx_pybind.ReferenceEnergyAdjoint()
+        not_changing.elements = [3]
+        with pytest.raises(RuntimeError, match="does not change the reference energy"):
+            backward(not_changing)
+        outside = impactx_pybind.ReferenceEnergyAdjoint()
+        outside.elements = [len(sim.lattice)]
+        with pytest.raises(IndexError, match="reference_energy"):
+            backward(outside)
+    finally:
+        sim.finalize()
+
+
+def test_backward_keeps_latest_entrance_energy():
+    """A backward pass leaves the entrance energy as it found it, like the
+    parameters: set by the latest forward pass, also when that is not its own. Its
+    gradients are those of its own forward pass."""
+    from impactx import autograd as ixad
+
+    sim = _make_sim(_energy_lattice(), **_ENERGY_BEAM)
+    try:
+        state = ixad.beam_state(sim)
+        e1 = ixad.reference_kin_energy(sim)
+        e2 = (e1 + 1.0).detach().requires_grad_(True)
+
+        out1 = ixad.track(sim, *state, kin_energy_MeV=e1)
+        ref1 = _ref_values(sim.beam.ref)
+        loss1 = _normalized_loss(out1)
+        out2 = ixad.track(sim, *state, kin_energy_MeV=e2)
+        ref2 = _ref_values(sim.beam.ref)
+        assert not np.array_equal(ref1, ref2)
+
+        loss1.backward()
+        np.testing.assert_array_equal(_ref_values(sim.beam.ref), ref2)
+        grad_interleaved = float(e1.grad)
+
+        e1.grad = None
+        _normalized_loss(ixad.track(sim, *state, kin_energy_MeV=e1)).backward()
+        assert float(e1.grad) == grad_interleaved
+        del out2
     finally:
         sim.finalize()
 
@@ -1667,7 +1881,7 @@ _MANY_PARTICLE_CASES = {
     ),
     "ShortRF": (
         lambda: elements.ShortRF(V=0.5, freq=5.0e11, phase=-60.0, name="e"),
-        ["freq"],
+        ["freq", "V", "phase"],
     ),
 }
 
@@ -1711,7 +1925,10 @@ def test_many_particles_gradients(case):
             element.push(sim.beam)
         element.reverse()
         for a, b in zip(recovered, ixad.beam_state(sim)):
-            _assert_ulp_close(a, b)
+            # ShortRF computes pt as pt + V cos(phi) - V cos(k t + phi), from terms
+            # larger than most pt: compare in ULP of the largest one in the beam
+            scale = float(np.abs(_np(b)).max()) if case == "ShortRF" else 0.0
+            _assert_ulp_close(a, b, scale=scale)
 
         # parameter gradients vs. central finite differences
         values = [(n, float(params[(0, n)])) for n in names]

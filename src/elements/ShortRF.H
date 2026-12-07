@@ -384,11 +384,12 @@ namespace impactx::elements
         /** Differentiable float parameters, in grad_* order (autograd glue).
          *
          * V and phase also change the energy of the reference particle, and with it
-         * the maps of all elements after this one: their gradients would need the
-         * derivatives of the reference particle, which the backward pass does not
-         * compute.
+         * the maps of all elements after this one: their gradients include the
+         * cotangent of the reference energy, which the backward pass carries from these
+         * elements (reference_energy_adjoint).
          */
-        static constexpr std::array<char const *, 1> adjoint_param_names = {"freq"};
+        static constexpr std::array<char const *, 3> adjoint_param_names =
+            {"freq", "V", "phase"};
         IMPACTX_DECLARE_ADJOINT_MEMBERS(ShortRFGPU)
 #endif // ImpactX_ADJOINT
 

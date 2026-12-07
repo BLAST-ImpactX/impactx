@@ -5,11 +5,17 @@ For each element with a VJP (an element ``<Name>GPU`` that declares
 ``adjoint_param_names``), this translates the C++ push to a SymPy forward map
 (``cxx_frontend.py``) and derives:
 
-* the **state cotangent** ``g_in = J^T g_out`` (J of the forward map), and
+* the **state cotangent** ``g_in = J^T g_out`` (J of the forward map),
 * the **parameter gradients** ``grad_p = sum_j g_out_j d(out_j)/d(p)`` for every
-  differentiable float member ``p``,
+  differentiable float member ``p``, and
+* for a map that depends on the reference energy ``refpart.pt``, the **energy
+  cotangent** ``g_energy = sum_j g_out_j d(out_j)/d(refpart.pt)``, in functions of
+  their own (``energy_adjoint``), which only backward passes that carry the cotangent
+  of the reference energy call, and
+* for an element whose push of the reference particle changes its energy, the VJP of
+  that push for the energy (``reference_energy_adjoint``, on the host),
 
-both evaluated at the element INPUT primal. The primal itself is recovered with the
+all evaluated at the element INPUT primal. The primal itself is recovered with the
 element's own C++ inverse push (``reverse()`` + ``push``), so no inverse is generated.
 
 It CSE-reduces them and emits the out-of-line definitions of the element's
@@ -46,6 +52,7 @@ from forward_maps import (
     FUNCTION_FAMILIES,
     NSLICE,
     PHASE,
+    REFERENCE_ENERGY,
     TAU,
     ZEVAL,
     ElementMap,
@@ -252,12 +259,15 @@ class _Hoister:
     ``varying``: the symbols that are not uniform over a slice; by default the phase
     space and the cotangents. The maps of an integrator also vary with their step
     size and the independent variable.
+
+    ``prefix``: the names of the constants, e.g. ``adjc.u_`` for ``adjc.u_0``.
     """
 
-    def __init__(self, varying=_PARTICLE_SYMBOLS):
+    def __init__(self, varying=_PARTICLE_SYMBOLS, prefix="adjc.u_"):
         self.constants = {}  # uniform expr -> constant symbol, in creation order
         #: the symbols that are not uniform over a slice
         self.varying = frozenset(varying)
+        self.prefix = prefix
 
     def _hoistable(self, expr: sp.Expr) -> bool:
         """Can this expression be a per-slice constant (uniform and real)?"""
@@ -267,7 +277,9 @@ class _Hoister:
         if expr.is_Atom:
             return expr  # numbers and single (member) symbols are read directly
         if expr not in self.constants:
-            self.constants[expr] = sp.Symbol(f"adjc.u_{len(self.constants)}", real=True)
+            self.constants[expr] = sp.Symbol(
+                f"{self.prefix}{len(self.constants)}", real=True
+            )
         return self.constants[expr]
 
     def __call__(self, expr: sp.Expr) -> sp.Expr:
@@ -333,6 +345,141 @@ def _build(el: ElementMap):
     return cg_pairs, used_phase, hoist.constants
 
 
+def _build_energy(el: ElementMap):
+    """The derivative of the map by the reference energy, contracted with the output
+    cotangents: (pairs, constants), or None if the map does not depend on it.
+
+    Like the VJP, evaluated at the element INPUT primal; its element-uniform parts are
+    the per-slice constants ``adje.e_<n>``.
+    """
+    view = el.energy_view()
+    if view is None:
+        return None
+    fwd = view.forward()
+    g = sum(
+        G_OUT[j] * sp.diff(fwd[k], REFERENCE_ENERGY) for j, k in enumerate(PHASE_NAMES)
+    )
+    hoist = _Hoister(prefix="adje.e_")
+    return [("g_energy += ", hoist(_cxx_subs(g, view)))], hoist.constants
+
+
+def _reference_energy_adjoint(el: ElementMap, printer) -> list[str]:
+    """For an element whose push of the reference particle changes its energy: the
+    specialization of mixin::AdjointChangesEnergy and the definition of
+    reference_energy_adjoint, the VJP of the push for the energy (host code). Appended
+    after the VJP, which it leaves unchanged."""
+    pt_out = el.reference_energy
+    g = sp.Symbol("g_energy_out", real=True)
+    pairs = []
+    depends = []
+    for idx, (_, p) in enumerate(el.params):
+        d = sp.diff(pt_out, p)
+        if d != 0:
+            depends.append(idx)
+            pairs.append((f"grad_params[{idx}] += ", _cxx_subs(g * d, el)))
+    d_in = sp.simplify(sp.diff(pt_out, REFERENCE_ENERGY))
+    unit = d_in == 1
+    if not unit:
+        pairs.append(("g_energy = ", _cxx_subs(g * d_in, el)))
+    condition = " || ".join(f"slot == {i}" for i in depends) or "false"
+    lines = _emit_block(
+        pairs, printer, sp.numbered_symbols("cse_"), "        ", "amrex::ParticleReal"
+    )
+    read = set().union(*(e.free_symbols for _, e in pairs)) if pairs else set()
+    out = ["", "} // namespace impactx::elements", ""]
+    out.append("namespace impactx::elements::mixin")
+    out.append("{")
+    out.append(
+        f"    /** The push of the reference particle of {el.name} changes its energy. */"
+    )
+    out.append("    template<>")
+    out.append(f"    struct AdjointChangesEnergy<{el.gpu_class}>")
+    out.append("    {")
+    out.append("        static constexpr bool value = true;")
+    out.append(f"        static constexpr bool unit_derivative = {str(unit).lower()};")
+    out.append("        static constexpr bool depends_on ([[maybe_unused]] int slot)")
+    out.append("        {")
+    out.append(f"            return {condition};")
+    out.append("        }")
+    out.append("    };")
+    out.append("} // namespace impactx::elements::mixin")
+    out.append("")
+    out.append("namespace impactx::elements")
+    out.append("{")
+    out.append(
+        f"    /** VJP of the push of the reference particle of {el.name}, for its energy."
+    )
+    out.append("     *")
+    out.append(
+        "     * g_energy enters as the cotangent of the reference energy after the push"
+    )
+    out.append(
+        "     * and leaves as that before it; the parameter gradients accumulate (+=)."
+    )
+    out.append("     * Evaluated at the reference particle before the push.")
+    out.append("     */")
+    out.append("    inline void")
+    out.append(f"    {el.gpu_class}::reference_energy_adjoint (")
+    out.append("        [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart,")
+    out.append("        amrex::ParticleReal & AMREX_RESTRICT g_energy,")
+    out.append(
+        f"        {_maybe_unused(bool(depends))}"
+        "amrex::ParticleReal * AMREX_RESTRICT grad_params"
+    )
+    out.append("    ) const")
+    out.append("    {")
+    out.append("        using namespace amrex::literals; // for _prt")
+    out.append("        using namespace std;")
+    out.append("")
+    if g in read:
+        out.append(f"        amrex::ParticleReal const {g} = g_energy;")
+    out += lines
+    out.append("    }")
+    return out
+
+
+def _energy_adjoint(el: ElementMap, pairs, printer) -> list[str]:
+    """The definition of energy_adjoint: g_energy += g_out . dM/d(refpart.pt)."""
+    read = set().union(*(e.free_symbols for _, e in pairs))
+    C = "T_Real const & AMREX_RESTRICT"
+    args = [f"{_maybe_unused(sym in read)}{C} {sym}" for sym in (*PHASE, *G_OUT)]
+    args += [
+        "T_Real & AMREX_RESTRICT g_energy",
+        f"[[maybe_unused]] mixin::AdjointEnergyConstants<{el.gpu_class}> const & "
+        "AMREX_RESTRICT adje",
+        "[[maybe_unused]] T_IdCpu const & AMREX_RESTRICT idcpu",
+        "[[maybe_unused]] RefPart const & AMREX_RESTRICT refpart",
+    ]
+    temp_type = "auto" if el.complex_values else "T_Real"
+    lines = _emit_block(
+        pairs, printer, sp.numbered_symbols("cse_"), "        ", temp_type
+    )
+    out = [
+        f"    /** Per-particle derivative of the map of {el.name} by the reference energy.",
+        "     *",
+        "     * The phase-space args are the element INPUT primal, as for",
+        "     * phasespace_adjoint, and the g*_out args the OUTPUT cotangents, before",
+        "     * phasespace_adjoint turns them into the input cotangents;",
+        "     * g_energy += g_out . dM/d(refpart.pt), at the slice-exit reference energy",
+        "     * the push is prepared with.",
+        "     */",
+        "    template<typename T_Real, typename T_IdCpu>",
+        "    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE",
+        f"    void {el.gpu_class}::energy_adjoint (",
+        "        " + ",\n        ".join(args),
+        "    ) const",
+        "    {",
+        "        using namespace amrex::literals; // for _prt",
+        "        using namespace std; // unqualified math for SIMD ADL",
+    ]
+    if any("Complex(" in line for line in lines):
+        out.append("        using Complex = amrex::GpuComplex<T_Real>;")
+    out.append("")
+    out += lines
+    out.append("    }")
+    return out
+
+
 def _signature(
     el: ElementMap,
     method: str,
@@ -372,7 +519,6 @@ def _signature(
 def _header_begin(el: ElementMap, printer, constants, includes) -> list[str]:
     """The generated header up to and with adjoint_constants: the per-slice constants
     of the VJP."""
-    const_temp_type = "auto" if el.complex_values else "amrex::ParticleReal"
     out = []
     out.append(
         "/* THIS FILE IS AUTO-GENERATED by src/elements/adjoint/generate_adjoints.py"
@@ -420,15 +566,7 @@ def _header_begin(el: ElementMap, printer, constants, includes) -> list[str]:
     )
     out.append("     * and its reference particle; read by the per-particle kernel.")
     out.append("     */")
-    out.append("    template<>")
-    out.append(f"    struct AdjointConstants<{el.gpu_class}>")
-    out.append("    {")
-    for expr, sym in constants.items():
-        member = sym.name.removeprefix("adjc.")
-        out.append(
-            f"        amrex::ParticleReal {member};  //!< {printer.doprint(expr)}"
-        )
-    out.append("    };")
+    out += _constants_struct(el, printer, constants, "AdjointConstants")
     out.append("} // namespace impactx::elements::mixin")
     out.append("")
     out.append("namespace impactx::elements")
@@ -444,8 +582,34 @@ def _header_begin(el: ElementMap, printer, constants, includes) -> list[str]:
         "     * the slice-exit reference particle), with that reference particle."
     )
     out.append("     */")
-    out.append(f"    inline mixin::AdjointConstants<{el.gpu_class}>")
-    out.append(f"    {el.gpu_class}::adjoint_constants (")
+    out += _constants_function(
+        el, printer, constants, "AdjointConstants", "adjoint_constants", "adjc"
+    )
+    return out
+
+
+def _constants_struct(el: ElementMap, printer, constants, struct: str) -> list[str]:
+    """The specialization of the struct of per-slice constants (e.g.
+    mixin::AdjointConstants) for the element: one member per constant."""
+    out = ["    template<>", f"    struct {struct}<{el.gpu_class}>", "    {"]
+    for expr, sym in constants.items():
+        member = sym.name.split(".", 1)[1]
+        out.append(
+            f"        amrex::ParticleReal {member};  //!< {printer.doprint(expr)}"
+        )
+    out.append("    };")
+    return out
+
+
+def _constants_function(
+    el: ElementMap, printer, constants, struct: str, method: str, var: str
+) -> list[str]:
+    """The definition of the element's member function that computes its per-slice
+    constants (e.g. adjoint_constants), returned in a mixin::<struct> named var."""
+    const_temp_type = "auto" if el.complex_values else "amrex::ParticleReal"
+    out = []
+    out.append(f"    inline mixin::{struct}<{el.gpu_class}>")
+    out.append(f"    {el.gpu_class}::{method} (")
     out.append("        [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart")
     out.append("    ) const")
     out.append("    {")
@@ -462,11 +626,58 @@ def _header_begin(el: ElementMap, printer, constants, includes) -> list[str]:
     if any("Complex(" in line for line in const_lines):
         out.append("        using Complex = amrex::GpuComplex<amrex::ParticleReal>;")
     out.append("")
-    out.append(f"        mixin::AdjointConstants<{el.gpu_class}> adjc;")
+    out.append(f"        mixin::{struct}<{el.gpu_class}> {var};")
     out.extend(const_lines)
-    out.append("        return adjc;")
+    out.append(f"        return {var};")
     out.append("    }")
     out.append("")
+    return out
+
+
+def _energy_begin(el: ElementMap, printer, constants) -> list[str]:
+    """The start of the part of the generated header for the cotangent of the reference
+    energy: its per-slice constants, the AdjointReadsEnergy trait and the function that
+    computes the constants. Appended after the VJP, which it leaves unchanged."""
+    out = ["", "} // namespace impactx::elements", ""]
+    out.append("namespace impactx::elements::mixin")
+    out.append("{")
+    out.append(
+        "    /** Element-uniform parts of the derivative of "
+        + el.name
+        + " by the reference"
+    )
+    out.append("     *  energy, computed once per slice.")
+    out.append("     *")
+    out.append(
+        "     * Filled by @c "
+        + el.gpu_class
+        + "::adjoint_energy_constants from the prepared forward"
+    )
+    out.append(
+        "     * element and its reference particle; read by the per-particle kernel."
+    )
+    out.append("     */")
+    out += _constants_struct(el, printer, constants, "AdjointEnergyConstants")
+    out.append("")
+    out.append(f"    /** The map of {el.name} depends on the reference energy. */")
+    out.append("    template<>")
+    out.append(f"    struct AdjointReadsEnergy<{el.gpu_class}> : std::true_type {{}};")
+    out.append("} // namespace impactx::elements::mixin")
+    out.append("")
+    out.append("namespace impactx::elements")
+    out.append("{")
+    out.append(
+        "    /** Compute the element-uniform parts of the derivative by the reference"
+    )
+    out.append("     *  energy, once per slice; see adjoint_constants. */")
+    out += _constants_function(
+        el,
+        printer,
+        constants,
+        "AdjointEnergyConstants",
+        "adjoint_energy_constants",
+        "adje",
+    )
     return out
 
 
@@ -574,6 +785,14 @@ def generate_header(el: ElementMap) -> str:
         out.append(f"            {grad_args}adjc, idcpu, refpart);")
         out.append("    }")
 
+    energy = _build_energy(el)
+    if energy is not None:
+        energy_pairs, energy_constants = energy
+        out += _energy_begin(el, printer, energy_constants)
+        out += _energy_adjoint(el, energy_pairs, printer)
+    if el.reference_energy is not None:
+        out += _reference_energy_adjoint(el, printer)
+
     out += _header_end(el)
     return "\n".join(out)
 
@@ -633,6 +852,82 @@ def _build_integrated(el: ElementMap):
         if e != 0:
             bounds.append((f"grad_params[{idx}] += ", hoist(e)))
     return maps, bounds, hoist.constants, per_particle, g_entries
+
+
+def _build_integrated_energy(el: ElementMap):
+    """The derivatives of the maps of an integrator by the reference energy, contracted
+    with the cotangents of their outputs: ({map name: pairs}, constants), or None if
+    the maps do not depend on it. Evaluated at the input of each map, as its VJP."""
+    view = el.energy_view()
+    if view is None:
+        return None
+    integ = view.integration
+    g_entries = [G_OUT[PHASE_NAMES.index(n)] for n in integ.entries]
+    per_particle = frozenset(integ.entry_symbols) | frozenset(g_entries) | {GZ_OUT}
+    hoist = _Hoister(per_particle | {TAU, ZEVAL}, prefix="adje.e_")
+    maps = {}
+    for name, outputs in integ.maps.items():
+        outs = [*outputs["particle"], outputs["zeval"]]
+        cots = [*g_entries, GZ_OUT]
+        g = sum(c * sp.diff(o, REFERENCE_ENERGY) for c, o in zip(cots, outs))
+        g = _cxx_subs(g, view)
+        maps[name] = [("g_energy += ", hoist(g))] if g != 0 else []
+    return maps, hoist.constants
+
+
+def _map_energy_adjoint(el, name, pairs, printer, varying, g_entries) -> list[str]:
+    """The definition of mapK_energy_adjoint: the derivative of the map mapK of an
+    integrator by the reference energy, g_energy += cot . d(mapK)/d(refpart.pt)."""
+    entries = el.integration.entry_symbols
+    read = set().union(*(e.free_symbols for _, e in pairs)) if pairs else set()
+    lines = _emit_block(
+        pairs,
+        printer,
+        sp.numbered_symbols("cse_"),
+        "        ",
+        "T_Real",
+        varying=varying,
+    )
+    vector = "amrex::SmallVector<T_Real, 6, 1> const & AMREX_RESTRICT"
+    args = [
+        f"{_maybe_unused(TAU in read)}amrex::ParticleReal const tau",
+        f"{_maybe_unused(any(s in read for s in entries))}{vector} particle",
+        f"{_maybe_unused(ZEVAL in read)}amrex::ParticleReal const zeval",
+        f"{_maybe_unused(any(g in read for g in g_entries))}{vector} cot",
+        f"{_maybe_unused(GZ_OUT in read)}T_Real const & AMREX_RESTRICT g_zeval",
+        f"{_maybe_unused(bool(pairs))}T_Real & AMREX_RESTRICT g_energy",
+        f"[[maybe_unused]] mixin::AdjointEnergyConstants<{el.gpu_class}> const & "
+        "AMREX_RESTRICT adje",
+        "[[maybe_unused]] RefPart const & AMREX_RESTRICT refpart",
+    ]
+    out = [
+        f"    /** The derivative of {name} by the reference energy, at its input and with",
+        "     *  the cotangents of its output: g_energy += cot . d(map)/d(refpart.pt)",
+        "     *  (see IntegratorsAdjoint.H).",
+        "     */",
+        "    template<typename T_Real>",
+        "    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE",
+        f"    void {el.gpu_class}::{name}_energy_adjoint (",
+        "        " + ",\n        ".join(args),
+        "    ) const",
+        "    {",
+        "        using namespace amrex::literals; // for _prt",
+        "        using namespace std; // unqualified math for SIMD ADL",
+        "",
+        "        // the input of the map, and the cotangents of its output",
+    ]
+    for i, sym in enumerate(entries):
+        if sym in read:
+            out.append(f"        T_Real const {sym} = particle({i + 1});")
+    for i, g in enumerate(g_entries):
+        if g in read:
+            out.append(f"        T_Real const {g} = cot({i + 1});")
+    if GZ_OUT in read:
+        out.append(f"        T_Real const {GZ_OUT} = g_zeval;")
+    out.append("")
+    out += lines
+    out.append("    }")
+    return out
 
 
 def _maybe_unused(used: bool) -> str:
@@ -705,9 +1000,15 @@ def _map_adjoint(el, name, pairs, printer, varying, g_entries) -> list[str]:
     return out
 
 
-def _integrated_phasespace_adjoint(el, bounds, printer, varying) -> list[str]:
+def _integrated_phasespace_adjoint(
+    el, bounds, printer, varying, energy=False
+) -> list[str]:
     """The phase-space VJP of an element that pushes with an integrator: the adjoint
-    integrator, which also recovers the input of the integration."""
+    integrator, which also recovers the input of the integration.
+
+    energy: phasespace_energy_adjoint instead, which also accumulates the derivative
+    of the integration by the reference energy (g_energy +=).
+    """
     integ = el.integration
     read = set().union(*(e.free_symbols for _, e in bounds)) if bounds else set()
     names = integ.entries
@@ -724,22 +1025,46 @@ def _integrated_phasespace_adjoint(el, bounds, printer, varying) -> list[str]:
     call_args = [integ.cxx_zin, integ.cxx_zout, integ.cxx_nsteps, *order]
     phase = ",\n        ".join(f"T_Real & AMREX_RESTRICT {n}" for n in PHASE_NAMES)
     cots = ",\n        ".join(f"T_Real & AMREX_RESTRICT {n}" for n in COT_NAMES)
+    adje_type = f"mixin::AdjointEnergyConstants<{el.gpu_class}>"
+    if energy:
+        doc = [
+            f"    /** Per-particle VJP of {el.name}, as phasespace_adjoint, which also",
+            "     *  accumulates the derivative of the integration by the reference energy",
+            "     *  of the slice-exit reference particle the push is prepared with:",
+            "     *  g_energy += g_out . dM/d(refpart.pt).",
+            "     */",
+        ]
+        method = "phasespace_energy_adjoint"
+        energy_args = ["        T_Real & AMREX_RESTRICT g_energy,"]
+        energy_constants = [f"        {adje_type} const & AMREX_RESTRICT adje,"]
+        energy_call = (
+            f", integrators::EnergyAdjoint<T_Real, {adje_type}>{{g_energy, adje}}"
+        )
+    else:
+        doc = [
+            f"    /** Per-particle VJP of {el.name}.",
+            "     *",
+            "     * The phase-space args enter as the element OUTPUT primal and leave as its",
+            "     * INPUT primal, which the adjoint integrator recovers with the inverse maps",
+            "     * (no tape); the g* cotangents enter as the OUTPUT adjoint and leave as the",
+            "     * INPUT adjoint (J^T g); grad_params accumulate the per-particle parameter",
+            "     * gradients (+=).",
+            "     */",
+        ]
+        method = "phasespace_adjoint"
+        energy_args = energy_constants = []
+        energy_call = ""
     out = [
-        f"    /** Per-particle VJP of {el.name}.",
-        "     *",
-        "     * The phase-space args enter as the element OUTPUT primal and leave as its",
-        "     * INPUT primal, which the adjoint integrator recovers with the inverse maps",
-        "     * (no tape); the g* cotangents enter as the OUTPUT adjoint and leave as the",
-        "     * INPUT adjoint (J^T g); grad_params accumulate the per-particle parameter",
-        "     * gradients (+=).",
-        "     */",
+        *doc,
         "    template<typename T_Real, typename T_IdCpu>",
         "    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE",
-        f"    void {el.gpu_class}::phasespace_adjoint (",
+        f"    void {el.gpu_class}::{method} (",
         f"        {phase},",
         f"        {cots},",
         "        T_Real * AMREX_RESTRICT grad_params,",
+        *energy_args,
         f"        mixin::AdjointConstants<{el.gpu_class}> const & AMREX_RESTRICT adjc,",
+        *energy_constants,
         "        [[maybe_unused]] T_IdCpu const & AMREX_RESTRICT idcpu,",
         "        RefPart const & AMREX_RESTRICT refpart",
         "    ) const",
@@ -754,7 +1079,7 @@ def _integrated_phasespace_adjoint(el, bounds, printer, varying) -> list[str]:
         f"        {_maybe_unused(G_ZOUT in read)}T_Real g_zout = T_Real(0.0_prt);",
         f"        integrators::{integ.call}_adjoint(",
         "            particle, cot, g_zin, g_zout, grad_params,",
-        f"            {', '.join(call_args)}, refpart, *this, adjc);",
+        f"            {', '.join(call_args)}, refpart, *this, adjc{energy_call});",
     ]
     for i, (n, g) in enumerate(zip(names, g_names)):
         out.append(f"        {n} = particle({i + 1});")
@@ -780,6 +1105,17 @@ def _generate_integrated_header(el: ElementMap) -> str:
         out += _map_adjoint(el, name, pairs, printer, varying, g_entries)
         out.append("")
     out += _integrated_phasespace_adjoint(el, bounds, printer, varying)
+
+    energy = _build_integrated_energy(el)
+    if energy is not None:
+        energy_maps, energy_constants = energy
+        out += _energy_begin(el, printer, energy_constants)
+        for name, pairs in energy_maps.items():
+            out += _map_energy_adjoint(el, name, pairs, printer, varying, g_entries)
+            out.append("")
+        out += _integrated_phasespace_adjoint(el, bounds, printer, varying, energy=True)
+    if el.reference_energy is not None:
+        out += _reference_energy_adjoint(el, printer)
     out += _header_end(el)
     return "\n".join(out)
 

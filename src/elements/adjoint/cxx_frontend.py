@@ -20,6 +20,13 @@ Rules of the translation:
   members (e.g. ``m_unit``) are constants, bound to their C++ expression; so are
   the constants of ablastr (``pi``, ``c``, see forward_maps.NAMED_CONSTANTS), bound
   to their qualified name
+* the accessors of the reference particle (``refpart.beta()``, ...) are also
+  translated from their C++ in ReferenceParticle.H, in terms of its fields: with the
+  definitions of the cached members, they give the dependence of the map on the
+  reference energy ``refpart.pt`` (ElementMap.energy_definitions)
+* the push of the reference particle, ``operator() (RefPart & refpart)``, is
+  translated with the fields of ``refpart`` as its variables: the energy after it
+  (ElementMap.reference_energy) gives the VJP of the push for the energy
 * the supported C++: arithmetic, literals (``1_prt``, ``0.5``), ``powi<N>`` (N an
   integer literal, also negative), ``sqrt``, ``abs``, ``log``, trigonometric and
   hyperbolic functions, ``auto const [s, c] = amrex::Math::sincos(a)``, the function
@@ -68,6 +75,7 @@ from forward_maps import (
     NAMED_CONSTANTS,
     NSLICE,
     PHASE,
+    REFERENCE_ENERGY,
     TAU,
     ZEVAL,
     ElementMap,
@@ -451,10 +459,14 @@ class ElementTranslator:
         self.param_symbols = {sym for _, sym, _ in self.param_slots}
         self.bindings: dict[sp.Symbol, str] = {}  # constant symbol -> C++ expression
         self.definitions: dict[sp.Symbol, sp.Expr] = {}  # bound member -> definition
+        #: reference-particle accessor (e.g. refpart_beta) -> its definition in terms of
+        #: the fields of the reference particle, or Unsupported
+        self.reference_definitions: dict[sp.Symbol, object] = {}
         self.cached: dict[str, object] = {}  # members set in compute_constants
         self.enum_values: dict[sp.Symbol, int] = {}  # enum constant -> its value
         self.discrete: dict[sp.Symbol, list[int]] = {}  # setting -> its values
         self._depth = 0  # of member function calls evaluated in place
+        self._in_reference_push = False  # translating operator() (RefPart &)?
         self._integrated = None  # the integrator call of operator(), while translated
         self._path = []  # the conditions on settings of the enclosing branches
         self.supported = sp.true  # the settings the VJP covers
@@ -501,6 +513,11 @@ class ElementTranslator:
         if param in self.params:
             return self.params[param]
         if member in self.cached:
+            if self._in_reference_push:
+                return Unsupported(
+                    f"{self.name}: the reference push reads {member}, which "
+                    "compute_constants computes"
+                )
             return self.cached[member]
         if member in self.domains:  # a setting, e.g. an enum: a constant
             sym = self._const(member, member)
@@ -617,6 +634,72 @@ class ElementTranslator:
         if next(self._cases(set(), cond), None) is None:
             raise TranslationError(f"{self.name}: adjoint_supported() is never true")
         return cond
+
+    def _define_reference_accessor(self, c, sym):
+        """Define the constant sym of a call c of an accessor of the reference particle,
+        e.g. refpart.beta(), by the C++ of the accessor: an expression of the fields of
+        the reference particle (refpart.pt, ...), or Unsupported."""
+        if sym in self.reference_definitions:
+            return
+        ref = c.referenced
+        method = ref.get_definition() if ref is not None else None
+        children = method.get_children() if method is not None else []
+        body = [x for x in children if x.kind == K.COMPOUND_STMT]
+        if method is None or not body or _children(c)[1:]:
+            self.reference_definitions[sym] = Unsupported(
+                f"{self.name}: cannot translate the accessor {_text(c)}"
+            )
+            return
+        record = method.semantic_parent
+        fields = [x.spelling for x in record.get_children() if x.kind == K.FIELD_DECL]
+        # the accessor reads the fields of the reference particle (implicit this->)
+        local = {f: self._const(f"refpart.{f}", f"refpart_{f}") for f in fields}
+        self._depth += 1
+        try:
+            self._run(body[0], local, set())
+        finally:
+            self._depth -= 1
+        value = local.get(_RETURN)
+        if not isinstance(value, sp.Expr) or (value.free_symbols & set(PHASE)):
+            value = Unsupported(f"{self.name}: no value of the accessor {_text(c)}")
+        self.reference_definitions[sym] = value
+
+    def energy_definitions(self, symbols) -> dict:
+        """The constants among symbols that depend on the reference energy refpart.pt,
+        through the definitions of the cached members and of the reference-particle
+        accessors: {constant: its definition in terms of refpart.pt and of constants
+        that do not depend on it}."""
+        definitions = {**self.definitions, **self.reference_definitions}
+        closed = {}
+
+        def close(sym):
+            """The definition of sym in terms of refpart.pt and of constants that do
+            not depend on it; None if sym does not depend on refpart.pt."""
+            if sym in closed:
+                return closed[sym]
+            closed[sym] = None  # a definition never reads itself
+            d = definitions.get(sym)
+            if isinstance(d, Unsupported):
+                raise TranslationError(
+                    f"{d.reason}: needed for the derivative by the reference energy"
+                )
+            if d is not None:
+                subs = {s: close(s) for s in d.free_symbols}
+                d = d.xreplace({s: v for s, v in subs.items() if v is not None})
+                if REFERENCE_ENERGY in d.free_symbols:
+                    closed[sym] = d
+            return closed[sym]
+
+        return {s: close(s) for s in symbols if close(s) is not None}
+
+    def _energy_bindings(self, energy_definitions, reference_energy) -> dict[str, str]:
+        """The C++ bindings of the constants the energy definitions and the reference
+        energy after the reference push read."""
+        exprs = [*energy_definitions.values()]
+        if reference_energy is not None:
+            exprs.append(reference_energy)
+        read = set().union(*(d.free_symbols for d in exprs))
+        return {s.name: self.bindings[s] for s in read if s in self.bindings}
 
     def _depends_on_params(self, v) -> bool:
         return bool(v.free_symbols & self.param_symbols)
@@ -913,7 +996,10 @@ class ElementTranslator:
             return self._bind_reference_only(field, v)
         base = _strip(ch[0])
         if base.kind == K.DECL_REF_EXPR and base.spelling == "refpart":
-            return self._const(f"refpart.{field}", f"refpart_{field}")
+            key = f"refpart.{field}"
+            if key in env:  # a field the reference push assigns
+                return env[key]
+            return self._const(key, f"refpart_{field}")
         if base.kind == K.DECL_REF_EXPR and base.spelling in env:
             v = env[base.spelling]
             if isinstance(v, FamilyValue):
@@ -961,7 +1047,9 @@ class ElementTranslator:
         if ch and ch[0].kind == K.MEMBER_REF_EXPR:  # a method call
             base = _children(ch[0])
             if base and _strip(base[0]).spelling == "refpart":
-                return self._const(f"refpart.{name}()", f"refpart_{name}")
+                sym = self._const(f"refpart.{name}()", f"refpart_{name}")
+                self._define_reference_accessor(c, sym)
+                return sym
             if not base and name == "nslice":
                 return NSLICE
             method = self._own_method(c)
@@ -1257,6 +1345,9 @@ class ElementTranslator:
                     f"{self.name}: unsupported assignment target: {_text(st)}"
                 )
             target = lhs.spelling or _tokens(lhs)[-1]
+            base = _children(lhs)
+            if base and _strip(base[0]).spelling == "refpart":
+                target = f"refpart.{target}"  # a field of the reference particle
             if op not in ("=", "+=", "-=", "*=", "/="):
                 raise TranslationError(f"{self.name}: no effect: {_text(st)}")
             if target not in assignable:
@@ -1335,6 +1426,54 @@ class ElementTranslator:
             for _ in range(len(self.definitions) + 1):
                 out = {n: e.xreplace(self.definitions) for n, e in out.items()}
         return out
+
+    def reference_push(self) -> dict[str, object] | None:
+        """The push of the reference particle, ``operator() (RefPart & refpart)``: the
+        values of the fields it assigns, {field: value}, in terms of the fields before
+        it (refpart_<field>), the parameters and the members; None if the element
+        defines none (a thin element: it changes nothing)."""
+        found = self._method("operator()", 1, optional=True)
+        if found is None:
+            return None
+        params, body = found
+        if params[0].spelling != "refpart":
+            raise TranslationError(
+                f"{self.name}: operator() (RefPart & refpart) expected"
+            )
+        record = params[0].type.get_canonical().get_pointee().get_declaration()
+        fields = [x.spelling for x in record.get_children() if x.kind == K.FIELD_DECL]
+        before = {
+            f"refpart.{f}": self._const(f"refpart.{f}", f"refpart_{f}") for f in fields
+        }
+        env = dict(before)
+        self._in_reference_push = True
+        try:
+            self._run(body, env, set(before))
+        finally:
+            self._in_reference_push = False
+        # a field the translation cannot express (e.g. in a branch on a parameter)
+        # keeps its reason: an error only for those who read it
+        return {
+            k.removeprefix("refpart."): (
+                env[k] if isinstance(env[k], Unsupported) else _value(env[k])
+            )
+            for k in before
+            if env[k] is not before[k]
+        }
+
+    def reference_energy(self):
+        """The reference energy after the reference push, in terms of the reference
+        particle before it, the parameters and the members; None if the push leaves
+        it unchanged."""
+        push = self.reference_push()
+        pt = None if push is None else push.get("pt")
+        if pt is None:
+            return None
+        if isinstance(pt, Unsupported):
+            raise TranslationError(f"{pt.reason}: in the reference energy of the push")
+        if sp.simplify(pt - REFERENCE_ENERGY) == 0:
+            return None
+        return pt
 
     def spin_policy(self) -> str | None:
         """ "identity" if the spin push only calls the phase-space push, else None
@@ -1532,6 +1671,9 @@ class ElementTranslator:
             if sym in self.bindings and sym not in consts:
                 consts.append(sym)
                 bindings[sym.name] = self.bindings[sym]
+        energy = self.energy_definitions(symbols)
+        reference_energy = self.reference_energy()
+        bindings.update(self._energy_bindings(energy, reference_energy))
 
         def no_forward():
             raise TranslationError(
@@ -1555,6 +1697,8 @@ class ElementTranslator:
             settings_cases=cases or [{}],
             complex_values=any(e.has(sp.I, Re, Im) for e in exprs),
             integration=integration,
+            energy_definitions=energy,
+            reference_energy=reference_energy,
         )
 
     def element_map(self) -> ElementMap:
@@ -1568,6 +1712,9 @@ class ElementTranslator:
         for s in consts:
             bindings[s.name] = self.bindings[s]
         bindings["nslice"] = _NSLICE_CXX
+        energy = self.energy_definitions(symbols)
+        reference_energy = self.reference_energy()
+        bindings.update(self._energy_bindings(energy, reference_energy))
         uses_family = any(
             e.atoms(*family.members)
             for e in fwd.values()
@@ -1592,6 +1739,8 @@ class ElementTranslator:
             source=f"src/elements/{self.name}.H compute_constants() + operator()",
             settings_cases=cases or [{}],
             complex_values=any(e.has(sp.I, Re, Im) for e in fwd.values()),
+            energy_definitions=energy,
+            reference_energy=reference_energy,
         )
 
 

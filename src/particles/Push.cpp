@@ -27,6 +27,7 @@
 #endif
 #include <type_traits>
 #include <variant>
+#include <vector>
 
 
 namespace impactx
@@ -112,7 +113,8 @@ namespace
         amrex::ParticleReal * grad_out,
         int step,
         int period,
-        bool param_grads
+        bool param_grads,
+        EnergyCotangent const * energy
     )
     {
         elements::visit([&](auto & element)
@@ -121,7 +123,7 @@ namespace
             if constexpr (elements::mixin::has_adjoint_v<decltype(element)>)
             {
                 push_all_adjoint(pc, adj, element.gpu(), grad_out, step, period,
-                                 param_grads);
+                                 param_grads, energy);
             }
             else
             {
@@ -152,6 +154,27 @@ namespace
             {
                 return 0;
             }
+        }, element_variant);
+    }
+
+    std::vector<int> reference_energy_params (elements::ElementHandle const & element_variant)
+    {
+        return elements::visit([](auto const & element) -> std::vector<int>
+        {
+            using E = std::decay_t<decltype(element)>;
+            std::vector<int> slots;
+            if constexpr (elements::mixin::has_adjoint_v<E>)
+            {
+                using GPU = std::decay_t<decltype(element.gpu())>;
+                using ChangesEnergy = elements::mixin::AdjointChangesEnergy<GPU>;
+                for (int p = 0; p < elements::mixin::adjoint_param_count_v<E>; ++p)
+                {
+                    if (ChangesEnergy::value && ChangesEnergy::depends_on(p)) {
+                        slots.push_back(p);
+                    }
+                }
+            }
+            return slots;
         }, element_variant);
     }
 

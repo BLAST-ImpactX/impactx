@@ -300,6 +300,217 @@ namespace impactx::elements
 
 } // namespace impactx::elements
 
+namespace impactx::elements::mixin
+{
+    /** Element-uniform parts of the derivative of ChrQuad by the reference
+     *  energy, computed once per slice.
+     *
+     * Filled by @c ChrQuadGPU::adjoint_energy_constants from the prepared forward
+     * element and its reference particle; read by the per-particle kernel.
+     */
+    template<>
+    struct AdjointEnergyConstants<ChrQuadGPU>
+    {
+        amrex::ParticleReal e_0;  //!< -2/sqrt(1 - 1/((refpart.pt)*(refpart.pt)))
+        amrex::ParticleReal e_1;  //!< ((m_ds)*(m_ds))*((m_unit == 1) ? (-m_k*refpart.charge*refpart.pt/(ablastr::constant::SI::c*refpart.mass*((((refpart.pt)*(refpart.pt)) - 1)*sqrt(((refpart.pt)*(refpart.pt)) - 1)))) : (0))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal e_2;  //!< -((m_ds)*(m_ds))*((m_unit == 1) ? (m_k*refpart.charge/(ablastr::constant::SI::c*refpart.mass*sqrt(((refpart.pt)*(refpart.pt)) - 1))) : (m_k))/(((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))*((refpart.pt)*(refpart.pt)*(refpart.pt))*((1 - 1/((refpart.pt)*(refpart.pt)))*sqrt(1 - 1/((refpart.pt)*(refpart.pt)))))
+        amrex::ParticleReal e_3;  //!< ((m_ds)*(m_ds))*((m_unit == 1) ? (m_k*refpart.charge/(ablastr::constant::SI::c*refpart.mass*sqrt(((refpart.pt)*(refpart.pt)) - 1))) : (m_k))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal e_4;  //!< -m_ds*((m_unit == 1) ? (-m_k*refpart.charge*refpart.pt/(ablastr::constant::SI::c*refpart.mass*((((refpart.pt)*(refpart.pt)) - 1)*sqrt(((refpart.pt)*(refpart.pt)) - 1)))) : (0))/amrex::ParticleReal(nslice())
+        amrex::ParticleReal e_5;  //!< -m_ds*((m_unit == 1) ? (m_k*refpart.charge/(ablastr::constant::SI::c*refpart.mass*sqrt(((refpart.pt)*(refpart.pt)) - 1))) : (m_k))/amrex::ParticleReal(nslice())
+        amrex::ParticleReal e_6;  //!< -((m_ds)*(m_ds))*((m_unit == 1) ? (-m_k*refpart.charge*refpart.pt/(ablastr::constant::SI::c*refpart.mass*((((refpart.pt)*(refpart.pt)) - 1)*sqrt(((refpart.pt)*(refpart.pt)) - 1)))) : (0))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal e_7;  //!< ((m_ds)*(m_ds))*((m_unit == 1) ? (m_k*refpart.charge/(ablastr::constant::SI::c*refpart.mass*sqrt(((refpart.pt)*(refpart.pt)) - 1))) : (m_k))/(((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))*((refpart.pt)*(refpart.pt)*(refpart.pt))*((1 - 1/((refpart.pt)*(refpart.pt)))*sqrt(1 - 1/((refpart.pt)*(refpart.pt)))))
+        amrex::ParticleReal e_8;  //!< -((m_ds)*(m_ds))*((m_unit == 1) ? (m_k*refpart.charge/(ablastr::constant::SI::c*refpart.mass*sqrt(((refpart.pt)*(refpart.pt)) - 1))) : (m_k))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal e_9;  //!< m_ds*((m_unit == 1) ? (-m_k*refpart.charge*refpart.pt/(ablastr::constant::SI::c*refpart.mass*((((refpart.pt)*(refpart.pt)) - 1)*sqrt(((refpart.pt)*(refpart.pt)) - 1)))) : (0))/amrex::ParticleReal(nslice())
+        amrex::ParticleReal e_10;  //!< m_ds*((m_unit == 1) ? (m_k*refpart.charge/(ablastr::constant::SI::c*refpart.mass*sqrt(((refpart.pt)*(refpart.pt)) - 1))) : (m_k))/amrex::ParticleReal(nslice())
+        amrex::ParticleReal e_11;  //!< -1/(((refpart.pt)*(refpart.pt)*(refpart.pt))*((1 - 1/((refpart.pt)*(refpart.pt)))*sqrt(1 - 1/((refpart.pt)*(refpart.pt)))))
+        amrex::ParticleReal e_12;  //!< 1/(((refpart.pt)*(refpart.pt)*(refpart.pt))*((1 - 1/((refpart.pt)*(refpart.pt)))*(1 - 1/((refpart.pt)*(refpart.pt)))))
+        amrex::ParticleReal e_13;  //!< -m_ds/amrex::ParticleReal(nslice())
+        amrex::ParticleReal e_14;  //!< sqrt(1 - 1/((refpart.pt)*(refpart.pt)))
+        amrex::ParticleReal e_15;  //!< -2*((m_ds)*(m_ds))*((m_unit == 1) ? (-m_k*refpart.charge*refpart.pt/(ablastr::constant::SI::c*refpart.mass*((((refpart.pt)*(refpart.pt)) - 1)*sqrt(((refpart.pt)*(refpart.pt)) - 1)))) : (0))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal e_16;  //!< 2*((m_ds)*(m_ds))*((m_unit == 1) ? (-m_k*refpart.charge*refpart.pt/(ablastr::constant::SI::c*refpart.mass*((((refpart.pt)*(refpart.pt)) - 1)*sqrt(((refpart.pt)*(refpart.pt)) - 1)))) : (0))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal e_17;  //!< -4*((m_ds)*(m_ds))*((m_unit == 1) ? (m_k*refpart.charge/(ablastr::constant::SI::c*refpart.mass*sqrt(((refpart.pt)*(refpart.pt)) - 1))) : (m_k))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal e_18;  //!< 4*((m_ds)*(m_ds))*((m_unit == 1) ? (m_k*refpart.charge/(ablastr::constant::SI::c*refpart.mass*sqrt(((refpart.pt)*(refpart.pt)) - 1))) : (m_k))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal e_19;  //!< m_ds*((m_unit == 1) ? (m_k*refpart.charge/(ablastr::constant::SI::c*refpart.mass*sqrt(((refpart.pt)*(refpart.pt)) - 1))) : (m_k))/(amrex::ParticleReal(nslice())*((refpart.pt)*(refpart.pt)*(refpart.pt))*((1 - 1/((refpart.pt)*(refpart.pt)))*sqrt(1 - 1/((refpart.pt)*(refpart.pt)))))
+        amrex::ParticleReal e_20;  //!< -m_ds*((m_unit == 1) ? (m_k*refpart.charge/(ablastr::constant::SI::c*refpart.mass*sqrt(((refpart.pt)*(refpart.pt)) - 1))) : (m_k))/(amrex::ParticleReal(nslice())*((refpart.pt)*(refpart.pt)*(refpart.pt))*((1 - 1/((refpart.pt)*(refpart.pt)))*sqrt(1 - 1/((refpart.pt)*(refpart.pt)))))
+        amrex::ParticleReal e_21;  //!< (1.0_prt/4.0_prt)/sqrt(1 - 1/((refpart.pt)*(refpart.pt)))
+        amrex::ParticleReal e_22;  //!< -2*((m_ds)*(m_ds))*((m_unit == 1) ? (m_k*refpart.charge/(ablastr::constant::SI::c*refpart.mass*sqrt(((refpart.pt)*(refpart.pt)) - 1))) : (m_k))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal e_23;  //!< 2*((m_ds)*(m_ds))*((m_unit == 1) ? (m_k*refpart.charge/(ablastr::constant::SI::c*refpart.mass*sqrt(((refpart.pt)*(refpart.pt)) - 1))) : (m_k))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))
+        amrex::ParticleReal e_24;  //!< -(1.0_prt/4.0_prt)/(((refpart.pt)*(refpart.pt)*(refpart.pt))*((1 - 1/((refpart.pt)*(refpart.pt)))*sqrt(1 - 1/((refpart.pt)*(refpart.pt)))))
+        amrex::ParticleReal e_25;  //!< (1.0_prt/4.0_prt)/(((refpart.pt)*(refpart.pt)*(refpart.pt))*(1 - 1/((refpart.pt)*(refpart.pt))))
+        amrex::ParticleReal e_26;  //!< -(3.0_prt/4.0_prt)/(((refpart.pt)*(refpart.pt)*(refpart.pt))*((1 - 1/((refpart.pt)*(refpart.pt)))*(1 - 1/((refpart.pt)*(refpart.pt)))))
+        amrex::ParticleReal e_27;  //!< 1.0_prt/sqrt(1 - 1/((refpart.pt)*(refpart.pt)))
+        amrex::ParticleReal e_28;  //!< m_ds/(amrex::ParticleReal(nslice())*((refpart.pt)*(refpart.pt)*(refpart.pt))*((1 - 1/((refpart.pt)*(refpart.pt)))*sqrt(1 - 1/((refpart.pt)*(refpart.pt)))))
+        amrex::ParticleReal e_29;  //!< m_ds/amrex::ParticleReal(nslice())
+        amrex::ParticleReal e_30;  //!< -m_ds/(amrex::ParticleReal(nslice())*((refpart.pt)*(refpart.pt)*(refpart.pt))*((1 - 1/((refpart.pt)*(refpart.pt)))*sqrt(1 - 1/((refpart.pt)*(refpart.pt)))))
+    };
+
+    /** The map of ChrQuad depends on the reference energy. */
+    template<>
+    struct AdjointReadsEnergy<ChrQuadGPU> : std::true_type {};
+} // namespace impactx::elements::mixin
+
+namespace impactx::elements
+{
+    /** Compute the element-uniform parts of the derivative by the reference
+     *  energy, once per slice; see adjoint_constants. */
+    inline mixin::AdjointEnergyConstants<ChrQuadGPU>
+    ChrQuadGPU::adjoint_energy_constants (
+        [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart
+    ) const
+    {
+        using namespace amrex::literals; // for _prt
+        using namespace std;
+
+        mixin::AdjointEnergyConstants<ChrQuadGPU> adje;
+        amrex::ParticleReal const cse_0 = ((refpart.pt)*(refpart.pt));
+        amrex::ParticleReal const cse_1 = 1 - 1/cse_0;
+        amrex::ParticleReal const cse_2 = sqrt(cse_1);
+        amrex::ParticleReal const cse_3 = 1.0_prt/(cse_2);
+        amrex::ParticleReal const cse_4 = cse_0 - 1;
+        amrex::ParticleReal const cse_5 = m_k*refpart.charge/(ablastr::constant::SI::c*refpart.mass*sqrt(cse_4));
+        bool const cse_6 = m_unit == 1;
+        amrex::ParticleReal const cse_7 = ((cse_6) ? (-cse_5*refpart.pt/cse_4) : (0));
+        amrex::ParticleReal const cse_8 = ((m_ds)*(m_ds))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())));
+        amrex::ParticleReal const cse_9 = cse_7*cse_8;
+        amrex::ParticleReal const cse_10 = ((cse_6) ? (cse_5) : (m_k));
+        amrex::ParticleReal const cse_11 = cse_10*cse_8;
+        amrex::ParticleReal const cse_12 = (1.0_prt/((refpart.pt)*(refpart.pt)*(refpart.pt)));
+        amrex::ParticleReal const cse_13 = cse_12/cse_1;
+        amrex::ParticleReal const cse_14 = cse_13*cse_3;
+        amrex::ParticleReal const cse_15 = cse_11*cse_14;
+        amrex::ParticleReal const cse_16 = m_ds/amrex::ParticleReal(nslice());
+        amrex::ParticleReal const cse_17 = cse_16*cse_7;
+        amrex::ParticleReal const cse_18 = cse_10*cse_16;
+        amrex::ParticleReal const cse_19 = cse_12/((cse_1)*(cse_1));
+        amrex::ParticleReal const cse_20 = 2*cse_9;
+        amrex::ParticleReal const cse_21 = 4*cse_11;
+        amrex::ParticleReal const cse_22 = cse_14*cse_18;
+        amrex::ParticleReal const cse_23 = (1.0_prt/4.0_prt)*cse_3;
+        amrex::ParticleReal const cse_24 = 2*cse_11;
+        amrex::ParticleReal const cse_25 = cse_14*cse_16;
+        adje.e_0 = -2*cse_3;
+        adje.e_1 = cse_9;
+        adje.e_2 = -cse_15;
+        adje.e_3 = cse_11;
+        adje.e_4 = -cse_17;
+        adje.e_5 = -cse_18;
+        adje.e_6 = -cse_9;
+        adje.e_7 = cse_15;
+        adje.e_8 = -cse_11;
+        adje.e_9 = cse_17;
+        adje.e_10 = cse_18;
+        adje.e_11 = -cse_14;
+        adje.e_12 = cse_19;
+        adje.e_13 = -cse_16;
+        adje.e_14 = cse_2;
+        adje.e_15 = -cse_20;
+        adje.e_16 = cse_20;
+        adje.e_17 = -cse_21;
+        adje.e_18 = cse_21;
+        adje.e_19 = cse_22;
+        adje.e_20 = -cse_22;
+        adje.e_21 = cse_23;
+        adje.e_22 = -cse_24;
+        adje.e_23 = cse_24;
+        adje.e_24 = -cse_13*cse_23;
+        adje.e_25 = (1.0_prt/4.0_prt)*cse_13;
+        adje.e_26 = -3.0_prt/4.0_prt*cse_19;
+        adje.e_27 = cse_3;
+        adje.e_28 = cse_25;
+        adje.e_29 = cse_16;
+        adje.e_30 = -cse_25;
+        return adje;
+    }
+
+    /** Per-particle derivative of the map of ChrQuad by the reference energy.
+     *
+     * The phase-space args are the element INPUT primal, as for
+     * phasespace_adjoint, and the g*_out args the OUTPUT cotangents, before
+     * phasespace_adjoint turns them into the input cotangents;
+     * g_energy += g_out . dM/d(refpart.pt), at the slice-exit reference energy
+     * the push is prepared with.
+     */
+    template<typename T_Real, typename T_IdCpu>
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    void ChrQuadGPU::energy_adjoint (
+        T_Real const & AMREX_RESTRICT x,
+        T_Real const & AMREX_RESTRICT y,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT t,
+        T_Real const & AMREX_RESTRICT px,
+        T_Real const & AMREX_RESTRICT py,
+        T_Real const & AMREX_RESTRICT pt,
+        T_Real const & AMREX_RESTRICT gx_out,
+        T_Real const & AMREX_RESTRICT gy_out,
+        T_Real const & AMREX_RESTRICT gt_out,
+        T_Real const & AMREX_RESTRICT gpx_out,
+        T_Real const & AMREX_RESTRICT gpy_out,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT gpt_out,
+        T_Real & AMREX_RESTRICT g_energy,
+        [[maybe_unused]] mixin::AdjointEnergyConstants<ChrQuadGPU> const & AMREX_RESTRICT adje,
+        [[maybe_unused]] T_IdCpu const & AMREX_RESTRICT idcpu,
+        [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart
+    ) const
+    {
+        using namespace amrex::literals; // for _prt
+        using namespace std; // unqualified math for SIMD ADL
+
+        T_Real const cse_0 = 1.0_prt/sqrt(adje.e_0*pt + ((pt)*(pt)) + 1);
+        T_Real const fz_0 = adje.e_3*cse_0;
+        T_Real const fz_1 = adje.e_8*cse_0;
+        auto const f_0 = quad_functions(fz_0);
+        auto const f_1 = quad_functions(fz_1);
+        T_Real const cse_1 = f_0.S*x;
+        T_Real const cse_2 = 2*adje.e_4;
+        T_Real const cse_3 = adje.e_0*pt + ((pt)*(pt)) + 1;
+        T_Real const cse_4 = sqrt(cse_3);
+        T_Real const cse_5 = 1.0_prt/(cse_4);
+        T_Real const cse_6 = 1.0_prt/(cse_3);
+        T_Real const cse_7 = cse_6*pt;
+        T_Real const cse_8 = adje.e_1 + adje.e_2*cse_7;
+        T_Real const cse_9 = cse_5*cse_8;
+        T_Real const cse_10 = f_0.S*px;
+        T_Real const cse_11 = 2*f_0.dS;
+        T_Real const cse_12 = cse_11*cse_9;
+        T_Real const cse_13 = f_1.S*y;
+        T_Real const cse_14 = 2*adje.e_9;
+        T_Real const cse_15 = adje.e_6 + adje.e_7*cse_7;
+        T_Real const cse_16 = cse_15*cse_5;
+        T_Real const cse_17 = f_1.S*py;
+        T_Real const cse_18 = 2*f_1.dS;
+        T_Real const cse_19 = cse_16*cse_18;
+        T_Real const cse_20 = cse_4 - 1;
+        T_Real const cse_21 = cse_5*pt;
+        T_Real const cse_22 = ((f_1.S)*(f_1.S));
+        T_Real const cse_23 = cse_18*f_1.C - cse_22;
+        T_Real const cse_24 = ((y)*(y));
+        T_Real const cse_25 = adje.e_10*cse_24;
+        T_Real const cse_26 = ((f_0.S)*(f_0.S));
+        T_Real const cse_27 = cse_11*f_0.C - cse_26;
+        T_Real const cse_28 = ((x)*(x));
+        T_Real const cse_29 = adje.e_5*cse_28;
+        T_Real const cse_30 = cse_22*py*y;
+        T_Real const cse_31 = cse_26*px*x;
+        T_Real const cse_32 = f_0.C*f_0.S;
+        T_Real const cse_33 = cse_32 - 1;
+        T_Real const cse_34 = cse_33*cse_4;
+        T_Real const cse_35 = f_1.C*f_1.S;
+        T_Real const cse_36 = cse_35 - 1;
+        T_Real const cse_37 = cse_36*cse_4;
+        T_Real const cse_38 = adje.e_13*((px)*(px));
+        T_Real const cse_39 = adje.e_13*((py)*(py));
+        T_Real const cse_40 = 2*cse_21;
+        T_Real const cse_41 = cse_13*cse_15;
+        T_Real const cse_42 = cse_1*cse_8;
+        T_Real const cse_43 = adje.e_14*pt - 1;
+        T_Real const cse_44 = cse_43*cse_6;
+        T_Real const cse_45 = 2*adje.e_22*cse_30 + 2*adje.e_23*cse_31 - 2*cse_25*cse_37 - 2*cse_29*cse_34 + 2*cse_38*(cse_32 + 1) + 2*cse_39*(cse_35 + 1);
+        T_Real const cse_46 = 2*cse_7;
+        T_Real const cse_47 = adje.e_30*cse_46;
+        g_energy += (1.0_prt/2.0_prt)*cse_5*gt_out*(2*adje.e_13*(adje.e_11*cse_20 + adje.e_12*cse_21) - adje.e_21*cse_44*(-2*adje.e_15*cse_30 - 2*adje.e_16*cse_31 - adje.e_17*cse_18*cse_41*cse_5*py - adje.e_18*cse_11*cse_42*cse_5*px + adje.e_19*cse_24*cse_36*cse_40 + adje.e_20*cse_28*cse_33*cse_40 + cse_14*cse_24*cse_37 + cse_15*cse_23*cse_25 - cse_16*cse_23*cse_39 + cse_2*cse_28*cse_34 + cse_27*cse_29*cse_8 - cse_27*cse_38*cse_9) + adje.e_24*cse_44*cse_45 + adje.e_25*cse_45*cse_7 + adje.e_26*cse_43*cse_45*pt/((cse_3)*(cse_3)) + adje.e_28*cse_46*(adje.e_27*cse_20 + pt)) + (1.0_prt/2.0_prt)*cse_5*gx_out*(adje.e_29*cse_12*px + cse_10*cse_47 - cse_42) + (1.0_prt/2.0_prt)*cse_5*gy_out*(adje.e_29*cse_19*py + cse_17*cse_47 - cse_41) + (1.0_prt/2.0_prt)*gpx_out*(adje.e_5*cse_12*x + cse_1*cse_2 - cse_10*cse_9) + (1.0_prt/2.0_prt)*gpy_out*(adje.e_10*cse_19*y + cse_13*cse_14 - cse_16*cse_17);
+    }
+
+} // namespace impactx::elements
+
 // declare the per-element push_all_adjoint<> instantiation
 // (defined once in ChrQuad.cpp via IMPACTX_PUSH_ADJOINT_INSTANTIATE)
 IMPACTX_PUSH_ADJOINT_EXTERN_TEMPLATE(impactx::elements::ChrQuadGPU)

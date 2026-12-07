@@ -21,6 +21,8 @@ from forward_maps import (
     NAMED_CONSTANTS,
     NSLICE,
     PHASE,
+    REFERENCE_ENERGY,
+    REFERENCE_ENERGY_SLOT,
     TAU,
     ZEVAL,
     ElementMap,
@@ -60,16 +62,21 @@ _LAMBDIFY_MODULES = [
 
 
 # representative values: a reference particle (ImpactX convention pt = -gamma), the
-# differentiable parameters, and the other members the maps read
+# differentiable parameters, and the other members the maps read. Its mass and charge
+# give it the rigidity of the table, mass * beta * gamma * c / charge.
 _GAMMA = 7.0888
 _BETA = (1.0 - 1.0 / _GAMMA**2) ** 0.5
+_RIGIDITY = 3.3
+_CHARGE = 1.602176634e-19
 _REFERENCE = {
     "refpart_pt": -_GAMMA,
     "refpart_beta": _BETA,
     "refpart_gamma": _GAMMA,
     "refpart_beta_gamma": _BETA * _GAMMA,
-    "refpart_rigidity_Tm": 3.3,
+    "refpart_rigidity_Tm": _RIGIDITY,
     "refpart_gyromagnetic_anomaly": 0.00116,
+    "refpart_charge": _CHARGE,
+    "refpart_mass": _RIGIDITY * _CHARGE / (_BETA * _GAMMA * 299792458.0),
 }
 _PARAMETERS = {
     "ds": 0.25,
@@ -88,8 +95,13 @@ _PARAMETERS = {
     # NonlinearLens: strength and singularity distance (x, y ~ 1e-3: |zeta| ~ 0.1)
     "knll": 2.0e-3,
     "cnll": 1.0e-2,
-    # ShortRF: RF frequency in Hz, with a phase k t ~ 1 at t ~ 1e-3 m
+    # ShortRF: RF frequency in Hz, with a phase k t ~ 1 at t ~ 1e-3 m; normalized
+    # voltage and synchronous phase in degrees, off the crest and off the zero crossing
     "freq": 4.0e10,
+    "V": 1.0e-3,
+    "phase": -60.0,
+    # the reference energy, a parameter of ElementMap.energy_view
+    REFERENCE_ENERGY_SLOT: -_GAMMA,
 }
 
 
@@ -127,10 +139,6 @@ _CONSTANTS = dict(NAMED_CONSTANTS.values())
 
 _MEMBERS = {
     "m_unit": 0,  # ChrQuad: quadrupole strength in 1/m^2 (MAD-X convention)
-    # ShortRF: normalized voltage and synchronous phase in degrees, off the crest
-    # and off the zero crossing
-    "m_V": 1.0e-3,
-    "m_phase": -60.0,
 }
 
 
@@ -195,6 +203,19 @@ def validate_element(
         )
         for settings in el.settings_cases
     )
+
+
+#: relative finite-difference steps of parameters that need a larger one than eps: the
+#: chromatic maps cancel terms of order ds in their t update, and the gradient by the
+#: reference energy is small (~1e-8 here), so that rounding dominates a step of 1e-6
+_RELATIVE_STEPS = {REFERENCE_ENERGY_SLOT: 1.0e-4}
+
+
+def _parameter_steps(names, values, eps) -> np.ndarray:
+    """The finite-difference step of each parameter: its relative step (eps, or that
+    of _RELATIVE_STEPS) times its scale (_parameter_scales)."""
+    relative = np.array([_RELATIVE_STEPS.get(n, eps) for n in names])
+    return relative * _parameter_scales(values)
 
 
 def _parameter_scales(values) -> np.ndarray:
@@ -272,10 +293,12 @@ def _validate_settings(el, settings, *, n_trials, eps, rtol, seed) -> float:
                 gin_fd[i] += gvec[j] * d
 
         # finite-difference VJP w.r.t. params, each on its scale
-        scales = _parameter_scales([param_vals[p] for p in param_syms])
+        values = [param_vals[p] for p in param_syms]
+        scales = _parameter_scales(values)
+        steps = _parameter_steps([n for n, _ in el.params], values, eps)
         gpar_fd = np.zeros(len(param_syms))
         for ip, p in enumerate(param_syms):
-            h = eps * scales[ip]
+            h = steps[ip]
             pv_p = dict(param_vals)
             pv_p[p] = param_vals[p] + h
             pv_m = dict(param_vals)
@@ -427,10 +450,11 @@ def _validate_integrated(el, settings, *, n_trials, eps, seed) -> float:
                     )
                 # each parameter on its scale
                 scales = _parameter_scales(pvals0)
+                steps = _parameter_steps([n for n, _ in el.params], pvals0, eps)
                 gp_fd = np.zeros(len(pvals0))
                 for ip in range(len(pvals0)):
                     dp = np.zeros(len(pvals0))
-                    dp[ip] = eps * scales[ip]
+                    dp[ip] = steps[ip]
                     gp_fd[ip] = (
                         gvec
                         @ (
@@ -447,13 +471,57 @@ def _validate_integrated(el, settings, *, n_trials, eps, seed) -> float:
     return max_err
 
 
+def validate_reference_energy(el: ElementMap, *, eps: float = 1e-6) -> float:
+    """The max relative error of the derivatives of the reference energy after the
+    push of the reference particle (by the energy before it and by the parameters) vs.
+    finite differences, each variable on its scale."""
+    pt_out = el.reference_energy
+    names = [n for n, _ in el.params] + [REFERENCE_ENERGY_SLOT]
+    syms = [s for _, s in el.params] + [REFERENCE_ENERGY]
+    values = np.array([_PARAMETERS[n] for n in names], dtype=float)
+    consts = sorted(pt_out.free_symbols - set(syms), key=str)
+    given = {**_REFERENCE, **_CONSTANTS, **_MEMBERS}
+    fixed = [given[c.name] for c in consts]
+    f = sp.lambdify([*syms, *consts], pt_out, modules=_LAMBDIFY_MODULES)
+    grads = [
+        sp.lambdify([*syms, *consts], sp.diff(pt_out, s), modules=_LAMBDIFY_MODULES)
+        for s in syms
+    ]
+    scales = _parameter_scales(values)
+    steps = _parameter_steps(names, values, eps)
+    err = 0.0
+    for i in range(len(syms)):
+        up, down = values.copy(), values.copy()
+        up[i] += steps[i]
+        down[i] -= steps[i]
+        fd = (f(*up, *fixed) - f(*down, *fixed)) / (2 * steps[i])
+        exact = grads[i](*values, *fixed)
+        err = max(err, abs(scales[i] * (exact - fd)) / (abs(scales[i] * fd) + 1e-9))
+    return err
+
+
 def validate_all(elements, *, rtol: float = 1e-5) -> bool:
+    """Validate the VJP of each element; for an element whose map depends on the
+    reference energy, its VJP with the reference energy as one more parameter; and for
+    an element whose push of the reference particle changes its energy, the VJP of
+    that push."""
     ok = True
     for el in elements:
-        err = validate_element(el)
-        status = "OK " if err < rtol else "FAIL"
-        print(f"  [{status}] {el.name:14s} max rel VJP error vs finite-diff: {err:.3e}")
-        ok = ok and (err < rtol)
+        checks = [(el.name, lambda el=el: validate_element(el))]
+        energy = el.energy_view()
+        if energy is not None:
+            checks.append((f"{el.name}(E)", lambda v=energy: validate_element(v)))
+        if el.reference_energy is not None:
+            checks.append(
+                (f"{el.name}(ref)", lambda el=el: validate_reference_energy(el))
+            )
+        for name, check in checks:
+            err = check()
+            status = "OK " if err < rtol else "FAIL"
+            print(
+                f"  [{status}] {name:14s} max rel VJP error vs finite-diff: {err:.3e}"
+            )
+            ok = ok and (err < rtol)
     return ok
 
 

@@ -11,6 +11,8 @@ namespace py = pybind11;
 
 #include <cstddef>
 #include <optional>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 using namespace impactx;
@@ -30,6 +32,40 @@ void init_adjoint (py::module& m)
         .def_readonly("gsy", &AdjointState::gsy)
         .def_readonly("gsz", &AdjointState::gsz)
     ;
+
+    py::class_<ReferenceEnergyAdjoint>(m, "ReferenceEnergyAdjoint",
+        "What track_particles_adjoint does with the cotangent of the reference energy "
+        "(refpart.pt).")
+        .def(py::init<>())
+        .def_readwrite("elements", &ReferenceEnergyAdjoint::elements,
+            "lattice positions (0-based) of elements whose push of the reference particle "
+            "changes its energy with parameters whose gradients are requested (see "
+            "reference_energy_params)")
+        .def_readwrite("entrance", &ReferenceEnergyAdjoint::entrance,
+            "compute the gradient w.r.t. the reference energy at the lattice entrance")
+        .def_readwrite("exit_cotangent", &ReferenceEnergyAdjoint::exit_cotangent,
+            "in: the gradient of the loss w.r.t. the reference energy (refpart.pt) at the "
+            "lattice exit")
+        .def_readwrite("entrance_cotangent", &ReferenceEnergyAdjoint::entrance_cotangent,
+            "out: the gradient of the loss w.r.t. the reference energy (refpart.pt) at the "
+            "lattice entrance, if entrance is set")
+    ;
+
+    m.def("reference_energy_params",
+        [](ImpactX const & sim, int position) {
+            auto const & lattice = *sim.m_lattice;
+            if (position < 0 || position >= static_cast<int>(lattice.size())) {
+                throw std::out_of_range(
+                    "reference_energy_params: the lattice has no position "
+                    + std::to_string(position));
+            }
+            return reference_energy_params(lattice[static_cast<std::size_t>(position)]);
+        },
+        py::arg("sim"), py::arg("position"),
+        "The gradient slots of the parameters with which the element at a lattice "
+        "position (0-based) changes the energy of the reference particle; empty if it "
+        "does not change it."
+    );
 
     m.def("add_cotangent_components",
         [](ImpactX & sim, bool with_spin) {
@@ -53,10 +89,13 @@ void init_adjoint (py::module& m)
     );
 
     m.def("track_particles_adjoint",
-        [](ImpactX & sim, std::optional<std::vector<int>> const & param_elements) {
-            return sim.track_particles_adjoint(param_elements.value_or(std::vector<int>{}));
+        [](ImpactX & sim, std::optional<std::vector<int>> const & param_elements,
+           ReferenceEnergyAdjoint * reference_energy) {
+            return sim.track_particles_adjoint(
+                param_elements.value_or(std::vector<int>{}), reference_energy);
         },
         py::arg("sim"), py::arg("param_elements") = py::none(),
+        py::arg("reference_energy") = py::none(),
         // like track_particles: no Python callbacks run in the backward pass, and the
         // returned gradients are converted after the guard has taken the GIL back
         py::call_guard<py::gil_scoped_release>(),
@@ -78,6 +117,13 @@ hold the gradient w.r.t. it.
     needed. ``None`` (the default) computes none, which is cheapest: the elements then
     only propagate the cotangents. For all: ``range(len(sim.lattice))``. An element at
     several lattice positions counts at all of them.
+:param reference_energy: a ``ReferenceEnergyAdjoint``: the elements whose parameters
+    that change the reference energy are differentiated, the gradient of the loss
+    w.r.t. the exit energy, and, set on return, the gradient w.r.t. the entrance
+    energy. The backward pass carries the cotangent of the reference energy from the
+    first of these elements, or from the entrance, to the exit, and only there.
+    ``None`` (the default): from the elements of ``param_elements`` that change the
+    reference energy.
 :return: one list per lattice position, in forward order: the gradients of the
     element's parameters (``adjoint_param_names``; a matrix parameter has
     ``adjoint_param_sizes`` values, in row-major order), zeros where not requested,
@@ -88,7 +134,8 @@ MPI: a collective call, every rank calls it. The parameter gradients are summed 
 all ranks; the cotangents are those of each rank's own particles.
 
 :raises RuntimeError: if the simulation cannot be differentiated (see
-    ``validate_adjoint``), or if the cotangent components are missing
+    ``validate_adjoint``), if the cotangent components are missing, or if an element
+    of ``reference_energy`` does not change the reference energy
 :raises IndexError: for a position outside the lattice
 
 The beam is unchanged when the call raises.)doc"

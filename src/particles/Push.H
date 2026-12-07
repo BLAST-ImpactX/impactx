@@ -17,6 +17,8 @@
 #include "particles/AdjointState.H"
 
 #include <AMReX_REAL.H>
+
+#include <vector>
 #endif
 
 
@@ -67,6 +69,8 @@ namespace impactx
      * @param[in] period current period (turn/cycle)
      * @param[in] param_grads compute the element's parameter gradients; without, only
      *            the primal and the state cotangents
+     * @param[in] energy the cotangent of the reference energy, if this slice carries it
+     *            (@see EnergyCotangent, push_all_adjoint)
      */
     void push_adjoint (
         ImpactXParticleContainer & pc,
@@ -75,7 +79,8 @@ namespace impactx
         amrex::ParticleReal * grad_out,
         int step,
         int period,
-        bool param_grads = true
+        bool param_grads = true,
+        EnergyCotangent const * energy = nullptr
     );
 
     /** Whether an element provides a per-element VJP (adjoint). */
@@ -83,6 +88,10 @@ namespace impactx
 
     /** Number of differentiable float parameters of an element (0 if no VJP). */
     int n_adjoint_params (elements::ElementHandle const & element_variant);
+
+    /** The gradient slots of the parameters the push of the reference particle of an
+     *  element changes its energy with (empty: it does not change the energy). */
+    std::vector<int> reference_energy_params (elements::ElementHandle const & element_variant);
 
     /** Whether an element is the identity on the tracked beam and reference particle.
      *

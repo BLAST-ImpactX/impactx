@@ -17,6 +17,8 @@
 #include <AMReX_REAL.H>          // for ParticleReal
 #include <AMReX_SmallMatrix.H>   // for SmallVector
 
+#include <type_traits>
+
 
 /** The adjoints (vector-Jacobian products) of the integrators in Integrators.H.
  *
@@ -50,6 +52,12 @@
  *
  * The VJPs of the maps are generated from the C++ maps (src/elements/adjoint/).
  *
+ * With an @c EnergyAdjoint argument, the adjoints also accumulate the derivative of the
+ * integration by the reference energy, with the element's @c mapK_energy_adjoint (the
+ * derivative of map K by @c refpart.pt, at its input, with the cotangents of its
+ * output). Without it (@c NoEnergyAdjoint, the default), they compute exactly what they
+ * compute without this option.
+ *
  * The step size tau enters the maps as an input: tau_k = c_k * dz, with the
  * coefficients c_k of the integrator and the step dz = (zout - zin) / nsteps. The
  * adjoints sum the cotangents of the step sizes and of zeval into the cotangents of
@@ -61,10 +69,23 @@
  */
 namespace impactx::integrators
 {
+    /** The adjoint integrators accumulate no cotangent of the reference energy. */
+    struct NoEnergyAdjoint {};
+
+    /** The adjoint integrators also accumulate the cotangent of the reference energy,
+     *  with the element's derivatives of its maps by it (mapK_energy_adjoint). */
+    template <typename T_Real, typename T_Adje>
+    struct EnergyAdjoint
+    {
+        T_Real & g_energy;    //!< cotangent of the reference energy (+=)
+        T_Adje const & adje;  //!< the element's per-slice constants of these derivatives
+    };
+
 namespace adjoint_detail
 {
     /** The state of a backward sweep through the maps of an integration. */
-    template <typename T_Real, typename T_Element, typename T_Adjc>
+    template <typename T_Real, typename T_Element, typename T_Adjc,
+              typename T_Energy = NoEnergyAdjoint>
     struct BackwardSweep
     {
         amrex::SmallVector<T_Real, 6, 1> & particle;  //!< phase space: output of the next map
@@ -76,6 +97,7 @@ namespace adjoint_detail
         RefPart const & refpart;                      //!< reference particle
         T_Element const & element;                    //!< element defining the maps
         T_Adjc const & adjc;                          //!< the element's per-slice constants
+        T_Energy energy;                              //!< reference-energy cotangent, if any
 
         /** One map, backward: recover its input with its inverse, then apply its VJP.
          *
@@ -89,13 +111,24 @@ namespace adjoint_detail
         {
             static_assert(Map == 1 || Map == 2, "the maps of a two-term splitting");
 
+            constexpr bool with_energy = !std::is_same_v<T_Energy, NoEnergyAdjoint>;
             T_Real g_tau = T_Real(amrex::ParticleReal(0));
             if constexpr (Map == 1) {
                 element.map1(-tau, particle, zeval, refpart);
+                if constexpr (with_energy) {
+                    element.map1_energy_adjoint(
+                        tau, particle, zeval, cot, g_zeval, energy.g_energy, energy.adje,
+                        refpart);
+                }
                 element.map1_adjoint(
                     tau, particle, zeval, cot, g_zeval, g_tau, grad_params, adjc, refpart);
             } else {
                 element.map2(-tau, particle, zeval, refpart);
+                if constexpr (with_energy) {
+                    element.map2_energy_adjoint(
+                        tau, particle, zeval, cot, g_zeval, energy.g_energy, energy.adje,
+                        refpart);
+                }
                 element.map2_adjoint(
                     tau, particle, zeval, cot, g_zeval, g_tau, grad_params, adjc, refpart);
             }
@@ -134,8 +167,11 @@ namespace adjoint_detail
     * @param refpart  Reference particle data
     * @param element  Element defining the maps and their VJPs
     * @param adjc  the element's per-slice constants of its VJPs
+    * @param energy  @c NoEnergyAdjoint, or an @c EnergyAdjoint to also accumulate the
+    *                cotangent of the reference energy
     */
-    template <typename T_Real, typename T_Element, typename T_Adjc>
+    template <typename T_Real, typename T_Element, typename T_Adjc,
+              typename T_Energy = NoEnergyAdjoint>
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     void symp2_integrate_particle_adjoint (
         amrex::SmallVector<T_Real, 6, 1> & particle,
@@ -148,7 +184,8 @@ namespace adjoint_detail
         int const nsteps,
         RefPart const & refpart,
         T_Element const & element,
-        T_Adjc const & adjc
+        T_Adjc const & adjc,
+        T_Energy const & energy = T_Energy{}
     )
     {
         using namespace amrex::literals; // for _rt and _prt
@@ -160,8 +197,9 @@ namespace adjoint_detail
         amrex::ParticleReal zeval = zout;
         T_Real g_zeval = T_Real(0_prt);
         T_Real g_dz = T_Real(0_prt);
-        adjoint_detail::BackwardSweep<T_Real, T_Element, T_Adjc> const sweep{
-            particle, cot, zeval, g_zeval, g_dz, grad_params, refpart, element, adjc};
+        adjoint_detail::BackwardSweep<T_Real, T_Element, T_Adjc, T_Energy> const sweep{
+            particle, cot, zeval, g_zeval, g_dz, grad_params, refpart, element, adjc,
+            energy};
 
         for (int j=0; j < nsteps; ++j)
         {
@@ -176,7 +214,8 @@ namespace adjoint_detail
     *
     * @see symp2_integrate_particle_adjoint for the parameters
     */
-    template <typename T_Real, typename T_Element, typename T_Adjc>
+    template <typename T_Real, typename T_Element, typename T_Adjc,
+              typename T_Energy = NoEnergyAdjoint>
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     void symp4_integrate_particle_adjoint (
         amrex::SmallVector<T_Real, 6, 1> & particle,
@@ -189,7 +228,8 @@ namespace adjoint_detail
         int const nsteps,
         RefPart const & refpart,
         T_Element const & element,
-        T_Adjc const & adjc
+        T_Adjc const & adjc,
+        T_Energy const & energy = T_Energy{}
     )
     {
         using namespace amrex::literals; // for _rt and _prt
@@ -201,8 +241,9 @@ namespace adjoint_detail
         amrex::ParticleReal zeval = zout;
         T_Real g_zeval = T_Real(0_prt);
         T_Real g_dz = T_Real(0_prt);
-        adjoint_detail::BackwardSweep<T_Real, T_Element, T_Adjc> const sweep{
-            particle, cot, zeval, g_zeval, g_dz, grad_params, refpart, element, adjc};
+        adjoint_detail::BackwardSweep<T_Real, T_Element, T_Adjc, T_Energy> const sweep{
+            particle, cot, zeval, g_zeval, g_dz, grad_params, refpart, element, adjc,
+            energy};
 
         for (int j=0; j < nsteps; ++j)
         {
@@ -221,7 +262,8 @@ namespace adjoint_detail
     *
     * @see symp2_integrate_particle_adjoint for the parameters
     */
-    template <typename T_Real, typename T_Element, typename T_Adjc>
+    template <typename T_Real, typename T_Element, typename T_Adjc,
+              typename T_Energy = NoEnergyAdjoint>
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     void symp6_integrate_particle_adjoint (
         amrex::SmallVector<T_Real, 6, 1> & particle,
@@ -234,7 +276,8 @@ namespace adjoint_detail
         int const nsteps,
         RefPart const & refpart,
         T_Element const & element,
-        T_Adjc const & adjc
+        T_Adjc const & adjc,
+        T_Energy const & energy = T_Energy{}
     )
     {
         using namespace amrex::literals; // for _rt and _prt
@@ -246,8 +289,9 @@ namespace adjoint_detail
         amrex::ParticleReal zeval = zout;
         T_Real g_zeval = T_Real(0_prt);
         T_Real g_dz = T_Real(0_prt);
-        adjoint_detail::BackwardSweep<T_Real, T_Element, T_Adjc> const sweep{
-            particle, cot, zeval, g_zeval, g_dz, grad_params, refpart, element, adjc};
+        adjoint_detail::BackwardSweep<T_Real, T_Element, T_Adjc, T_Energy> const sweep{
+            particle, cot, zeval, g_zeval, g_dz, grad_params, refpart, element, adjc,
+            energy};
 
         for (int j=0; j < nsteps; ++j)
         {
@@ -275,7 +319,8 @@ namespace adjoint_detail
     * @param int_order  Order of the integrator: 2, 4 or 6
     * @see symp2_integrate_particle_adjoint for the other parameters
     */
-    template <typename T_Real, typename T_Element, typename T_Adjc>
+    template <typename T_Real, typename T_Element, typename T_Adjc,
+              typename T_Energy = NoEnergyAdjoint>
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     void symp_integrate_particle_adjoint (
         amrex::SmallVector<T_Real, 6, 1> & particle,
@@ -289,21 +334,22 @@ namespace adjoint_detail
         int const int_order,
         RefPart const & refpart,
         T_Element const & element,
-        T_Adjc const & adjc
+        T_Adjc const & adjc,
+        T_Energy const & energy = T_Energy{}
     )
     {
         if (int_order == 4) {
             symp4_integrate_particle_adjoint(
                 particle, cot, g_zin, g_zout, grad_params, zin, zout, nsteps,
-                refpart, element, adjc);
+                refpart, element, adjc, energy);
         } else if (int_order == 6) {
             symp6_integrate_particle_adjoint(
                 particle, cot, g_zin, g_zout, grad_params, zin, zout, nsteps,
-                refpart, element, adjc);
+                refpart, element, adjc, energy);
         } else {
             symp2_integrate_particle_adjoint(
                 particle, cot, g_zin, g_zout, grad_params, zin, zout, nsteps,
-                refpart, element, adjc);
+                refpart, element, adjc, energy);
         }
     }
 

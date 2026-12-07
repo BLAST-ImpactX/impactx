@@ -293,6 +293,233 @@ namespace impactx::elements
 
 } // namespace impactx::elements
 
+namespace impactx::elements::mixin
+{
+    /** Element-uniform parts of the derivative of ExactQuad by the reference
+     *  energy, computed once per slice.
+     *
+     * Filled by @c ExactQuadGPU::adjoint_energy_constants from the prepared forward
+     * element and its reference particle; read by the per-particle kernel.
+     */
+    template<>
+    struct AdjointEnergyConstants<ExactQuadGPU>
+    {
+        amrex::ParticleReal e_0;  //!< ((m_unit == 1) ? (m_k*refpart.charge/(ablastr::constant::SI::c*refpart.mass*sqrt(((refpart.pt)*(refpart.pt)) - 1))) : (m_k))
+        amrex::ParticleReal e_1;  //!< -((m_unit == 1) ? (-m_k*refpart.charge*refpart.pt/(ablastr::constant::SI::c*refpart.mass*((((refpart.pt)*(refpart.pt)) - 1)*sqrt(((refpart.pt)*(refpart.pt)) - 1)))) : (0))
+        amrex::ParticleReal e_2;  //!< -1.0_prt/2.0_prt*((m_unit == 1) ? (-m_k*refpart.charge*refpart.pt/(ablastr::constant::SI::c*refpart.mass*((((refpart.pt)*(refpart.pt)) - 1)*sqrt(((refpart.pt)*(refpart.pt)) - 1)))) : (0))
+        amrex::ParticleReal e_3;  //!< -((m_unit == 1) ? (m_k*refpart.charge/(ablastr::constant::SI::c*refpart.mass*sqrt(((refpart.pt)*(refpart.pt)) - 1))) : (m_k))*((m_unit == 1) ? (-m_k*refpart.charge*refpart.pt/(ablastr::constant::SI::c*refpart.mass*((((refpart.pt)*(refpart.pt)) - 1)*sqrt(((refpart.pt)*(refpart.pt)) - 1)))) : (0))
+        amrex::ParticleReal e_4;  //!< -((m_unit == 1) ? (m_k*refpart.charge/(ablastr::constant::SI::c*refpart.mass*sqrt(((refpart.pt)*(refpart.pt)) - 1))) : (m_k))
+        amrex::ParticleReal e_5;  //!< ((m_unit == 1) ? (-m_k*refpart.charge*refpart.pt/(ablastr::constant::SI::c*refpart.mass*((((refpart.pt)*(refpart.pt)) - 1)*sqrt(((refpart.pt)*(refpart.pt)) - 1)))) : (0))
+        amrex::ParticleReal e_6;  //!< (1.0_prt/2.0_prt)*((m_unit == 1) ? (-m_k*refpart.charge*refpart.pt/(ablastr::constant::SI::c*refpart.mass*((((refpart.pt)*(refpart.pt)) - 1)*sqrt(((refpart.pt)*(refpart.pt)) - 1)))) : (0))
+        amrex::ParticleReal e_7;  //!< -2*refpart.pt/((((refpart.pt)*(refpart.pt)) - 1)*(((refpart.pt)*(refpart.pt)) - 1))
+        amrex::ParticleReal e_8;  //!< -2/sqrt(1 - 1/((refpart.pt)*(refpart.pt)))
+        amrex::ParticleReal e_9;  //!< -2/(((refpart.pt)*(refpart.pt)*(refpart.pt))*((1 - 1/((refpart.pt)*(refpart.pt)))*sqrt(1 - 1/((refpart.pt)*(refpart.pt)))))
+        amrex::ParticleReal e_10;  //!< 2/sqrt(1 - 1/((refpart.pt)*(refpart.pt)))
+        amrex::ParticleReal e_11;  //!< -1/(((refpart.pt)*(refpart.pt)*(refpart.pt))*((1 - 1/((refpart.pt)*(refpart.pt)))*sqrt(1 - 1/((refpart.pt)*(refpart.pt)))))
+        amrex::ParticleReal e_12;  //!< -2/(((refpart.pt)*(refpart.pt)*(refpart.pt))*((1 - 1/((refpart.pt)*(refpart.pt)))*(1 - 1/((refpart.pt)*(refpart.pt)))))
+        amrex::ParticleReal e_13;  //!< -1/(((refpart.pt)*(refpart.pt)*(refpart.pt))*((1 - 1/((refpart.pt)*(refpart.pt)))*(1 - 1/((refpart.pt)*(refpart.pt)))))
+        amrex::ParticleReal e_14;  //!< 2*refpart.pt/((((refpart.pt)*(refpart.pt)) - 1)*(((refpart.pt)*(refpart.pt)) - 1))
+        amrex::ParticleReal e_15;  //!< 1.0_prt/sqrt(1 - 1/((refpart.pt)*(refpart.pt)))
+    };
+
+    /** The map of ExactQuad depends on the reference energy. */
+    template<>
+    struct AdjointReadsEnergy<ExactQuadGPU> : std::true_type {};
+} // namespace impactx::elements::mixin
+
+namespace impactx::elements
+{
+    /** Compute the element-uniform parts of the derivative by the reference
+     *  energy, once per slice; see adjoint_constants. */
+    inline mixin::AdjointEnergyConstants<ExactQuadGPU>
+    ExactQuadGPU::adjoint_energy_constants (
+        [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart
+    ) const
+    {
+        using namespace amrex::literals; // for _prt
+        using namespace std;
+
+        mixin::AdjointEnergyConstants<ExactQuadGPU> adje;
+        amrex::ParticleReal const cse_0 = ((refpart.pt)*(refpart.pt));
+        amrex::ParticleReal const cse_1 = cse_0 - 1;
+        amrex::ParticleReal const cse_2 = m_k*refpart.charge/(ablastr::constant::SI::c*refpart.mass*sqrt(cse_1));
+        bool const cse_3 = m_unit == 1;
+        amrex::ParticleReal const cse_4 = ((cse_3) ? (cse_2) : (m_k));
+        amrex::ParticleReal const cse_5 = ((cse_3) ? (-cse_2*refpart.pt/cse_1) : (0));
+        amrex::ParticleReal const cse_6 = (1.0_prt/2.0_prt)*cse_5;
+        amrex::ParticleReal const cse_7 = 2*refpart.pt/((cse_1)*(cse_1));
+        amrex::ParticleReal const cse_8 = 1 - 1/cse_0;
+        amrex::ParticleReal const cse_9 = 1.0_prt/(sqrt(cse_8));
+        amrex::ParticleReal const cse_10 = 2*cse_9;
+        amrex::ParticleReal const cse_11 = (1.0_prt/((refpart.pt)*(refpart.pt)*(refpart.pt)));
+        amrex::ParticleReal const cse_12 = cse_11/cse_8;
+        amrex::ParticleReal const cse_13 = cse_11/((cse_8)*(cse_8));
+        adje.e_0 = cse_4;
+        adje.e_1 = -cse_5;
+        adje.e_2 = -cse_6;
+        adje.e_3 = -cse_4*cse_5;
+        adje.e_4 = -cse_4;
+        adje.e_5 = cse_5;
+        adje.e_6 = cse_6;
+        adje.e_7 = -cse_7;
+        adje.e_8 = -cse_10;
+        adje.e_9 = -cse_10*cse_12;
+        adje.e_10 = cse_10;
+        adje.e_11 = -cse_12*cse_9;
+        adje.e_12 = -2*cse_13;
+        adje.e_13 = -cse_13;
+        adje.e_14 = cse_7;
+        adje.e_15 = cse_9;
+        return adje;
+    }
+
+    /** The derivative of map1 by the reference energy, at its input and with
+     *  the cotangents of its output: g_energy += cot . d(map)/d(refpart.pt)
+     *  (see IntegratorsAdjoint.H).
+     */
+    template<typename T_Real>
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    void ExactQuadGPU::map1_energy_adjoint (
+        amrex::ParticleReal const tau,
+        amrex::SmallVector<T_Real, 6, 1> const & AMREX_RESTRICT particle,
+        [[maybe_unused]] amrex::ParticleReal const zeval,
+        amrex::SmallVector<T_Real, 6, 1> const & AMREX_RESTRICT cot,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT g_zeval,
+        T_Real & AMREX_RESTRICT g_energy,
+        [[maybe_unused]] mixin::AdjointEnergyConstants<ExactQuadGPU> const & AMREX_RESTRICT adje,
+        [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart
+    ) const
+    {
+        using namespace amrex::literals; // for _prt
+        using namespace std; // unqualified math for SIMD ADL
+
+        // the input of the map, and the cotangents of its output
+        T_Real const x = particle(1);
+        T_Real const px = particle(2);
+        T_Real const y = particle(3);
+        T_Real const py = particle(4);
+        T_Real const pt = particle(6);
+        T_Real const gx_out = cot(1);
+        T_Real const gpx_out = cot(2);
+        T_Real const gy_out = cot(3);
+        T_Real const gpy_out = cot(4);
+        T_Real const gt_out = cot(5);
+
+        amrex::ParticleReal const cse_0 = ((tau)*(tau));
+        amrex::ParticleReal const fz_0 = adje.e_0*cse_0;
+        amrex::ParticleReal const fz_1 = adje.e_4*cse_0;
+        auto const f_0 = quad_functions(fz_0);
+        auto const f_1 = quad_functions(fz_1);
+        T_Real const cse_1 = f_0.S*x;
+        T_Real const cse_2 = px*tau;
+        amrex::ParticleReal const cse_3 = adje.e_3*((tau)*(tau));
+        T_Real const cse_4 = f_1.S*y;
+        T_Real const cse_5 = py*tau;
+        g_energy += tau*(adje.e_7*gt_out*pt + gpx_out*(adje.e_1*cse_1 + adje.e_2*cse_2*f_0.S + cse_3*f_0.dS*x) + gpy_out*(adje.e_5*cse_4 + adje.e_6*cse_5*f_1.S + cse_3*f_1.dS*y) + gx_out*tau*(adje.e_2*cse_1 + adje.e_5*cse_2*f_0.dS) + gy_out*tau*(adje.e_1*cse_5*f_1.dS + adje.e_6*cse_4));
+    }
+
+    /** The derivative of map2 by the reference energy, at its input and with
+     *  the cotangents of its output: g_energy += cot . d(map)/d(refpart.pt)
+     *  (see IntegratorsAdjoint.H).
+     */
+    template<typename T_Real>
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    void ExactQuadGPU::map2_energy_adjoint (
+        amrex::ParticleReal const tau,
+        amrex::SmallVector<T_Real, 6, 1> const & AMREX_RESTRICT particle,
+        [[maybe_unused]] amrex::ParticleReal const zeval,
+        amrex::SmallVector<T_Real, 6, 1> const & AMREX_RESTRICT cot,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT g_zeval,
+        T_Real & AMREX_RESTRICT g_energy,
+        [[maybe_unused]] mixin::AdjointEnergyConstants<ExactQuadGPU> const & AMREX_RESTRICT adje,
+        [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart
+    ) const
+    {
+        using namespace amrex::literals; // for _prt
+        using namespace std; // unqualified math for SIMD ADL
+
+        // the input of the map, and the cotangents of its output
+        T_Real const px = particle(2);
+        T_Real const py = particle(4);
+        T_Real const pt = particle(6);
+        T_Real const gx_out = cot(1);
+        T_Real const gy_out = cot(3);
+        T_Real const gt_out = cot(5);
+
+        T_Real const cse_0 = ((px)*(px));
+        T_Real const cse_1 = ((py)*(py));
+        T_Real const cse_2 = ((pt)*(pt));
+        T_Real const cse_3 = adje.e_10*pt + cse_0 + cse_1 - cse_2;
+        T_Real const cse_4 = adje.e_11*cse_3;
+        T_Real const cse_5 = adje.e_8*pt - cse_0 - cse_1 + cse_2 + 1;
+        T_Real const cse_6 = sqrt(cse_5);
+        T_Real const cse_7 = 1.0_prt/(cse_6);
+        T_Real const cse_8 = 1.0_prt/(cse_6 + 1);
+        T_Real const cse_9 = cse_7*cse_8;
+        T_Real const cse_10 = 1.0_prt/(cse_5);
+        T_Real const cse_11 = cse_10*cse_4;
+        T_Real const cse_12 = cse_8*pt*(adje.e_9*cse_7 + cse_11*cse_7 + cse_11*cse_8);
+        g_energy += tau*(cse_12*gx_out*px + cse_12*gy_out*py + gt_out*(adje.e_11*cse_10*cse_7*pt*(adje.e_15*cse_3*cse_8 - pt) + adje.e_14*pt + cse_9*(adje.e_12*pt + adje.e_13*cse_3*cse_9*pt + cse_4)));
+    }
+
+    /** Per-particle VJP of ExactQuad, as phasespace_adjoint, which also
+     *  accumulates the derivative of the integration by the reference energy
+     *  of the slice-exit reference particle the push is prepared with:
+     *  g_energy += g_out . dM/d(refpart.pt).
+     */
+    template<typename T_Real, typename T_IdCpu>
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    void ExactQuadGPU::phasespace_energy_adjoint (
+        T_Real & AMREX_RESTRICT x,
+        T_Real & AMREX_RESTRICT y,
+        T_Real & AMREX_RESTRICT t,
+        T_Real & AMREX_RESTRICT px,
+        T_Real & AMREX_RESTRICT py,
+        T_Real & AMREX_RESTRICT pt,
+        T_Real & AMREX_RESTRICT gx,
+        T_Real & AMREX_RESTRICT gy,
+        T_Real & AMREX_RESTRICT gt,
+        T_Real & AMREX_RESTRICT gpx,
+        T_Real & AMREX_RESTRICT gpy,
+        T_Real & AMREX_RESTRICT gpt,
+        T_Real * AMREX_RESTRICT grad_params,
+        T_Real & AMREX_RESTRICT g_energy,
+        mixin::AdjointConstants<ExactQuadGPU> const & AMREX_RESTRICT adjc,
+        mixin::AdjointEnergyConstants<ExactQuadGPU> const & AMREX_RESTRICT adje,
+        [[maybe_unused]] T_IdCpu const & AMREX_RESTRICT idcpu,
+        RefPart const & AMREX_RESTRICT refpart
+    ) const
+    {
+        using namespace amrex::literals; // for _prt
+        using namespace std; // unqualified math for SIMD ADL
+
+        // the integration of operator(), backward
+        amrex::SmallVector<T_Real, 6, 1> particle{x, px, y, py, t, pt};
+        amrex::SmallVector<T_Real, 6, 1> cot{gx, gpx, gy, gpy, gt, gpt};
+        [[maybe_unused]] T_Real g_zin = T_Real(0.0_prt);
+        T_Real g_zout = T_Real(0.0_prt);
+        integrators::symp_integrate_particle_adjoint(
+            particle, cot, g_zin, g_zout, grad_params,
+            0_prt, m_slice_ds, m_mapsteps, m_int_order, refpart, *this, adjc, integrators::EnergyAdjoint<T_Real, mixin::AdjointEnergyConstants<ExactQuadGPU>>{g_energy, adje});
+        x = particle(1);
+        px = particle(2);
+        y = particle(3);
+        py = particle(4);
+        t = particle(5);
+        pt = particle(6);
+        gx = cot(1);
+        gpx = cot(2);
+        gy = cot(3);
+        gpy = cot(4);
+        gt = cot(5);
+        gpt = cot(6);
+
+        // parameter gradients through the bounds of the integration (+=)
+        grad_params[0] += adjc.u_15*g_zout;
+    }
+
+} // namespace impactx::elements
+
 // declare the per-element push_all_adjoint<> instantiation
 // (defined once in ExactQuad.cpp via IMPACTX_PUSH_ADJOINT_INSTANTIATE)
 IMPACTX_PUSH_ADJOINT_EXTERN_TEMPLATE(impactx::elements::ExactQuadGPU)

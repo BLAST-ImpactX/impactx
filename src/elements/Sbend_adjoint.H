@@ -244,6 +244,94 @@ namespace impactx::elements
 
 } // namespace impactx::elements
 
+namespace impactx::elements::mixin
+{
+    /** Element-uniform parts of the derivative of Sbend by the reference
+     *  energy, computed once per slice.
+     *
+     * Filled by @c SbendGPU::adjoint_energy_constants from the prepared forward
+     * element and its reference particle; read by the per-particle kernel.
+     */
+    template<>
+    struct AdjointEnergyConstants<SbendGPU>
+    {
+        amrex::ParticleReal e_0;  //!< -2*m_ds*refpart.pt*quad_cosc((1.0_prt/4.0_prt)*((m_curvature)*(m_curvature))*((m_ds)*(m_ds))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))*quad_sinc((1.0_prt/4.0_prt)*((m_curvature)*(m_curvature))*((m_ds)*(m_ds))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))/(amrex::ParticleReal(nslice())*((((refpart.pt)*(refpart.pt)) - 1)*(((refpart.pt)*(refpart.pt)) - 1)))
+        amrex::ParticleReal e_1;  //!< -1.0_prt/2.0_prt*m_curvature*((m_ds)*(m_ds))*((quad_sinc((1.0_prt/4.0_prt)*((m_curvature)*(m_curvature))*((m_ds)*(m_ds))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))))*(quad_sinc((1.0_prt/4.0_prt)*((m_curvature)*(m_curvature))*((m_ds)*(m_ds))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))))/(((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))*((refpart.pt)*(refpart.pt)*(refpart.pt))*((1 - 1/((refpart.pt)*(refpart.pt)))*sqrt(1 - 1/((refpart.pt)*(refpart.pt)))))
+        amrex::ParticleReal e_2;  //!< -m_curvature*m_ds*quad_cosc((1.0_prt/4.0_prt)*((m_curvature)*(m_curvature))*((m_ds)*(m_ds))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))*quad_sinc((1.0_prt/4.0_prt)*((m_curvature)*(m_curvature))*((m_ds)*(m_ds))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))/(amrex::ParticleReal(nslice())*((refpart.pt)*(refpart.pt)*(refpart.pt))*((1 - 1/((refpart.pt)*(refpart.pt)))*sqrt(1 - 1/((refpart.pt)*(refpart.pt)))))
+        amrex::ParticleReal e_3;  //!< (1.0_prt/2.0_prt)*m_curvature*((m_ds)*(m_ds))*((quad_sinc((1.0_prt/4.0_prt)*((m_curvature)*(m_curvature))*((m_ds)*(m_ds))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))))*(quad_sinc((1.0_prt/4.0_prt)*((m_curvature)*(m_curvature))*((m_ds)*(m_ds))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))))/(((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())))*((refpart.pt)*(refpart.pt)*(refpart.pt))*((1 - 1/((refpart.pt)*(refpart.pt)))*sqrt(1 - 1/((refpart.pt)*(refpart.pt)))))
+        amrex::ParticleReal e_4;  //!< m_curvature*m_ds*quad_cosc((1.0_prt/4.0_prt)*((m_curvature)*(m_curvature))*((m_ds)*(m_ds))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))*quad_sinc((1.0_prt/4.0_prt)*((m_curvature)*(m_curvature))*((m_ds)*(m_ds))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice()))))/(amrex::ParticleReal(nslice())*((refpart.pt)*(refpart.pt)*(refpart.pt))*((1 - 1/((refpart.pt)*(refpart.pt)))*sqrt(1 - 1/((refpart.pt)*(refpart.pt)))))
+    };
+
+    /** The map of Sbend depends on the reference energy. */
+    template<>
+    struct AdjointReadsEnergy<SbendGPU> : std::true_type {};
+} // namespace impactx::elements::mixin
+
+namespace impactx::elements
+{
+    /** Compute the element-uniform parts of the derivative by the reference
+     *  energy, once per slice; see adjoint_constants. */
+    inline mixin::AdjointEnergyConstants<SbendGPU>
+    SbendGPU::adjoint_energy_constants (
+        [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart
+    ) const
+    {
+        using namespace amrex::literals; // for _prt
+        using namespace std;
+
+        mixin::AdjointEnergyConstants<SbendGPU> adje;
+        amrex::ParticleReal const fz_0 = (1.0_prt/4.0_prt)*((m_curvature)*(m_curvature))*((m_ds)*(m_ds))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())));
+        auto const f_0 = quad_functions(fz_0);
+        amrex::ParticleReal const cse_0 = ((refpart.pt)*(refpart.pt));
+        amrex::ParticleReal const cse_1 = f_0.C*f_0.S*m_ds/amrex::ParticleReal(nslice());
+        amrex::ParticleReal const cse_2 = m_curvature/(((refpart.pt)*(refpart.pt)*(refpart.pt))*((1 - 1/cse_0)*sqrt(1 - 1/cse_0)));
+        amrex::ParticleReal const cse_3 = (1.0_prt/2.0_prt)*cse_2*((f_0.S)*(f_0.S))*((m_ds)*(m_ds))/((amrex::ParticleReal(nslice()))*(amrex::ParticleReal(nslice())));
+        amrex::ParticleReal const cse_4 = cse_1*cse_2;
+        adje.e_0 = -2*cse_1*refpart.pt/((cse_0 - 1)*(cse_0 - 1));
+        adje.e_1 = -cse_3;
+        adje.e_2 = -cse_4;
+        adje.e_3 = cse_3;
+        adje.e_4 = cse_4;
+        return adje;
+    }
+
+    /** Per-particle derivative of the map of Sbend by the reference energy.
+     *
+     * The phase-space args are the element INPUT primal, as for
+     * phasespace_adjoint, and the g*_out args the OUTPUT cotangents, before
+     * phasespace_adjoint turns them into the input cotangents;
+     * g_energy += g_out . dM/d(refpart.pt), at the slice-exit reference energy
+     * the push is prepared with.
+     */
+    template<typename T_Real, typename T_IdCpu>
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    void SbendGPU::energy_adjoint (
+        T_Real const & AMREX_RESTRICT x,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT y,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT t,
+        T_Real const & AMREX_RESTRICT px,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT py,
+        T_Real const & AMREX_RESTRICT pt,
+        T_Real const & AMREX_RESTRICT gx_out,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT gy_out,
+        T_Real const & AMREX_RESTRICT gt_out,
+        T_Real const & AMREX_RESTRICT gpx_out,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT gpy_out,
+        [[maybe_unused]] T_Real const & AMREX_RESTRICT gpt_out,
+        T_Real & AMREX_RESTRICT g_energy,
+        [[maybe_unused]] mixin::AdjointEnergyConstants<SbendGPU> const & AMREX_RESTRICT adje,
+        [[maybe_unused]] T_IdCpu const & AMREX_RESTRICT idcpu,
+        [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart
+    ) const
+    {
+        using namespace amrex::literals; // for _prt
+        using namespace std; // unqualified math for SIMD ADL
+
+        g_energy += adje.e_3*gx_out*pt + adje.e_4*gpx_out*pt + gt_out*(adje.e_0*pt + adje.e_1*px + adje.e_2*x);
+    }
+
+} // namespace impactx::elements
+
 // declare the per-element push_all_adjoint<> instantiation
 // (defined once in Sbend.cpp via IMPACTX_PUSH_ADJOINT_INSTANTIATE)
 IMPACTX_PUSH_ADJOINT_EXTERN_TEMPLATE(impactx::elements::SbendGPU)

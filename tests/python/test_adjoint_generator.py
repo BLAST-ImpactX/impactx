@@ -789,7 +789,7 @@ def _mp_sinc(z):
 
 
 @functools.lru_cache(maxsize=None)
-def _map_functions(compile_commands, name):
+def _map_functions(compile_commands, name, energy=False):
     """An element's translated map as an mpmath function of (state, params, constants).
 
     Returns (parameter slots, the parameters' and the constants' C++ bindings,
@@ -797,19 +797,29 @@ def _map_functions(compile_commands, name):
     of maps the push of an element evaluates); a matrix parameter has one slot per
     entry. For an element that pushes with an integrator, evaluate integrates with its
     translated maps, in the integrator's order and number of steps of the element.
+
+    energy: the map as a function of the reference energy (ElementMap.energy_view):
+    the constants that depend on it are computed from refpart.pt with their
+    definitions, the accessors of the reference particle translated from its C++.
     """
     import sympy as sp
 
     _, forward_maps, _, _ = _generator()
     translator = _translators(compile_commands)[name]
     integration = translator.integration()
+    view = translator.element_map().energy_view() if energy else None
+    if energy and integration is not None:
+        integration = view.integration
 
     def inline(e):
         for _ in range(len(translator.definitions) + 1):
             e = e.xreplace(translator.definitions)
         return e
 
-    if integration is None:
+    if energy and integration is None:
+        fwd = {k: inline(e) for k, e in view.forward().items()}
+        exprs = list(fwd.values())
+    elif integration is None:
         fwd = translator.forward(inline=True)
         exprs = list(fwd.values())
     else:
@@ -1034,6 +1044,123 @@ def test_forward_map_parity(name, params, reverse):
     terms of order ds. An element that pushes with an integrator is compared with the
     integration of its translated maps.
     """
+    _check_forward_map_parity(name, params, reverse, energy=False)
+
+
+# one case per element whose map depends on the reference energy
+_ENERGY_NAMES = (
+    "ChrDrift",
+    "ChrQuad",
+    "ConstF",
+    "Drift",
+    "ExactDrift",
+    "ExactQuad",
+    "Quad",
+    "Sbend",
+    "ShortRF",
+)
+_ENERGY_PARITY_CASES = [
+    next(case for case in _PARITY_CASES if case[0] == name) for name in _ENERGY_NAMES
+]
+
+
+@pytest.mark.parametrize(
+    "name,params", _ENERGY_PARITY_CASES, ids=[name for name in _ENERGY_NAMES]
+)
+def test_energy_map_parity(name, params):
+    """The translated map as a function of the reference energy agrees with the
+    compiled push.
+
+    The derivative of a map by the reference energy differentiates the constants that
+    depend on it (cached members, the accessors of the reference particle) through
+    their definitions, translated from the C++ (ReferenceParticle.H for the
+    accessors). Computed from refpart.pt, mass and charge with these definitions, the
+    map must reproduce the compiled push, as test_forward_map_parity checks with the
+    constants the push reads.
+    """
+    _check_forward_map_parity(name, params, False, energy=True)
+
+
+def test_energy_dependence():
+    """The maps that depend on the reference energy, and the translated accessors of
+    the reference particle."""
+    compile_commands = _compile_commands()
+    _, forward_maps, _, _ = _generator()
+    import sympy as sp
+
+    maps = {n: t.element_map() for n, t in _translators(compile_commands).items()}
+    reads = {n for n, el in maps.items() if el.energy_view() is not None}
+    assert reads == set(_ENERGY_NAMES)
+
+    pt = forward_maps.REFERENCE_ENERGY
+    mass, charge, c = sp.symbols("refpart_mass refpart_charge const_c", real=True)
+    expected = {
+        "refpart_gamma": -pt,
+        "refpart_beta": sp.sqrt(1 - 1 / pt**2),
+        "refpart_beta_gamma": sp.sqrt(pt**2 - 1),
+        "refpart_rigidity_Tm": mass * sp.sqrt(pt**2 - 1) * c / charge,
+    }
+    found = {}
+    for el in maps.values():
+        for sym, d in el.energy_definitions.items():
+            if sym.name in expected:
+                found[sym.name] = d
+    assert set(found) == set(expected)
+    for name, d in found.items():
+        assert sp.simplify(d - expected[name]) == 0, f"{name}: {d}"
+
+
+def test_reference_energy_parity():
+    """The translated push of the reference particle changes its energy as the
+    compiled one, and the elements whose translated push leaves it unchanged keep it.
+
+    The VJP of the push for the energy (reference_energy_adjoint) is generated from the
+    translated push; its energy is compared, evaluated with 40 digits at the entrance
+    reference particle, with sim.track_reference over the element.
+    """
+    compile_commands = _compile_commands()
+    _generator()
+    import mpmath as mp
+    import sympy as sp
+
+    translators = _translators(compile_commands)
+    single = Config.precision_particles == "SINGLE"
+    eps = np.finfo(np.float32 if single else np.float64).eps
+    sim = _make_sim([])
+    try:
+        for name, params in _PARITY_CASES:
+            translator = translators[name]
+            pt_out = translator.reference_energy()
+            element = _make_element(name, params)
+            sim.lattice.clear()
+            sim.lattice.append(element)
+            ref = sim.beam.ref.copy()
+            entrance = ref.copy()
+            sim.track_reference(ref)
+            if pt_out is None:
+                assert ref.pt == entrance.pt, f"{name}: changes the reference energy"
+                continue
+            values = {sym: cxx for _, sym, cxx in translator.param_slots}
+            values.update(translator.bindings)
+            subs = {
+                sym: mp.mpf(_constant_value(values[sym], entrance, element))
+                for sym in pt_out.free_symbols
+            }
+            with mp.workdps(40):
+                expected = sp.lambdify(list(subs), pt_out, modules="mpmath")(
+                    *subs.values()
+                )
+                error = abs(mp.mpf(ref.pt) - expected) / abs(expected)
+            assert float(error) <= 4 * eps, (
+                f"{name} {params}: reference energy {ref.pt} vs translated {expected}"
+            )
+    finally:
+        sim.finalize()
+
+
+def _check_forward_map_parity(name, params, reverse, *, energy):
+    """The body of test_forward_map_parity; energy: compare the map as a function of
+    the reference energy (see _map_functions)."""
     compile_commands = _compile_commands()
     _generator()
     import mpmath as mp
@@ -1045,7 +1172,7 @@ def test_forward_map_parity(name, params, reverse):
         evaluate,
         enum_names,
         maps_per_push,
-    ) = _map_functions(compile_commands, name)
+    ) = _map_functions(compile_commands, name, energy)
     element = _make_element(name, params)
     if reverse:
         element.reverse()

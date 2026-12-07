@@ -10,6 +10,12 @@ place and accumulating gradients w.r.t. both the initial beam state and the
 elements' float parameters. Only the final beam and reference particle are kept
 for the backward pass, which can therefore be run more than once.
 
+The reference particle of the simulation is the one at the lattice entrance, before
+and after :func:`track` and its backward pass, so that repeated calls start from the
+same reference particle, also through elements that change its energy (e.g. an RF
+cavity). The outputs are relative to the reference particle at the lattice exit;
+``ref = sim.beam.ref.copy(); sim.track_reference(ref)`` computes it.
+
 The forward pass sets the passed parameters in the lattice elements and leaves them
 set. Its backward pass runs with the values of its own forward pass, also when other
 forward passes ran in between (as in ``torch.autograd.gradcheck``), and leaves the
@@ -318,10 +324,16 @@ if torch is not None:
             for slot, (_eidx, element, name, _offset, _size) in enumerate(manifest):
                 _set_param(element, name, param_values[slot])
 
-            # write the input beam state, run the gradient-free forward tracker
+            # write the input beam state, run the gradient-free forward tracker; the
+            # reference particle of sim stays at the entrance (see the module doc)
+            entrance_ref = sim.beam.ref.copy()
             n_before = sim.beam.total_number_of_particles()
             _scatter(sim, _PS_COMPS, (x, y, t, px, py, pt))
-            sim.track_particles()
+            try:
+                sim.track_particles()
+                final_ref = sim.beam.ref.copy()
+            finally:
+                sim.beam.set_ref_particle(entrance_ref)
             n_lost = n_before - sim.beam.total_number_of_particles()
             if n_lost:
                 raise RuntimeError(
@@ -354,9 +366,11 @@ if torch is not None:
             )
             # The output tensors and the reference particle are the final state (the
             # boundary the reverse pass starts from); save them so backward can
-            # restore it and re-run.
+            # restore it and re-run. The entrance reference particle is restored after
+            # the reverse pass.
             ctx.save_for_backward(*out_tensors)
-            ctx.final_ref = sim.beam.ref.copy()
+            ctx.final_ref = final_ref
+            ctx.entrance_ref = entrance_ref
             return out_tensors
 
         @staticmethod
@@ -379,40 +393,46 @@ if torch is not None:
             # The reverse pass recovers the primal by inverse-pushing the beam and
             # the reference particle in place, so restore both to the saved final
             # state first (keeps backward re-runnable; no per-step tape, just this
-            # boundary state).
+            # boundary state). It walks the reference particle back to the entrance
+            # up to rounding: afterwards, also on errors, the saved one replaces it.
             sim.beam.set_ref_particle(ctx.final_ref)
-            _scatter(sim, _PS_COMPS, ctx.saved_tensors)
-
-            # set up + seed the cotangents with dL/d(final state): copy the given
-            # ones, set the others to zero in place (the components still hold the
-            # previous backward pass's values)
-            _cxx.add_cotangent_components(sim, False)
-            names = _cxx.adjoint_cotangent_names
-            _scatter(
-                sim,
-                [n for n, g in zip(names, grads_out) if g is not None],
-                [g for g in grads_out if g is not None],
-            )
-            _fill(sim, [n for n, g in zip(names, grads_out) if g is None], 0.0)
-
-            # reverse-mode pass, with the parameter values of this forward pass: returns
-            # the parameter gradients of the elements whose parameters were passed (the
-            # others only propagate the cotangents), and the cotangents now hold
-            # dL/d(initial state). Then the parameters as the lattice held them.
-            held = [
-                _param_value(element, name) for _, element, name, _, _ in ctx.manifest
-            ]
             try:
-                for (_, element, name, _, _), value in zip(
-                    ctx.manifest, ctx.param_values
-                ):
-                    _set_param(element, name, value)
-                param_grads = _cxx.track_particles_adjoint(
-                    sim, sorted({entry[0] for entry in ctx.manifest})
+                _scatter(sim, _PS_COMPS, ctx.saved_tensors)
+
+                # set up + seed the cotangents with dL/d(final state): copy the given
+                # ones, set the others to zero in place (the components still hold
+                # the previous backward pass's values)
+                _cxx.add_cotangent_components(sim, False)
+                names = _cxx.adjoint_cotangent_names
+                _scatter(
+                    sim,
+                    [n for n, g in zip(names, grads_out) if g is not None],
+                    [g for g in grads_out if g is not None],
                 )
+                _fill(sim, [n for n, g in zip(names, grads_out) if g is None], 0.0)
+
+                # reverse-mode pass, with the parameter values of this forward pass:
+                # returns the parameter gradients of the elements whose parameters
+                # were passed (the others only propagate the cotangents), and the
+                # cotangents now hold dL/d(initial state). Then the parameters as the
+                # lattice held them.
+                held = [
+                    _param_value(element, name)
+                    for _, element, name, _, _ in ctx.manifest
+                ]
+                try:
+                    for (_, element, name, _, _), value in zip(
+                        ctx.manifest, ctx.param_values
+                    ):
+                        _set_param(element, name, value)
+                    param_grads = _cxx.track_particles_adjoint(
+                        sim, sorted({entry[0] for entry in ctx.manifest})
+                    )
+                finally:
+                    for (_, element, name, _, _), value in zip(ctx.manifest, held):
+                        _set_param(element, name, value)
             finally:
-                for (_, element, name, _, _), value in zip(ctx.manifest, held):
-                    _set_param(element, name, value)
+                sim.beam.set_ref_particle(ctx.entrance_ref)
 
             # dL/d(initial state) for the state inputs that need it (inputs 2-7 of
             # forward): copies, since the next backward pass overwrites the

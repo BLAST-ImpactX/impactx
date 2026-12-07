@@ -544,9 +544,9 @@ def test_shortrf_gradcheck(phase):
     frequency. With k t ~ 0.3 over the bunch, the kick is nonlinear in t; off the zero
     crossing, the cavity also changes the reference energy of the drift after it.
 
-    The frequency enters in GHz, since gradcheck steps by an absolute eps. Each call
-    starts from the entrance reference particle: the forward pass leaves the
-    reference particle at the exit, at another energy."""
+    The frequency enters in GHz, since gradcheck steps by an absolute eps. The calls
+    of gradcheck all start from the same reference energy: track() keeps the
+    reference particle at the entrance."""
     from impactx import autograd as ixad
 
     lattice = [
@@ -556,13 +556,11 @@ def test_shortrf_gradcheck(phase):
     ]
     sim = _make_sim(lattice)
     try:
-        ref_entrance = sim.beam.ref.copy()
         state = ixad.beam_state(sim, requires_grad=True)
         freq_ghz = (ixad.lattice_param(sim, 1, "freq") / 1e9).detach()
         freq_ghz.requires_grad_(True)
 
         def f(x, y, t, px, py, pt, freq_ghz):
-            sim.beam.set_ref_particle(ref_entrance)
             out = ixad.track(
                 sim, x, y, t, px, py, pt, params={(1, "freq"): freq_ghz * 1e9}
             )
@@ -693,11 +691,9 @@ def test_iota_period_gradients():
         ]
         # pt is 0 in this beam: unit scale
         scales = (1.9e-3, 2.0e-3, 1.0e-3, 1.4e-3, 9.6e-4, 1.0)
-        ref0 = sim.beam.ref.copy()
         state0 = ixad.beam_state(sim)
 
         def loss_at(state, values):
-            sim.beam.set_ref_particle(ref0)
             params = {
                 k: torch.tensor(v, dtype=torch.float64) for k, v in values.items()
             }
@@ -1215,10 +1211,11 @@ def _ref_values(ref):
 def test_backward_recovers_primal_like_back_tracking():
     """The backward pass recovers the beam with the elements' own inverse push.
 
-    So the recovered beam and reference particle agree with plain back-tracking
-    (reverse each element, push it) from the same final state, to a few ULP. An
-    element that pushes with an integrator (ExactQuad) recovers it in its adjoint
-    integrator, with the maps of the reversed push.
+    So the recovered beam agrees with plain back-tracking (reverse each element, push
+    it) from the same final state, to a few ULP; this needs the reference particle of
+    every slice, which the backward pass recovers on the way. An element that pushes
+    with an integrator (ExactQuad) recovers it in its adjoint integrator, with the
+    maps of the reversed push. Afterwards, the reference particle is the entrance one.
     """
     from impactx import autograd as ixad
 
@@ -1233,14 +1230,16 @@ def test_backward_recovers_primal_like_back_tracking():
     ]
     sim = _make_sim(lattice)
     try:
+        ref_entrance = _ref_values(sim.beam.ref)
+        ref_exit = sim.beam.ref.copy()
+        sim.track_reference(ref_exit)
         state = ixad.beam_state(sim, requires_grad=True)
         out = ixad.track(sim, *state)
-        ref_exit = sim.beam.ref.copy()
 
         # adjoint backward pass
         torch.stack([(o**2).sum() for o in out]).sum().backward()
         recovered = ixad.beam_state(sim)
-        ref_recovered = _ref_values(sim.beam.ref)
+        np.testing.assert_array_equal(_ref_values(sim.beam.ref), ref_entrance)
 
         # plain back-tracking from the same final state
         ixad.set_beam_state(sim, *out)
@@ -1253,13 +1252,13 @@ def test_backward_recovers_primal_like_back_tracking():
 
         for a, b in zip(recovered, ixad.beam_state(sim)):
             _assert_ulp_close(a, b)
-        _assert_ulp_close(ref_recovered, _ref_values(sim.beam.ref))
     finally:
         sim.finalize()
 
 
 def test_repeated_backward_restores_reference_particle():
-    """Backward restores beam + reference particle at the exit, so it can run twice."""
+    """Backward restores beam + reference particle at the exit, so it can run twice;
+    before and after, the reference particle is the entrance one."""
     from impactx import autograd as ixad
 
     sim = _make_sim(
@@ -1271,24 +1270,62 @@ def test_repeated_backward_restores_reference_particle():
     )
     try:
         ref_entrance = _ref_values(sim.beam.ref)
+        ref_exit = sim.beam.ref.copy()
+        sim.track_reference(ref_exit)
+        # the bend moves the reference particle: a backward pass that started from
+        # another reference particle than the exit one would give other gradients
+        assert not np.allclose(ref_entrance, _ref_values(ref_exit))
+
         state = ixad.beam_state(sim, requires_grad=True)
         h = ixad.lattice_param(sim, 1, "curvature", requires_grad=True)
         out = ixad.track(sim, *state, params={(1, "curvature"): h})
-        ref_exit = _ref_values(sim.beam.ref)
-        # the bend moves the reference particle: a stale restore is detectable
-        assert not np.allclose(ref_entrance, ref_exit)
+        np.testing.assert_array_equal(_ref_values(sim.beam.ref), ref_entrance)
 
         loss = torch.stack([(o**2).sum() for o in out]).sum()
         inputs = (*state, h)
         grads = []
         for _ in range(2):
             grads.append(torch.autograd.grad(loss, inputs, retain_graph=True))
-            # each backward walks the reference particle back to the entrance
-            np.testing.assert_allclose(
-                _ref_values(sim.beam.ref), ref_entrance, rtol=1e-12, atol=1e-12
-            )
+            np.testing.assert_array_equal(_ref_values(sim.beam.ref), ref_entrance)
 
         for a, b in zip(*grads):
+            np.testing.assert_array_equal(_np(a), _np(b))
+    finally:
+        sim.finalize()
+
+
+def test_track_keeps_entrance_reference_particle():
+    """Repeated forward passes give the same outputs: track() leaves the reference
+    particle at the entrance, also through an RF cavity that changes its energy and a
+    bend that moves it. The outputs are relative to the exit reference particle."""
+    from impactx import autograd as ixad
+
+    lattice = [
+        elements.Drift(ds=0.5, nslice=1, name="d1"),
+        elements.ShortRF(V=0.5, freq=5.0e11, phase=-60.0, name="rf"),
+        elements.Sbend(ds=1.0, rc=3.0, nslice=2, name="b"),
+        elements.Drift(ds=0.5, nslice=1, name="d2"),
+    ]
+    sim = _make_sim(lattice)
+    try:
+        ref_entrance = _ref_values(sim.beam.ref)
+        ref_exit = sim.beam.ref.copy()
+        sim.track_reference(ref_exit)
+        assert ref_exit.pt != sim.beam.ref.pt  # the cavity changes the energy
+
+        state = ixad.beam_state(sim)
+        first = ixad.track(sim, *state)
+        np.testing.assert_array_equal(_ref_values(sim.beam.ref), ref_entrance)
+        second = ixad.track(sim, *state)
+        for a, b in zip(first, second):
+            np.testing.assert_array_equal(_np(a), _np(b))
+
+        # the plain forward pass from the same state ends at the exit reference
+        # particle, with the same outputs
+        ixad.set_beam_state(sim, *state)
+        sim.track_particles()
+        np.testing.assert_array_equal(_ref_values(sim.beam.ref), _ref_values(ref_exit))
+        for a, b in zip(first, ixad.beam_state(sim)):
             np.testing.assert_array_equal(_np(a), _np(b))
     finally:
         sim.finalize()
@@ -1381,11 +1418,9 @@ def test_backward_independent_of_earlier_backward():
 
     sim = _make_sim(_drift_chrquad())
     try:
-        ref0 = sim.beam.ref.copy()
         state = ixad.beam_state(sim, requires_grad=True)
 
         def gradients(loss_of):
-            sim.beam.set_ref_particle(ref0)
             for s in state:
                 s.grad = None
             loss_of(ixad.track(sim, *state)).backward()
@@ -1649,23 +1684,21 @@ def test_many_particles_gradients(case):
     factory, names = _MANY_PARTICLE_CASES[case]
     sim = _make_sim([factory()], npart=1000)
     try:
-        ref_entrance = sim.beam.ref.copy()
         state0 = ixad.beam_state(sim)
+        ref_exit = sim.beam.ref.copy()
+        sim.track_reference(ref_exit)
 
         def loss_of(out):
             return torch.stack([(o**2).sum() for o in out]).sum()
 
         def loss_at(state, values):
-            sim.beam.set_ref_particle(ref_entrance)
             params = {(0, n): torch.tensor(v, dtype=torch.float64) for n, v in values}
             return float(loss_of(ixad.track(sim, *state, params=params)))
 
         # adjoint gradients
-        sim.beam.set_ref_particle(ref_entrance)
         state = tuple(s.clone().requires_grad_(True) for s in state0)
         params = {(0, n): ixad.lattice_param(sim, 0, n) for n in names}
         out = ixad.track(sim, *state, params=params)
-        ref_exit = sim.beam.ref.copy()
         loss_of(out).backward()
 
         # primal recovery: agrees with plain back-tracking, to a few ULP

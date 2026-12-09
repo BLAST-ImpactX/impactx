@@ -2849,7 +2849,10 @@ The model is based on:
 
 `F. Niel et al., Phys. Rev. E 97, 043209 (2018), DOI:10.1103/PhysRevE.97.043209 <https://doi.org/10.1103/PhysRevE.97.043209>`__
 
-However, a Taylor expansion is used to evaluate the dependence on the quantum parameter :math:`\chi`.  When ``algo.isr_order = 1``, the model is equivalent to that described in:
+Currently, this model is supported for values of the quantum parameter :math:`\chi` in the range :math:`0\leq \chi\leq 2`.
+When :math:`\chi<0.02`, a Taylor expansion is used to evaluate the dependence on `\chi`.  When :math:`\chi\geq 0.02`, dependence on the parameter :math:`\chi` is interpolated based on tabulated data.
+
+When ``algo.isr_order = 1``, the model is equivalent to that described in:
 
 `J. M. Jowett, "Introductory Statistical Mechanics for Electron Storage Rings", AIP Conf. Proc. 153, 864-970 (1987), DOI:10.1063/1.36374 <https://doi.org/10.1063/1.36374>`__
 
@@ -2866,6 +2869,7 @@ However, a Taylor expansion is used to evaluate the dependence on the quantum pa
     :default: ``1``
 
     The number of terms retained in the Taylor series for the functions :math:`g(\chi)` and :math:`h(\chi)` appearing in equations (25) and (41) describing quantum effects.
+    When :math:`\chi\geq 0.02`, the functions :math:`g(\chi)` and :math:`h(\chi)` are interpolated based on tabulated data.
 
 .. pp:param:: algo.isr_on_ref_part
     :type: ``boolean``

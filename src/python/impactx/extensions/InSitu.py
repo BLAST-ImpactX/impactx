@@ -6,6 +6,7 @@ Authors: Axel Huebl, Chad Mitchell
 License: BSD-3-Clause-LBNL
 """
 
+import functools
 import os
 import shutil
 import tempfile
@@ -261,59 +262,192 @@ _COMPONENT_MOMENTS = {
 }
 
 
-def _draw_survey3d(ax, path, meta, legend=True, legend_ncols=5):
-    """Draw a rendered survey into matplotlib axes, with legend and color bar"""
-    import matplotlib.image as mpimg
+#: fonts of the text of the "survey3d" preset, bundled with matplotlib: font family of
+#: the text and font set of its math
+_SURVEY3D_FONTS = {
+    "cm": ("cmr10", "cm"),  # Computer Modern, as in LaTeX
+    "dejavusans": ("DejaVu Sans", "dejavusans"),
+    "dejavuserif": ("DejaVu Serif", "dejavuserif"),
+    "stix": ("STIXGeneral", "stix"),
+}
+
+#: text size of the "survey3d" preset with font_size="auto", relative to the width of
+#: the image: 8 pt in print when three images side by side span the 6.5 in text width
+#: of a US letter page with 1 in margins
+_TEXT_PER_WIDTH = 8.0 / (6.5 / 3.0 * 72.0)
+
+
+def _survey3d_font(meta, width):
+    """Font of the text over a "survey3d" image that is shown ``width`` inches wide"""
+    from matplotlib.font_manager import FontProperties
+
+    family, math_family = _SURVEY3D_FONTS[meta["font"]]
+    size = meta["font_size"]
+    if size == "auto":
+        size = _TEXT_PER_WIDTH * width * 72.0
+    return FontProperties(family=family, math_fontfamily=math_family, size=size)
+
+
+#: spacing of the legend of the elements, in font sizes: compact, for its large text
+_LEGEND_SPACING = {"handlelength": 1.5, "handletextpad": 0.5, "columnspacing": 1.2}
+
+
+def _legend_handles(entries):
     from matplotlib.patches import Patch
 
+    return [Patch(color=rgb, label=label) for label, rgb in entries]
+
+
+def _legend_layout(entries, font, width, ncols=None):
+    """Columns and size [in] of the legend of the elements that fits a width [in]
+
+    As many columns as fit, up to ``ncols``; at least one.
+    """
+    # the same for all frames of an animation
+    return _legend_layout_cached(
+        tuple((label, tuple(float(c) for c in rgb)) for label, rgb in entries),
+        font.get_family()[0],
+        font.get_math_fontfamily(),
+        font.get_size_in_points(),
+        width,
+        ncols,
+    )
+
+
+@functools.lru_cache(maxsize=64)
+def _legend_layout_cached(entries, family, math_family, size, width, ncols):
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+    from matplotlib.font_manager import FontProperties
+
+    font = FontProperties(family=family, math_fontfamily=math_family, size=size)
+    fig = Figure(dpi=100)
+    renderer = FigureCanvasAgg(fig).get_renderer()
+    handles = _legend_handles(entries)
+    most = len(handles) if ncols is None else min(ncols, len(handles))
+    for n in range(max(most, 1), 0, -1):
+        legend = fig.legend(handles=handles, ncols=n, prop=font, **_LEGEND_SPACING)
+        box = legend.get_window_extent(renderer)
+        legend.remove()
+        if box.width / fig.dpi <= width or n == 1:
+            return n, box.width / fig.dpi, box.height / fig.dpi
+
+
+def _shown_width(ax, image):
+    """Width [in] at which an image is shown in matplotlib axes, with square pixels"""
+    fig = ax.figure
+    box = ax.get_position()
+    width = box.width * fig.get_figwidth()
+    height = box.height * fig.get_figheight()
+    return min(width, height * image.shape[1] / image.shape[0])
+
+
+def _draw_survey3d(
+    ax, path, meta, legend=True, legend_ncols=None, note=True, colorbar=True
+):
+    """Draw a rendered survey into matplotlib axes, with legend, note and color bar
+
+    The legend of the elements goes above the axes, in as many columns as fit, up to
+    ``legend_ncols``.
+    """
+    import matplotlib as mpl
+    import matplotlib.image as mpimg
+    from matplotlib.patheffects import withStroke
+
+    image = mpimg.imread(path)
     ax.set_axis_off()
-    ax.imshow(mpimg.imread(path))
+    ax.imshow(image)
+    shown_width = _shown_width(ax, image)
+    font = _survey3d_font(meta, shown_width)
     if legend and meta["legend"]:
-        handles = [Patch(color=rgb, label=label) for label, rgb in meta["legend"]]
+        ncols, _, _ = _legend_layout(meta["legend"], font, shown_width, legend_ncols)
         ax.legend(
-            handles=handles,
-            bbox_to_anchor=(0.0, 1.02, 1.0, 0.102),
+            handles=_legend_handles(meta["legend"]),
+            bbox_to_anchor=(0.0, 1.0, 1.0, 0.0),
             loc="lower left",
-            ncols=legend_ncols,
+            ncols=ncols,
             mode="expand",
-            borderaxespad=0.0,
+            borderaxespad=_LEGEND_PAD,
+            prop=font,
+            **_LEGEND_SPACING,
         )
     # color bar and note at the top: the lattice often fills the bottom of the image
     # (racecar), or a bottom corner (close-up); the ticks and the label of the color
     # bar hang down from it, into the image
     top = 0.97
-    if meta["colorbar"] is not None:
-        import matplotlib as mpl
-
+    # a thin outline in the color of the background (dark: of the cinematic lighting,
+    # see InSituSurvey3D) keeps the text readable over the lattice
+    dark = meta.get("dark")
+    text_color, outline = ("0.9", (0.06, 0.07, 0.09)) if dark else ("black", "white")
+    outlined = [
+        withStroke(linewidth=0.12 * font.get_size_in_points(), foreground=outline)
+    ]
+    if colorbar and meta["colorbar"] is not None:
         label, vmin, vmax = meta["colorbar"]
-        height = 0.03
-        cax = ax.inset_axes([0.72, top - height, 0.25, height])
-        cbar = mpl.colorbar.ColorbarBase(
+        # a power of ten of the values goes into the unit, e.g., [10^-3 rad]: an
+        # offset text next to the label would overlap it
+        exponent = _power_of_ten(vmin, vmax)
+        scale = 10.0**exponent
+        # right-aligned label: a long one grows to the left, not off the image
+        width, height = 0.34, 0.05
+        cax = ax.inset_axes([0.97 - width, top - height, width, height])
+        mpl.colorbar.ColorbarBase(
             cax,
             cmap=mpl.colormaps["coolwarm"],
-            norm=mpl.colors.Normalize(vmin=vmin, vmax=vmax),
+            norm=mpl.colors.Normalize(vmin=vmin / scale, vmax=vmax / scale),
             orientation="horizontal",
-            label=label,
             ticks=mpl.ticker.MaxNLocator(nbins=3),
-            format=mpl.ticker.ScalarFormatter(useMathText=True),
+            format=mpl.ticker.ScalarFormatter(useMathText=True, useOffset=False),
         )
-        cbar.formatter.set_powerlimits((-2, 2))
-        cbar.update_ticks()
-        if meta.get("dark"):
-            # on the dark image
-            cax.tick_params(colors="0.9")
-            cax.xaxis.label.set_color("0.9")
-            cax.xaxis.get_offset_text().set_color("0.9")
-    if meta["note"] is not None:
+        cax.set_xlabel(
+            _label_with_power(label, exponent),
+            loc="right",
+            fontproperties=font,
+            color=text_color,
+            path_effects=outlined,
+        )
+        cax.tick_params(colors=text_color)
+        # the tick labels keep their font: the color bar has fixed limits
+        for tick_label in cax.get_xticklabels():
+            tick_label.set_fontproperties(font)
+            tick_label.set_path_effects(outlined)
+    if note and meta["note"] is not None:
         ax.text(
             0.01,
             top,
             meta["note"],
             transform=ax.transAxes,
             verticalalignment="top",
-            fontsize="small",
-            color="0.9" if meta.get("dark") else "black",
+            fontproperties=font,
+            color=text_color,
+            path_effects=outlined,
         )
+
+
+def _power_of_ten(vmin, vmax):
+    """The power of ten of the values of a color bar, for its label
+
+    As matplotlib's ScalarFormatter with power limits (-2, 2): 0 for values from 0.1
+    to below 100, so that the ticks show at most two digits before the point.
+    """
+    import math
+
+    largest = max(abs(vmin), abs(vmax))
+    if not (math.isfinite(largest) and largest > 0.0):
+        return 0
+    exponent = math.floor(math.log10(largest))
+    return exponent if exponent <= -2 or exponent >= 2 else 0
+
+
+def _label_with_power(label, exponent):
+    """A label "name [unit]" with a power of ten in the unit: "name [10^exponent unit]" """
+    if exponent == 0:
+        return label
+    power = rf"$10^{{{exponent}}}$"
+    if label.endswith("]") and " [" in label:
+        name, unit = label[:-1].rsplit(" [", 1)
+        return f"{name} [{power} {unit}]"
+    return f"{label} [{power}]"
 
 
 def _preset(preset, actions, kwargs):
@@ -368,8 +502,8 @@ def ascent_actions(preset, pc=None, **kwargs):
         ``opacity`` (of the element walls, default: 0.3; 1: opaque elements, closed
         around the bore, with drifts as beam pipes), ``color`` (particle
         component, default: ``"momentum_t"``), ``radius`` (of a particle [m]),
-        ``samples`` (of the volume rendering), ``bore``, ``cutaway`` and
-        ``lighting``.
+        ``samples`` (of the volume rendering), ``bore``, ``cutaway``,
+        ``lighting``, ``font`` and ``font_size``.
     pc : ImpactXParticleContainer, optional
         The particle beam, needed for ``"phasespace"`` to set the bin ranges and for
         the beam in ``"survey3d"``. This is then MPI-collective.
@@ -453,18 +587,38 @@ class _Renderer:
         self._ascent.close()
 
 
-def _figure(frame, dpi=100):
+#: space between the image and the legend of the elements above it, and above the
+#: legend, in font sizes
+_LEGEND_PAD = 0.3
+
+
+def _survey3d_layout(frame, dpi, legend, legend_ncols=None):
+    """Size [in] of the figure of a "survey3d" frame and the height [in] of its image
+
+    The image is shown at its pixel size, under the room that the legend needs.
+    """
+    import matplotlib.image as mpimg
+
+    height, width = mpimg.imread(frame["images"][0]).shape[:2]
+    width, height = width / dpi, height / dpi
+    meta = frame["survey3d"]
+    room = 0.0
+    if legend and meta["legend"]:
+        font = _survey3d_font(meta, width)
+        _, _, legend_height = _legend_layout(meta["legend"], font, width, legend_ncols)
+        room = legend_height + 2.0 * _LEGEND_PAD * font.get_size_in_points() / 72.0
+    return (width, height + room), height
+
+
+def _figure(frame, dpi=100, legend=True):
     """A new, empty matplotlib figure that fits a frame"""
     import matplotlib.pyplot as plt
 
     if "phasespace" in frame:
         fig = plt.figure(figsize=(16, 4), constrained_layout=True)
     elif "survey3d" in frame:
-        import matplotlib.image as mpimg
-
-        height, width = mpimg.imread(frame["images"][0]).shape[:2]
-        # room for the legend above the image
-        fig = plt.figure(figsize=(width / dpi, 1.15 * height / dpi), dpi=dpi)
+        size, _ = _survey3d_layout(frame, dpi, legend)
+        fig = plt.figure(figsize=size, dpi=dpi)
     else:
         import matplotlib.image as mpimg
 
@@ -476,7 +630,7 @@ def _figure(frame, dpi=100):
     return fig
 
 
-def _draw(fig, frame):
+def _draw(fig, frame, legend=True, note=True, colorbar=True):
     """Draw a frame into an empty figure"""
     if "phasespace" in frame:
         from .ImpactXParticleContainer import _draw_phasespace
@@ -484,8 +638,21 @@ def _draw(fig, frame):
         _draw_phasespace(fig, *frame["phasespace"])
         return
     if "survey3d" in frame:
-        ax = fig.add_axes([0.0, 0.0, 1.0, 1.0 / 1.15])
-        _draw_survey3d(ax, frame["images"][0], frame["survey3d"])
+        import matplotlib.image as mpimg
+
+        # the resolution of _figure: the figure is as wide as the image, at its pixel
+        # size (the dpi of the figure can differ, e.g., on high resolution screens)
+        width = mpimg.imread(frame["images"][0]).shape[1]
+        size, height = _survey3d_layout(frame, width / fig.get_figwidth(), legend)
+        ax = fig.add_axes([0.0, 0.0, 1.0, height / size[1]])
+        _draw_survey3d(
+            ax,
+            frame["images"][0],
+            frame["survey3d"],
+            legend=legend,
+            note=note,
+            colorbar=colorbar,
+        )
         return
 
     import matplotlib.image as mpimg
@@ -498,15 +665,15 @@ def _draw(fig, frame):
         ax.imshow(mpimg.imread(path))
 
 
-def _frame_rgb(frame, dpi):
+def _frame_rgb(frame, dpi, legend=True, note=True, colorbar=True):
     """A frame drawn into an RGB image, as a numpy array (height, width, 3)"""
     import matplotlib.pyplot as plt
     import numpy as np
     from matplotlib.backends.backend_agg import FigureCanvasAgg
 
-    fig = _figure(frame, dpi=dpi)
+    fig = _figure(frame, dpi=dpi, legend=legend)
     try:
-        _draw(fig, frame)
+        _draw(fig, frame, legend=legend, note=note, colorbar=colorbar)
         # off screen, whichever backend is in use
         canvas = FigureCanvasAgg(fig)
         canvas.draw()
@@ -676,7 +843,68 @@ class Animation:
         if self._renderer is not None:
             self._renderer.close()
 
-    def _figure_animation(self, interval, dpi):
+    @property
+    def legend(self):
+        """The legend of the elements of the ``"survey3d"`` preset
+
+        A list of (label, RGB color) pairs, e.g., to draw one legend for frames saved
+        with ``legend=False``. Empty for other presets, before the first frame and on
+        MPI ranks other than 0.
+        """
+        for frame in self.frames:
+            if "survey3d" in frame:
+                return list(frame["survey3d"]["legend"])
+        return []
+
+    def save_legend(self, filename, width, dpi=100):
+        """
+        Save the legend of the elements of the ``"survey3d"`` preset as an image.
+
+        In the font and the text size of the frames, in as many columns as fit, e.g.,
+        above the frames of several animations side by side, saved with
+        ``legend=False``. Only on MPI rank 0.
+
+        Parameters
+        ----------
+        filename : str
+            The image file, e.g., ending ``.png``.
+        width : int
+            Width of the image in pixels. Its height is the one of the legend.
+        dpi : float, default=100
+            Resolution of the figure, as in :py:meth:`save`.
+        """
+        if _my_rank() != 0:
+            return
+        frames = [f for f in self.frames if "survey3d" in f and _has_data(f)]
+        if not frames or not frames[0]["survey3d"]["legend"]:
+            raise ValueError(
+                "Animation: save_legend needs a frame of the 'survey3d' preset."
+            )
+
+        import matplotlib.image as mpimg
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+        from matplotlib.figure import Figure
+
+        frame = frames[0]
+        entries = frame["survey3d"]["legend"]
+        # the text size of the frames, at their pixel size
+        image_width = mpimg.imread(frame["images"][0]).shape[1] / dpi
+        font = _survey3d_font(frame["survey3d"], image_width)
+        ncols, _, height = _legend_layout(entries, font, width / dpi)
+        pad = _LEGEND_PAD * font.get_size_in_points() / 72.0
+        fig = Figure(figsize=(width / dpi, height + 2.0 * pad), dpi=dpi)
+        FigureCanvasAgg(fig)
+        fig.legend(
+            handles=_legend_handles(entries),
+            loc="center",
+            ncols=ncols,
+            prop=font,
+            frameon=False,
+            **_LEGEND_SPACING,
+        )
+        fig.savefig(filename, dpi=dpi)
+
+    def _figure_animation(self, interval, dpi, legend=True, note=True, colorbar=True):
         """A matplotlib figure and the animation of the frames in it"""
         frames = [f for f in self.frames if _has_data(f)]
         if not frames:
@@ -684,11 +912,11 @@ class Animation:
 
         from matplotlib.animation import FuncAnimation
 
-        fig = _figure(frames[0], dpi=dpi)
+        fig = _figure(frames[0], dpi=dpi, legend=legend)
 
         def update(i):
             fig.clf()
-            _draw(fig, frames[i])
+            _draw(fig, frames[i], legend=legend, note=note, colorbar=colorbar)
             return []
 
         anim = FuncAnimation(
@@ -696,7 +924,7 @@ class Animation:
         )
         return fig, anim
 
-    def animation(self, interval=100, dpi=100):
+    def animation(self, interval=100, dpi=100, legend=True, note=True, colorbar=True):
         """
         The frames as a matplotlib animation.
 
@@ -706,25 +934,46 @@ class Animation:
             Delay between frames in milliseconds.
         dpi : float, default=100
             Resolution of the figure: rendered images are shown at their pixel size.
+        legend : bool, default=True
+            For the ``"survey3d"`` preset: the legend of the elements above each frame.
+            ``False``: neither the legend nor its room, e.g., to put frames of several
+            animations next to each other under one legend, see :py:meth:`save_legend`.
+        note : bool, default=True
+            For the ``"survey3d"`` preset: the note on the magnification of the beam.
+        colorbar : bool, default=True
+            For the ``"survey3d"`` preset: the color bar of the beam particles. E.g.,
+            frames of the same beam next to each other need it once.
 
         Returns
         -------
         matplotlib.animation.FuncAnimation, or None on MPI ranks other than 0
         and without frames.
         """
-        _, anim = self._figure_animation(interval, dpi)
+        _, anim = self._figure_animation(interval, dpi, legend, note, colorbar)
         return anim
 
-    def show(self, interval=100):
-        """Show the animation in a window (matplotlib). Only on MPI rank 0."""
+    def show(self, interval=100, legend=True, note=True, colorbar=True):
+        """Show the animation in a window (matplotlib). Only on MPI rank 0.
+
+        ``legend``, ``note`` and ``colorbar``: see :py:meth:`save`.
+        """
         import matplotlib.pyplot as plt
 
-        _, anim = self._figure_animation(interval, dpi=100)
+        _, anim = self._figure_animation(interval, 100, legend, note, colorbar)
         if anim is None:
             return
         plt.show()
 
-    def save(self, filename, fps=10, dpi=100, pace="frame"):
+    def save(
+        self,
+        filename,
+        fps=10,
+        dpi=100,
+        pace="frame",
+        legend=True,
+        note=True,
+        colorbar=True,
+    ):
         """
         Save the animation. Only on MPI rank 0.
 
@@ -745,6 +994,15 @@ class Animation:
             or in the time t, of the reference particle to the next frame, so that the
             beam moves at a steady pace even if the frames are not evenly spaced.
             Needs a ``.gif`` or ``.webp`` file.
+        legend : bool, default=True
+            For the ``"survey3d"`` preset: the legend of the elements above each frame.
+            ``False``: neither the legend nor its room, e.g., to put frames of several
+            animations next to each other under one legend, see :py:meth:`save_legend`.
+        note : bool, default=True
+            For the ``"survey3d"`` preset: the note on the magnification of the beam.
+        colorbar : bool, default=True
+            For the ``"survey3d"`` preset: the color bar of the beam particles. E.g.,
+            frames of the same beam next to each other need it once.
         """
         if pace not in ("frame", "s", "t"):
             raise ValueError("Animation: pace must be 'frame', 's' or 't'.")
@@ -760,20 +1018,20 @@ class Animation:
         import matplotlib.pyplot as plt
 
         if ext in (".gif", ".webp"):
-            self._save_pillow(filename, ext, fps, dpi, pace)
+            self._save_pillow(filename, ext, fps, dpi, pace, legend, note, colorbar)
             return
         if ext not in (".mp4", ".html"):
             os.makedirs(filename, exist_ok=True)
             for i, frame in enumerate(f for f in self.frames if _has_data(f)):
-                fig = _figure(frame, dpi=dpi)
+                fig = _figure(frame, dpi=dpi, legend=legend)
                 try:
-                    _draw(fig, frame)
+                    _draw(fig, frame, legend=legend, note=note, colorbar=colorbar)
                     fig.savefig(os.path.join(filename, f"frame_{i:06d}.png"), dpi=dpi)
                 finally:
                     plt.close(fig)
             return
 
-        fig, anim = self._figure_animation(1000.0 / fps, dpi)
+        fig, anim = self._figure_animation(1000.0 / fps, dpi, legend, note, colorbar)
         if anim is None:
             return
         try:
@@ -808,7 +1066,17 @@ class Animation:
         # frames at the same position, e.g., around a zero-length element, flash briefly
         return [int(round(d)) for d in np.maximum(durations, 20.0)]
 
-    def _save_pillow(self, filename, ext, fps, dpi, pace="frame"):
+    def _save_pillow(
+        self,
+        filename,
+        ext,
+        fps,
+        dpi,
+        pace="frame",
+        legend=True,
+        note=True,
+        colorbar=True,
+    ):
         """Save the frames as an animated GIF or WebP image, with Pillow
 
         A GIF has 256 colors: one palette for all frames, from all frames, and
@@ -822,7 +1090,10 @@ class Animation:
                 "Animation: saving .webp needs Pillow with WebP support."
             )
         frames = [frame for frame in self.frames if _has_data(frame)]
-        images = [Image.fromarray(_frame_rgb(frame, dpi)) for frame in frames]
+        images = [
+            Image.fromarray(_frame_rgb(frame, dpi, legend, note, colorbar))
+            for frame in frames
+        ]
         if not images:
             return
         duration = self._durations(frames, fps, pace)

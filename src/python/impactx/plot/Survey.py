@@ -315,6 +315,8 @@ def plot_survey(
     cutaway=False,
     opacity=0.3,
     supersample=2,
+    font="cm",
+    font_size="auto",
     options=None,
 ):
     """Plot the elements of the KnownElementsList.
@@ -341,7 +343,8 @@ def plot_survey(
     legend: bool
         Plot a legend if true.
     legend_ncols: int
-        Number of columns for lattice element types in the legend.
+        Number of columns for lattice element types in the legend. For
+        ``projection="3D"``, at most this many: fewer if they do not fit.
     palette: string
         Color palette of the elements: ``"cern-lhc"``;
         ``"fnal-booster"`` with dipoles blue, quadrupoles red, sextupoles (multipoles)
@@ -398,6 +401,14 @@ def plot_survey(
         For ``projection="3D"``: anti-aliasing, the image is rendered this many times
         larger in width and in height and averaged down; ``1`` for none. The rendering
         time grows with its square.
+    font : str
+        For ``projection="3D"``: font of the legend, the note on the magnification and
+        the color bar, bundled with matplotlib: ``"cm"`` (Computer Modern, as in
+        LaTeX), ``"dejavusans"``, ``"dejavuserif"`` or ``"stix"``.
+    font_size : str or float
+        For ``projection="3D"``: size of that text in points, or ``"auto"``: relative
+        to the width of the image, 8 pt in print when three images side by side span
+        the 6.5 in text width of a US letter page with 1 in margins.
     options : dict, optional
         For ``projection="3D"``: Ascent options, see :py:class:`impactx.insitu.Ascent`.
 
@@ -435,6 +446,8 @@ def plot_survey(
             cutaway=cutaway,
             opacity=opacity,
             supersample=supersample,
+            font=font,
+            font_size=font_size,
             options=options,
         )
     if projection != "s":
@@ -566,12 +579,19 @@ def _plot_survey_3d(
     cutaway,
     opacity,
     supersample,
+    font,
+    font_size,
     options,
 ):
     """plot_survey(projection="3D"): Ascent renders the lattice and the beam"""
     import matplotlib.pyplot as plt
 
-    from ..extensions.InSitu import _draw_survey3d, _my_rank, _Renderer
+    from ..extensions.InSitu import (
+        _draw_survey3d,
+        _my_rank,
+        _Renderer,
+        _survey3d_layout,
+    )
     from ..extensions.InSituSurvey3D import _Survey3D
 
     vis = _Survey3D(
@@ -588,6 +608,8 @@ def _plot_survey_3d(
         opacity=opacity,
         supersample=supersample,
         camera_smoothing=camera_smoothing,
+        font=font,
+        font_size=font_size,
     )
     renderer = _Renderer(options)
     try:
@@ -600,10 +622,10 @@ def _plot_survey_3d(
     if _my_rank() != 0:
         return None
     if ax is None:
-        width, height = image_size
-        dpi = 100
-        fig = plt.figure(figsize=(width / dpi, 1.15 * height / dpi), dpi=dpi)
-        ax = fig.add_axes([0.0, 0.0, 1.0, 1.0 / 1.15])
+        # the image at its pixel size, under the legend
+        size, height = _survey3d_layout(frame, 100, legend, legend_ncols)
+        fig = plt.figure(figsize=size, dpi=100)
+        ax = fig.add_axes([0.0, 0.0, 1.0, height / size[1]])
     _draw_survey3d(
         ax,
         frame["images"][0],

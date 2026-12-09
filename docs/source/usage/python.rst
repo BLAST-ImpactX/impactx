@@ -1051,7 +1051,7 @@ See :ref:`dataanalysis-insitu` for an overview.
 
    * ``lattice``: the lattice, e.g., ``sim.lattice`` (required)
    * ``ref``: without a beam, the reference particle at a slice boundary of the lattice
-   * ``envelope``, ``magnify``, ``camera``, ``camera_smoothing``, ``image_size``, ``lighting``, ``bore``, ``cutaway``, ``opacity``, ``supersample``, ``palette``: see :py:meth:`~impactx.elements.KnownElementsList.plot_survey`
+   * ``envelope``, ``magnify``, ``camera``, ``camera_smoothing``, ``image_size``, ``lighting``, ``bore``, ``cutaway``, ``opacity``, ``supersample``, ``palette``, ``font``, ``font_size``: see :py:meth:`~impactx.elements.KnownElementsList.plot_survey`
    * ``element_size``: half size of the elements in meters (default: ``"auto"``, 2% of the extent of the lattice)
    * ``color``: particle component that sets the color of the beam (default: ``"momentum_t"``)
    * ``radius``: radius of a particle in meters (default: about a pixel)
@@ -1095,18 +1095,32 @@ See :ref:`dataanalysis-insitu` for an overview.
 
       The visualized frames, each a dictionary with the ``step``, the ``period``, the position ``s`` and the time ``t`` (as :math:`ct`) of the reference particle in meters, and the data of the frame on MPI rank 0.
 
-   .. py:method:: show(interval=100)
+   .. py:attribute:: legend
+
+      The legend of the elements of the ``"survey3d"`` preset: a list of (label, RGB color) pairs, e.g., to draw one legend for frames saved with ``legend=False``.
+      Empty for other presets, before the first frame and on MPI ranks other than 0.
+
+   .. py:method:: save_legend(filename, width, dpi=100)
+
+      Save the legend of the elements of the ``"survey3d"`` preset as an image ``width`` pixels wide, in the font and the text size of the frames, in as many columns as fit, e.g., above the frames of several animations side by side, saved with ``legend=False``.
+      Only on MPI rank 0.
+
+   .. py:method:: show(interval=100, legend=True, note=True, colorbar=True)
 
       Show the animation in a window (matplotlib), with ``interval`` milliseconds between frames.
+      For ``legend``, ``note`` and ``colorbar``, see :py:meth:`save`.
 
-   .. py:method:: save(filename, fps=10, dpi=100, pace="frame")
+   .. py:method:: save(filename, fps=10, dpi=100, pace="frame", legend=True, note=True, colorbar=True)
 
       Save the animation: a filename ending in ``.gif`` (needs Pillow; 256 colors, shared by all frames and dithered), ``.webp`` (needs Pillow with WebP; full color), ``.mp4`` (needs FFmpeg; H.264, visually lossless) or ``.html``; otherwise a directory that receives one PNG image per frame.
       With ``pace="s"`` or ``"t"``, a ``.gif`` or ``.webp`` file shows each frame for a time proportional to the distance in :math:`s`, or in the time :math:`t`, of the reference particle to the next frame: the beam moves at a steady pace even if the frames are not evenly spaced, e.g., in elements of different lengths; ``fps`` is then the average frame rate.
+      For the ``"survey3d"`` preset, ``legend=False`` leaves out the legend of the elements above each frame, and its room, e.g., to put the frames of several animations next to each other under one legend, see :py:meth:`save_legend`.
+      ``note=False`` leaves out the note on the magnification of the beam, and ``colorbar=False`` the color bar of the beam particles, e.g., frames of the same beam next to each other need it once.
 
-   .. py:method:: animation(interval=100, dpi=100)
+   .. py:method:: animation(interval=100, dpi=100, legend=True, note=True, colorbar=True)
 
       The frames as a ``matplotlib.animation.FuncAnimation``, or ``None`` on MPI ranks other than 0 and without frames.
+      For ``legend``, ``note`` and ``colorbar``, see :py:meth:`save`.
 
    .. py:method:: close()
 
@@ -1754,7 +1768,7 @@ This module provides elements and methods for the accelerator lattice.
          the special ``"type"`` key for cross-variant comparisons.
       :rtype: bool
 
-   .. py:method:: plot_survey(ref=None, ax=None, legend=True, legend_ncols=5, palette="cern-lhc", *, projection="s", beam=None, element=None, envelope=None, magnify="auto", camera="overview", camera_smoothing="auto", image_size=(1280, 720), lighting=None, bore="round", cutaway=False, opacity=0.3, supersample=2, options=None)
+   .. py:method:: plot_survey(ref=None, ax=None, legend=True, legend_ncols=5, palette="cern-lhc", *, projection="s", beam=None, element=None, envelope=None, magnify="auto", camera="overview", camera_smoothing="auto", image_size=(1280, 720), lighting=None, bore="round", cutaway=False, opacity=0.3, supersample=2, font="cm", font_size="auto", options=None)
 
       Plot the elements in the KnownElementsList.
 
@@ -1778,7 +1792,7 @@ This module provides elements and methods for the accelerator lattice.
                   For ``projection="3D"`` without a beam, the reference particle at a slice boundary of the lattice.
       :param ax: A plotting area in matplotlib (called axes there).
       :param legend: Plot a legend if true.
-      :param legend_ncols: Number of columns for lattice element types in the legend.
+      :param legend_ncols: Number of columns for lattice element types in the legend. For ``projection="3D"``, at most this many: fewer if they do not fit.
       :param palette: Color palette of the elements: ``"cern-lhc"``; ``"fnal-booster"`` with dipoles blue, quadrupoles red, sextupoles (multipoles) yellow and combined-function magnets green; or ``"fnal-iota"`` with dipoles blue, quadrupoles green, sextupoles (multipoles) yellow, nonlinear lenses red and RF cavities tan.
       :param str projection: ``"s"``: the elements over s; ``"3D"``: rendered with Ascent.
       :param beam: for ``projection="3D"``, the particle beam, at a slice boundary of the lattice
@@ -1793,6 +1807,8 @@ This module provides elements and methods for the accelerator lattice.
       :param bool cutaway: for ``projection="3D"``, draw the lower half of the elements, cut open through the beam axis, opaque; with a bore, drifts are drawn as cut open beam pipes around the same bore
       :param float opacity: for ``projection="3D"``, opacity of a wall of the translucent elements, in [0, 1]; ``1`` draws opaque elements, closed around the bore, and with a bore, drifts as beam pipes around the same bore: with ``camera="racecar"``, a tunnel
       :param int supersample: for ``projection="3D"``, anti-aliasing: the image is rendered this many times larger in width and in height and averaged down; ``1`` for none. The rendering time grows with its square.
+      :param str font: for ``projection="3D"``, font of the legend, the note on the magnification and the color bar, bundled with matplotlib: ``"cm"`` (Computer Modern, as in LaTeX), ``"dejavusans"``, ``"dejavuserif"`` or ``"stix"``
+      :param font_size: for ``projection="3D"``, size of that text in points, or ``"auto"``: relative to the width of the image, 8 pt in print when three images side by side span the 6.5 in text width of a US letter page with 1 in margins
       :param dict options: for ``projection="3D"``, Ascent options, see :py:class:`impactx.insitu.Ascent`
       :return: the matplotlib axes; with ``projection="3D"``, ``None`` on MPI ranks other than 0
       :raises ValueError: if the projection is unknown, or for ``projection="3D"``, without a beam and without a reference particle, or with both

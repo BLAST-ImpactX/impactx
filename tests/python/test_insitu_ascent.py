@@ -87,6 +87,88 @@ def test_without_ascent():
         insitu.Ascent()
 
 
+def test_colorbar_label_power_of_ten():
+    """The power of ten of the color bar values goes into the unit of its label"""
+    from impactx.extensions.InSitu import _label_with_power, _power_of_ten
+
+    assert _power_of_ten(-4.5e-3, 4.5e-3) == -3
+    assert _power_of_ten(-0.05, 0.02) == -2
+    assert _power_of_ten(-0.3, 0.3) == 0
+    assert _power_of_ten(0.0, 99.0) == 0
+    assert _power_of_ten(-250.0, 0.0) == 2
+    assert _power_of_ten(0.0, 0.0) == 0
+
+    assert _label_with_power(r"$\Delta p_x$ [rad]", -3) == (
+        r"$\Delta p_x$ [$10^{-3}$ rad]"
+    )
+    assert _label_with_power(r"$\Delta x$ [m]", 0) == r"$\Delta x$ [m]"
+    assert _label_with_power("charge", 2) == r"charge [$10^{2}$]"
+
+
+def test_survey3d_text_switches(tmp_path):
+    """The note and the color bar are drawn on request, in the top corners"""
+    import matplotlib.image as mpimg
+
+    from impactx.extensions.InSitu import _frame_rgb
+
+    path = str(tmp_path / "image.png")
+    mpimg.imsave(path, np.zeros((360, 640, 3)))
+    meta = {
+        "legend": [("Quad", (0.17, 0.63, 0.17))],
+        "colorbar": (r"$\Delta p_x$ [rad]", -4.5e-3, 4.5e-3),
+        "note": "beam magnified\n" + r"$\perp\,{\times}6$,  $\parallel\,{\times}6$",
+        "dark": True,
+        "font": "cm",
+        "font_size": "auto",
+    }
+    frame = {"images": [path], "survey3d": meta}
+
+    def drawn(note, colorbar):
+        rgb = _frame_rgb(frame, 100, legend=False, note=note, colorbar=colorbar)
+        assert rgb.shape == (360, 640, 3)
+        # something drawn on the black image, in its left and right half
+        return rgb[:, :320].max() > 0, rgb[:, 320:].max() > 0
+
+    assert drawn(note=False, colorbar=False) == (False, False)
+    assert drawn(note=True, colorbar=False) == (True, False)
+    assert drawn(note=False, colorbar=True)[1]
+    assert drawn(note=True, colorbar=True) == (True, True)
+
+
+@pytest.mark.parametrize("font", ["cm", "dejavusans", "dejavuserif", "stix"])
+@pytest.mark.parametrize("legend", [True, False])
+def test_survey3d_text_fonts(tmp_path, font, legend):
+    """The fonts have all characters of the legend, the note and the color bar"""
+    import warnings
+
+    import matplotlib.image as mpimg
+
+    from impactx.extensions.InSitu import _frame_rgb
+
+    path = str(tmp_path / "image.png")
+    mpimg.imsave(path, np.zeros((360, 640, 3)))
+    meta = {
+        "legend": [
+            ("Quad", (0.17, 0.63, 0.17)),
+            ("NonlinearLens", (0.84, 0.15, 0.16)),
+            ("beam pipe", (0.6, 0.6, 0.6)),
+            (r"envelope (1$\sigma$)", (1.0, 0.5, 0.05)),
+        ],
+        "colorbar": (r"$\Delta p_t$ [$p_0\cdot c$]", -4.5e-3, 4.5e-3),
+        "note": "beam magnified\n" + r"$\perp\,{\times}1.5$,  $\parallel\,{\times}6$",
+        "dark": True,
+        "font": font,
+        "font_size": "auto",
+    }
+    with warnings.catch_warnings():
+        # e.g., "Glyph ... missing from font(s) ..."
+        warnings.simplefilter("error")
+        rgb = _frame_rgb({"images": [path], "survey3d": meta}, dpi=100, legend=legend)
+    # the image at its pixel size, under the legend
+    assert rgb.shape[1] == 640
+    assert rgb.shape[0] > 360 if legend else rgb.shape[0] == 360
+
+
 @needs_ascent
 def test_phasespace_matches_plot_phasespace(sim):
     """Ascent bins the charge per bin like plot_phasespace does"""
@@ -477,6 +559,11 @@ def test_plot_survey_3d_errors(sim):
     for opacity in ("dense", -0.1, 1.5, float("nan"), float("inf")):
         with pytest.raises(ValueError, match="opacity"):
             lattice.plot_survey(projection="3D", beam=sim.beam, opacity=opacity)
+    with pytest.raises(ValueError, match="font must be"):
+        lattice.plot_survey(projection="3D", beam=sim.beam, font="comic")
+    for size in ("large", 0.0, -8.0, float("nan"), True):
+        with pytest.raises(ValueError, match="font_size"):
+            lattice.plot_survey(projection="3D", beam=sim.beam, font_size=size)
     with pytest.raises(ValueError, match="projection"):
         lattice.plot_survey(projection="XY")
     with pytest.raises(ValueError, match="not both"):
@@ -502,6 +589,43 @@ def test_animation_survey3d(sim, camera):
     if on_root():
         assert all(len(frame["images"]) == 1 for frame in anim.frames)
         assert anim._repr_html_() is not None
+
+
+@needs_ascent
+def test_animation_survey3d_legend(sim, tmp_path):
+    """Frames without the legend of the elements, e.g., under one shared legend"""
+    from PIL import Image
+
+    sim.lattice.extend(survey_lattice())
+    anim = insitu.Animation("survey3d", lattice=sim.lattice, image_size=(80, 45))
+    assert anim.legend == []
+    sim.hook["after_element"] = anim
+    sim.track_particles()
+
+    anim.save(str(tmp_path / "with"))
+    anim.save(str(tmp_path / "without"), legend=False)
+    if on_root():
+        labels = [label for label, _ in anim.legend]
+        assert "Quad" in labels and "Sbend" in labels
+        assert all(
+            len(rgb) == 3 and 0.0 <= min(rgb) <= max(rgb) <= 1.0
+            for _, rgb in anim.legend
+        )
+        # the rendered image only, or with the room of the legend above it
+        with Image.open(tmp_path / "without" / "frame_000000.png") as image:
+            assert image.size == (80, 45)
+        with Image.open(tmp_path / "with" / "frame_000000.png") as image:
+            assert image.size[0] == 80 and image.size[1] > 45
+        # the image only, e.g., next to a frame with the note and the color bar
+        anim.save(str(tmp_path / "bare"), legend=False, note=False, colorbar=False)
+        with Image.open(tmp_path / "bare" / "frame_000000.png") as image:
+            assert image.size == (80, 45)
+        # one legend for three frames side by side
+        anim.save_legend(str(tmp_path / "legend.png"), 3 * 80)
+        with Image.open(tmp_path / "legend.png") as image:
+            assert image.size[0] == 3 * 80 and image.size[1] > 0
+    else:
+        assert anim.legend == []
 
 
 def test_animation_pace():

@@ -56,7 +56,11 @@ class _Survey3D(_Visualization):
         lighting=None,
         supersample=2,
         camera_smoothing="auto",
+        font="cm",
+        font_size="auto",
     ):
+        from .InSitu import _SURVEY3D_FONTS
+
         if lattice is None:
             raise ValueError("survey3d: the lattice is needed (lattice=sim.lattice).")
         if envelope is not None and envelope < 0.0:
@@ -96,6 +100,22 @@ class _Survey3D(_Visualization):
             )
         ):
             raise ValueError("survey3d: camera_smoothing must be 'auto' or >= 0 m.")
+        if font not in _SURVEY3D_FONTS:
+            raise ValueError(
+                "survey3d: font must be one of "
+                + ", ".join(f"'{name}'" for name in _SURVEY3D_FONTS)
+                + "."
+            )
+        if not (
+            font_size == "auto"
+            or (
+                isinstance(font_size, numbers.Real)
+                and not isinstance(font_size, bool)
+                and math.isfinite(font_size)
+                and font_size > 0.0
+            )
+        ):
+            raise ValueError("survey3d: font_size must be 'auto' or > 0 pt.")
         self.lattice = lattice
         self.ref = ref
         self.envelope = envelope
@@ -113,6 +133,8 @@ class _Survey3D(_Visualization):
         self.lighting = lighting
         self.supersample = supersample
         self.camera_smoothing = camera_smoothing
+        self.font = font
+        self.font_size = font_size
         self._geometry = None
         self._meta = None
         # meshes of the elements, reused from frame to frame, see Geometry
@@ -436,14 +458,23 @@ class _Survey3D(_Visualization):
             legend.append((rf"envelope ({n_sigma:g}$\sigma$)", ENVELOPE_COLOR))
         note = None
         if num_particles > 0 or geometry.has_envelope:
-            note = rf"beam magnified: transverse $\times${m_perp:.3g}" + (
-                rf", longitudinal $\times${m_long:.3g}" if num_particles > 0 else ""
+            # transverse (perpendicular) and longitudinal (parallel) magnification
+            note = (
+                "beam magnified\n"
+                + rf"$\perp\,{{\times}}{m_perp:.3g}$"
+                + (
+                    rf",  $\parallel\,{{\times}}{m_long:.3g}$"
+                    if num_particles > 0
+                    else ""
+                )
             )
         self._meta = {
             "legend": legend,
             "colorbar": colorbar,
             "note": note,
             "dark": dark,
+            "font": self.font,
+            "font_size": self.font_size,
         }
         return actions
 

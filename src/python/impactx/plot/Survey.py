@@ -347,7 +347,8 @@ def plot_survey(
         ``"fnal-booster"`` with dipoles blue, quadrupoles red, sextupoles (multipoles)
         yellow and combined-function magnets green;
         or ``"fnal-iota"`` with dipoles blue, quadrupoles green, sextupoles (multipoles)
-        yellow, nonlinear lenses red and RF cavities tan.
+        yellow, nonlinear lenses red and RF cavities tan. In all, dipole edges
+        (``DipEdge``) are a lighter color of the dipoles.
     projection : str
         ``"s"``: the elements over s. ``"3D"``: rendered with Ascent.
     beam : ImpactXParticleContainer, optional

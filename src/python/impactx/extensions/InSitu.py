@@ -288,6 +288,11 @@ def _survey3d_font(meta, width):
     return FontProperties(family=family, math_fontfamily=math_family, size=size)
 
 
+#: margins of the note and the color bar to the edges of the image, in font sizes
+_OVERLAY_MARGINS = {"top": 0.35, "left": 0.2, "right": 0.6}
+#: width and height of the color bar, in font sizes
+_COLORBAR_SIZE = (6.6, 0.55)
+
 #: spacing of the legend of the elements, in font sizes: compact, for its large text
 _LEGEND_SPACING = {"handlelength": 1.5, "handletextpad": 0.5, "columnspacing": 1.2}
 
@@ -373,14 +378,19 @@ def _draw_survey3d(
         )
     # color bar and note at the top: the lattice often fills the bottom of the image
     # (racecar), or a bottom corner (close-up); the ticks and the label of the color
-    # bar hang down from it, into the image
-    top = 0.97
+    # bar hang down from it, into the image. Margins and the color bar are in font
+    # sizes: they scale with the text.
+    em = font.get_size_in_points() / 72.0
+    shown_height = shown_width * image.shape[0] / image.shape[1]
+    top = 1.0 - _OVERLAY_MARGINS["top"] * em / shown_height
+    left = _OVERLAY_MARGINS["left"] * em / shown_width
+    right = 1.0 - _OVERLAY_MARGINS["right"] * em / shown_width
     # a thin outline in the color of the background (dark: of the cinematic lighting,
     # see InSituSurvey3D) keeps the text readable over the lattice
     dark = meta.get("dark")
     text_color, outline = ("0.9", (0.06, 0.07, 0.09)) if dark else ("black", "white")
     outlined = [
-        withStroke(linewidth=0.12 * font.get_size_in_points(), foreground=outline)
+        withStroke(linewidth=0.08 * font.get_size_in_points(), foreground=outline)
     ]
     if colorbar and meta["colorbar"] is not None:
         label, vmin, vmax = meta["colorbar"]
@@ -389,8 +399,9 @@ def _draw_survey3d(
         exponent = _power_of_ten(vmin, vmax)
         scale = 10.0**exponent
         # right-aligned label: a long one grows to the left, not off the image
-        width, height = 0.34, 0.05
-        cax = ax.inset_axes([0.97 - width, top - height, width, height])
+        width = _COLORBAR_SIZE[0] * em / shown_width
+        height = _COLORBAR_SIZE[1] * em / shown_height
+        cax = ax.inset_axes([right - width, top - height, width, height])
         mpl.colorbar.ColorbarBase(
             cax,
             cmap=mpl.colormaps["coolwarm"],
@@ -413,7 +424,7 @@ def _draw_survey3d(
             tick_label.set_path_effects(outlined)
     if note and meta["note"] is not None:
         ax.text(
-            0.01,
+            left,
             top,
             meta["note"],
             transform=ax.transAxes,

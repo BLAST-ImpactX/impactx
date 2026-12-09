@@ -458,16 +458,7 @@ class _Survey3D(_Visualization):
             legend.append((rf"envelope ({n_sigma:g}$\sigma$)", ENVELOPE_COLOR))
         note = None
         if num_particles > 0 or geometry.has_envelope:
-            # transverse (perpendicular) and longitudinal (parallel) magnification
-            note = (
-                "beam magnified\n"
-                + rf"$\perp\,{{\times}}{m_perp:.3g}$"
-                + (
-                    rf",  $\parallel\,{{\times}}{m_long:.3g}$"
-                    if num_particles > 0
-                    else ""
-                )
-            )
+            note = _magnification_note(m_perp, m_long if num_particles > 0 else None)
         self._meta = {
             "legend": legend,
             "colorbar": colorbar,
@@ -491,6 +482,26 @@ class _Survey3D(_Visualization):
                     _downsample(path, self.image_size)
             frame["survey3d"] = self._meta
         return frame
+
+
+def _magnification_note(transverse, longitudinal=None):
+    """The note on the magnification of the beam: transverse (perpendicular) and
+    longitudinal (parallel), e.g., "beam magnified" over "perp x40,  parallel x2.10^4"
+    in math text
+    """
+
+    def factor(value):
+        # three digits, with a power of ten as in print (not "2e+04")
+        mantissa, _, exponent = f"{value:.3g}".partition("e")
+        if not exponent:
+            return mantissa
+        power = rf"10^{{{int(exponent)}}}"
+        return power if mantissa == "1" else rf"{mantissa}\cdot{power}"
+
+    note = "beam magnified\n" + rf"$\perp\,{{\times}}{factor(transverse)}$"
+    if longitudinal is not None:
+        note += rf",  $\parallel\,{{\times}}{factor(longitudinal)}$"
+    return note
 
 
 def _downsample(path, size):

@@ -105,6 +105,20 @@ def test_colorbar_label_power_of_ten():
     assert _label_with_power("charge", 2) == r"charge [$10^{2}$]"
 
 
+def test_magnification_note():
+    """Factors of the magnification: three digits, a power of ten as in print"""
+    from impactx.extensions.InSituSurvey3D import _magnification_note
+
+    assert _magnification_note(1.5, 6.0) == (
+        "beam magnified\n" + r"$\perp\,{\times}1.5$,  $\parallel\,{\times}6$"
+    )
+    assert _magnification_note(40.0, 2.0e4).endswith(
+        r"$\parallel\,{\times}2\cdot10^{4}$"
+    )
+    assert _magnification_note(1.0e5).endswith(r"$\perp\,{\times}10^{5}$")
+    assert "parallel" not in _magnification_note(40.0)
+
+
 def test_survey3d_text_switches(tmp_path):
     """The note and the color bar are drawn on request, in the top corners"""
     import matplotlib.image as mpimg

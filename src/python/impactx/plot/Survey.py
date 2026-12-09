@@ -299,7 +299,7 @@ def plot_survey(
     ref=None,
     ax=None,
     legend=True,
-    legend_ncols=5,
+    legend_ncols=None,
     palette="cern-lhc",
     *,
     projection="s",
@@ -342,9 +342,10 @@ def plot_survey(
         A plotting area in matplotlib (called axes there).
     legend: bool
         Plot a legend if true.
-    legend_ncols: int
-        Number of columns for lattice element types in the legend. For
-        ``projection="3D"``, at most this many: fewer if they do not fit.
+    legend_ncols: int, optional
+        Number of columns for lattice element types in the legend. Default: 5 for
+        ``projection="s"``, and for ``projection="3D"`` as many as fit; there, at most
+        this many: fewer if they do not fit.
     palette: string
         Color palette of the elements: ``"cern-lhc"``;
         ``"fnal-booster"`` with dipoles blue, quadrupoles red, sextupoles (multipoles)
@@ -544,7 +545,7 @@ def plot_survey(
             labels=labels,
             bbox_to_anchor=(0.0, 1.02, 1.0, 0.102),
             loc="lower left",
-            ncols=legend_ncols,
+            ncols=5 if legend_ncols is None else legend_ncols,
             mode="expand",
             borderaxespad=0.0,
         )

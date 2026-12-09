@@ -1768,7 +1768,7 @@ This module provides elements and methods for the accelerator lattice.
          the special ``"type"`` key for cross-variant comparisons.
       :rtype: bool
 
-   .. py:method:: plot_survey(ref=None, ax=None, legend=True, legend_ncols=5, palette="cern-lhc", *, projection="s", beam=None, element=None, envelope=None, magnify="auto", camera="overview", camera_smoothing="auto", image_size=(1280, 720), lighting=None, bore="round", cutaway=False, opacity=0.3, supersample=2, font="cm", font_size="auto", options=None)
+   .. py:method:: plot_survey(ref=None, ax=None, legend=True, legend_ncols=None, palette="cern-lhc", *, projection="s", beam=None, element=None, envelope=None, magnify="auto", camera="overview", camera_smoothing="auto", image_size=(1280, 720), lighting=None, bore="round", cutaway=False, opacity=0.3, supersample=2, font="cm", font_size="auto", options=None)
 
       Plot the elements in the KnownElementsList.
 
@@ -1792,7 +1792,7 @@ This module provides elements and methods for the accelerator lattice.
                   For ``projection="3D"`` without a beam, the reference particle at a slice boundary of the lattice.
       :param ax: A plotting area in matplotlib (called axes there).
       :param legend: Plot a legend if true.
-      :param legend_ncols: Number of columns for lattice element types in the legend. For ``projection="3D"``, at most this many: fewer if they do not fit.
+      :param legend_ncols: Number of columns for lattice element types in the legend. Default: 5 for ``projection="s"``, and for ``projection="3D"`` as many as fit; there, at most this many: fewer if they do not fit.
       :param palette: Color palette of the elements: ``"cern-lhc"``; ``"fnal-booster"`` with dipoles blue, quadrupoles red, sextupoles (multipoles) yellow and combined-function magnets green; or ``"fnal-iota"`` with dipoles blue, quadrupoles green, sextupoles (multipoles) yellow, nonlinear lenses red and RF cavities tan.
       :param str projection: ``"s"``: the elements over s; ``"3D"``: rendered with Ascent.
       :param beam: for ``projection="3D"``, the particle beam, at a slice boundary of the lattice

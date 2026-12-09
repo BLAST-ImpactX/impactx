@@ -252,7 +252,7 @@ Collective Effects & Overall Simulation Parameters
       `F. Niel et al., Phys. Rev. E 97, 043209 (2018), DOI:10.1103/PhysRevE.97.043209 <https://doi.org/10.1103/PhysRevE.97.043209>`__
 
       Currently, this model is supported for values of the quantum parameter :math:`\chi` in the range :math:`0\leq \chi\leq 2`.
-      When :math:`\chi<0.02`, a Taylor expansion is used to evaluate the dependence on `\chi`.
+      When :math:`\chi<0.02`, a Taylor expansion is used to evaluate the dependence on :math:`\chi`.
       When :math:`\chi\geq 0.02`, dependence on the parameter :math:`\chi` is interpolated based on tabulated data.
 
       When :pp:param:`algo.isr_order = 1`, the model is equivalent to that described in:

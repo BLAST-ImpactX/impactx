@@ -278,11 +278,16 @@ def _draw_survey3d(ax, path, meta, legend=True, legend_ncols=5):
             mode="expand",
             borderaxespad=0.0,
         )
+    # color bar and note at the top: the lattice often fills the bottom of the image
+    # (racecar), or a bottom corner (close-up); the ticks and the label of the color
+    # bar hang down from it, into the image
+    top = 0.97
     if meta["colorbar"] is not None:
         import matplotlib as mpl
 
         label, vmin, vmax = meta["colorbar"]
-        cax = ax.inset_axes([0.72, 0.12, 0.25, 0.03])
+        height = 0.03
+        cax = ax.inset_axes([0.72, top - height, 0.25, height])
         cbar = mpl.colorbar.ColorbarBase(
             cax,
             cmap=mpl.colormaps["coolwarm"],
@@ -302,9 +307,10 @@ def _draw_survey3d(ax, path, meta, legend=True, legend_ncols=5):
     if meta["note"] is not None:
         ax.text(
             0.01,
-            0.02,
+            top,
             meta["note"],
             transform=ax.transAxes,
+            verticalalignment="top",
             fontsize="small",
             color="0.9" if meta.get("dark") else "black",
         )

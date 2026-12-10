@@ -7,6 +7,28 @@ This guide covers the changes that need attention when moving an existing script
 build to a newer ImpactX version: changed behavior, replaced APIs, and raised
 requirements. Newest release first.
 
+26.12
+-----
+
+MAD-X files: text after a value
+"""""""""""""""""""""""""""""""
+
+:py:meth:`KnownElementsList.load_file <impactx.elements.KnownElementsList.load_file>` and
+:py:meth:`RefPart.load_file <impactx.RefPart.load_file>` now raise a ``MADXInputError`` at text that follows a complete
+number or expression in a MAD-X file.
+Previously, this text was discarded: ``Q: QUADRUPOLE, L=1 K1=2;`` dropped the quadrupole strength.
+
+**What to check in your MAD-X files:** a missing comma after a number or an expression in an element or command, and
+a missing operator in an assignment, an ``IF`` or ``WHILE`` condition, or a quoted ``ADD2EXPR`` expression.
+As in MAD-X, element, ``BEAM`` and ``OPTION`` attributes need no comma after ``TRUE``, ``FALSE``, a ``{...}`` array
+or a string value.
+
+.. code-block:: text
+
+   Q: QUADRUPOLE, L=1, K1=2;  ! previously L=1 K1=2: dropped K1,     now an error
+   X = 2*3;                   ! previously X = 2 3:  set X = 2,      now an error
+   IF (X == 1) { Y = 1; }     ! previously X = 1:    tested X <> 0,  now an error
+
 26.11
 -----
 

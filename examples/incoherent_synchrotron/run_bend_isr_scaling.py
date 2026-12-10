@@ -21,8 +21,8 @@ sim.slice_step_diagnostics = True
 # domain decomposition & space charge mesh
 sim.init_grids()
 
-# load a 2 GeV electron beam with an initial
-# unnormalized rms emittance of 2 nm
+# load a cold beam with charge -2 e and mass 3 m_e,
+# at the same gamma as a 100 GeV electron beam
 electron_kin_energy_MeV = 100.0e3  # reference energy
 bunch_charge_C = 1.0e-12  # used with space charge
 npart = 100000  # number of macro particles
@@ -63,7 +63,7 @@ sim.add_particles(bunch_charge_C, distr, npart)
 # add beam diagnostics
 monitor = elements.BeamMonitor("monitor", backend="h5")
 
-# design the accelerator lattice)
+# design the accelerator lattice
 ns = 6  # number of slices per ds in the element
 
 bend = elements.ExactSbend(

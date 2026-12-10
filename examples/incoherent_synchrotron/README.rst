@@ -107,7 +107,7 @@ We run the following script to analyze correctness:
 A Single Bend with ISR, Charge and Mass Scaling
 ===============================================
 
-This test illustrates the effects of incoherent synchrotron radiation (ISR) on a charged-particle bunch in a bending dipole.  It is identical to :ref:`<examples-bend_isr>` (which uses an electron bunch), except that the particle charge and mass are modified.  The purpose is to verify the expected scaling of ISR-induced energy loss and energy spread on the particle charge and mass.
+This test illustrates the effects of incoherent synchrotron radiation (ISR) on a charged-particle bunch in a bending dipole.  It is identical to :ref:`examples-bend-isr` (which uses an electron bunch), except that the particle charge and mass are modified.  The purpose is to verify the expected scaling of ISR-induced energy loss and energy spread on the particle charge and mass.
 
 For simplicity, this scaling is checked for fixed bend curvature radius and fixed relativistic gamma.  A different scaling applies if the beam energy is held fixed.
 
@@ -129,7 +129,7 @@ For `MPI-parallel <https://www.mpi-forum.org>`__ runs, prefix these lines with `
 
    .. tab-item:: Python: Script
 
-       .. literalinclude:: run_bend_isr.py
+       .. literalinclude:: run_bend_isr_scaling.py
           :language: python3
           :caption: You can copy this file from ``examples/incoherent_synchrotron/run_bend_isr_scaling.py``.
 

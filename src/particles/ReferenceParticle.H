@@ -351,7 +351,9 @@ namespace impactx
             using amrex::Math::powi;
 
             amrex::ParticleReal const E_rest_SI = mass * powi<2>(ablastr::constant::SI::c);
-            amrex::ParticleReal const inv_4pieps = 1_rt / (4_rt * ablastr::constant::math::pi * ablastr::constant::SI::epsilon_0);
+            constexpr amrex::ParticleReal inv_4pieps = 1.0_prt / (
+                4.0_prt * ablastr::constant::math::pi_v<amrex::ParticleReal> *
+                ablastr::constant::SI::epsilon_0_v<amrex::ParticleReal>);
             amrex::ParticleReal const radius = inv_4pieps * powi<2>(charge) / E_rest_SI;
             return radius;
         }

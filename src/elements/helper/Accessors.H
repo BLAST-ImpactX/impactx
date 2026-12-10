@@ -314,7 +314,8 @@ namespace impactx::elements
         /** Restore the slice count the element had
          *
          * The count came from this element and the element was checked to be sliceable, so
-         * putting it back cannot fail; a destructor may not throw if it somehow did.
+         * putting it back cannot fail. A destructor must not throw, so an exception is
+         * dropped here.
          */
         ~ScopedNslice ()
         {
@@ -368,7 +369,7 @@ namespace impactx::elements
         /** Reverse the element back, unless restore() did
          *
          * The element was reversed once already, so reversing it back is not expected to
-         * fail; a destructor may not throw if it somehow did.
+         * fail. A destructor must not throw, so an exception is dropped here.
          */
         ~ScopedReverse ()
         {

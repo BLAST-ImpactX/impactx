@@ -6,6 +6,7 @@
 #
 # This file is part of ImpactX.
 #
+# Authors: Axel Huebl, Chad Mitchell
 # License: BSD-3-Clause-LBNL
 #
 """Tests of the VJP (adjoint) generator in src/elements/adjoint/, without PyTorch.

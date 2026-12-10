@@ -151,12 +151,12 @@ namespace impactx
          *            gradients are needed; the other elements only propagate the
          *            state cotangents. Default: none.
          * @param[in,out] reference_energy the cotangent of the reference energy
-         *            (@see ReferenceEnergyAdjoint): the elements whose parameters that
-         *            change the reference energy are differentiated, the gradient of the
-         *            loss w.r.t. the exit energy, and the gradient w.r.t. the entrance
-         *            energy (out). Default (nullptr): all elements of param_elements
-         *            that change the reference energy, no gradient w.r.t. the exit
-         *            and the entrance energy.
+         *            (@see ReferenceEnergyAdjoint): the elements whose energy-changing
+         *            parameters are differentiated, the gradient of the loss w.r.t. the
+         *            exit energy, and (out) the gradient w.r.t. the entrance energy.
+         *            Default (nullptr): the elements of param_elements that change the
+         *            reference energy, and no gradient w.r.t. the exit or the entrance
+         *            energy.
          * @return per lattice position, in forward order: the element's parameter
          *         gradients, @c n_adjoint_params() values (zeros where not
          *         requested), summed over the MPI ranks

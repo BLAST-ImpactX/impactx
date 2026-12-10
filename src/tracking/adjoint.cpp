@@ -4,7 +4,7 @@
  *
  * This file is part of ImpactX.
  *
- * Authors: Axel Huebl
+ * Authors: Axel Huebl, Chad Mitchell
  * License: BSD-3-Clause-LBNL
  */
 #include "ImpactX.H"
@@ -41,7 +41,7 @@ namespace impactx
     void
     ImpactX::validate_adjoint () const
     {
-        // spin VJP is a later phase; require it off for now
+        // no spin VJP yet: require spin tracking off
         amrex::ParmParse const pp_algo("algo");
         bool spin = false;
         pp_algo.query("spin", spin);

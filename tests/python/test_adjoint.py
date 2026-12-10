@@ -6,6 +6,7 @@
 #
 # This file is part of ImpactX.
 #
+# Authors: Axel Huebl, Chad Mitchell
 # License: BSD-3-Clause-LBNL
 #
 """Tests for the reverse-mode (per-element VJP / adjoint) differentiable tracking."""

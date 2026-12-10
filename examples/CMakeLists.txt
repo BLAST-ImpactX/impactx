@@ -2254,16 +2254,16 @@ add_impactx_test(expanding-2d-acc.py
 # Momentum Kick in the 1D Steady-State CSR Model ###########
 if(ImpactX_FFT)
     add_impactx_test(csr-kick
-        examples/wake_csr_kick/input_csr_kick.in
+        examples/wake_kick/input_csr_kick.in
         ON    # ImpactX MPI-parallel
-        examples/wake_csr_kick/analysis_csr_kick.py
-        examples/wake_csr_kick/plot_csr_kick.py
+        examples/wake_kick/analysis_csr_kick.py
+        examples/wake_kick/plot_csr_kick.py
     )
     add_impactx_test(csr-kick.py
-        examples/wake_csr_kick/run_csr_kick.py
+        examples/wake_kick/run_csr_kick.py
         ON    # ImpactX MPI-parallel
-        examples/wake_csr_kick/analysis_csr_kick.py
-        examples/wake_csr_kick/plot_csr_kick.py
+        examples/wake_kick/analysis_csr_kick.py
+        examples/wake_kick/plot_csr_kick.py
     )
 endif()
 
@@ -2280,13 +2280,13 @@ add_impactx_test(dipedge-linear-map.py
 # Momentum Kick in a 1D User-Specified Longitudinal Wake Model ###########
 if(ImpactX_FFT)
 # copy on-axis RF cavity field data
-file(COPY ${ImpactX_SOURCE_DIR}/examples/wake_csr_kick/onaxis_data.in
+file(COPY ${ImpactX_SOURCE_DIR}/examples/wake_kick/onaxis_data.in
      DESTINATION ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/user-wake-kick.py)
         add_impactx_test(user-wake-kick.py
-        examples/wake_csr_kick/run_user_wake_kick.py
+        examples/wake_kick/run_user_wake_kick.py
         ON    # ImpactX MPI-parallel
-        examples/wake_csr_kick/analysis_user_wake_kick.py
-        examples/wake_csr_kick/plot_user_wake_kick.py
+        examples/wake_kick/analysis_user_wake_kick.py
+        examples/wake_kick/plot_user_wake_kick.py
     )
 endif()
 
@@ -2303,6 +2303,7 @@ if(ImpactX_FFT)
     label_impactx_test(rfcavity-wake-sc.MPI.py slow)
 endif()
 
+<<<<<<< HEAD
 # Test of CSR kick Using Finite-Gamma Steady-State Model (Gaussian) ###########
 add_impactx_test(csr-kick-finite-gamma-gaussian
     examples/wake_csr_kick/input_csr_kick_finite_gamma_gaussian.in
@@ -2319,14 +2320,22 @@ add_impactx_test(csr-kick-finite-gamma-gaussian.py
 
 # Test of CSR kick Using Finite-Gamma Steady-State Model (Uniform) ###########
 add_impactx_test(csr-kick-finite-gamma-uniform
-    examples/wake_csr_kick/input_csr_kick_finite_gamma_uniform.in
+    examples/wake_kick/input_csr_kick_finite_gamma_uniform.in
     OFF    # ImpactX MPI-parallel
     examples/wake_csr_kick/analysis_csr_kick_finite_gamma_uniform.py
     OFF  # no plot script yet
 )
 add_impactx_test(csr-kick-finite-gamma-uniform.py
-    examples/wake_csr_kick/run_csr_kick_finite_gamma_uniform.py
+    examples/wake_kick/run_csr_kick_finite_gamma_uniform.py
     ON    # ImpactX MPI-parallel
     examples/wake_csr_kick/analysis_csr_kick_finite_gamma_uniform.py
+    OFF  # no plot script yet
+)
+
+# Scaling Test for a Chromatic Soft-Edge Quadrupole ###########
+add_impactx_test(quad-softedge-chromatic.py
+    examples/quadrupole_softedge/run_quadrupole_softedge_chromatic.py
+    ON    # ImpactX MPI-parallel
+    OFF  # analysis in situ in run script
     OFF  # no plot script yet
 )

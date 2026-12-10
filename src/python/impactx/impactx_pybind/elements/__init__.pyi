@@ -22,6 +22,7 @@ __all__: list[str] = [
     "ChrDrift",
     "ChrPlasmaLens",
     "ChrQuad",
+    "ChrSoftQuadrupole",
     "ConstF",
     "DipEdge",
     "Drift",
@@ -6349,6 +6350,244 @@ class SoftQuadrupole(mixin.Named, mixin.Thick, mixin.Alignment, mixin.PipeApertu
         linearized spin-orbit coupling matrix (valid after a reference-particle push)
         """
 
+class ChrSoftQuadrupole(mixin.Named, mixin.Thick, mixin.Alignment, mixin.PipeAperture):
+    def __eq__(self, other):
+        """
+        Value-based equality.
+
+        Two elements are equal iff they are instances of the same class and
+        their ``to_dict()`` outputs match key-for-key. Float values use
+        ``==`` (so ``NaN != NaN``); list values are compared element-wise;
+        AMReX SmallMatrix values use ``numpy.array_equal``.
+
+        Returns ``NotImplemented`` when ``other`` is not the same element
+        type, so Python's reflected-equality fallback applies (e.g., a
+        foreign type's ``__eq__`` gets a chance, ultimately falling back to
+        identity which yields ``False``).
+        """
+    def __hash__(self):
+        """
+        Value-based hash, consistent with ``__eq__``.
+
+        Two elements that compare equal under ``==`` produce the same hash.
+        The hash reflects the element's *current* parameter values; mutating
+        an element after using it as a ``set`` member or ``dict`` key
+        invalidates the container, the same contract a hashable mutable
+        object would have.
+        """
+    def __init__(
+        self,
+        ds: typing.SupportsFloat | typing.SupportsIndex,
+        gscale: typing.SupportsFloat | typing.SupportsIndex,
+        cos_coefficients: collections.abc.Sequence[
+            typing.SupportsFloat | typing.SupportsIndex
+        ],
+        sin_coefficients: collections.abc.Sequence[
+            typing.SupportsFloat | typing.SupportsIndex
+        ],
+        dx: typing.SupportsFloat | typing.SupportsIndex = 0.0,
+        dy: typing.SupportsFloat | typing.SupportsIndex = 0.0,
+        rotation: typing.SupportsFloat | typing.SupportsIndex = 0.0,
+        aperture_x: typing.SupportsFloat | typing.SupportsIndex = 0.0,
+        aperture_y: typing.SupportsFloat | typing.SupportsIndex = 0.0,
+        unit: typing.SupportsInt | typing.SupportsIndex = 0,
+        mapsteps: typing.SupportsInt | typing.SupportsIndex = 10,
+        nslice: typing.SupportsInt | typing.SupportsIndex = 1,
+        name: str | None = None,
+    ) -> None:
+        """
+        A chromatic soft-edge quadrupole.
+        """
+    def __repr__(self) -> str: ...
+    def copy(self, **kwargs) -> typing.Any:
+        """
+        Return a new element with the same configuration.
+
+        ``lattice.append(q)`` places ``q`` itself; ``lattice.append(q.copy())``
+        places a separate element.
+
+        Keyword arguments give the copy a different value for a parameter, which is
+        how one element supplies the values for many::
+
+            cavities = [rf.copy(name=f"rf{i}") for i in range(1, 5)]
+            scan = [quad.copy(k=k) for k in (0.8, 0.9, 1.0)]
+
+        Parameters that only mean something as a pair -- the cosine and sine
+        coefficients, the normal and skew coefficients, the polygon vertices -- are
+        given together, as the constructor takes them. The periods of a repeated
+        aperture mask -- ``repeat_x``, ``repeat_y`` and ``shift_odd_x`` -- are set
+        together after all other parameters, so they are checked against the result.
+        """
+    def finalize(self) -> None: ...
+    def isclose(self, other, *, rtol=1e-12, atol=0.0, ignore_attributes=None):
+        """
+        Tolerant equality for lattice elements.
+
+        Mirrors ``math.isclose`` / ``numpy.isclose`` naming. Float-valued
+        fields are compared via ``math.isclose(rel_tol=rtol, abs_tol=atol)``;
+        lists of floats are compared element-wise; AMReX SmallMatrix values
+        use ``numpy.allclose``. All other value types (ints, strings,
+        ``None``) fall back to strict ``==``. Mismatched element types and
+        foreign operands return ``False`` (unless ``"type"`` is listed in
+        ``ignore_attributes`` — see below).
+
+        Parameters
+        ----------
+        other
+            Element to compare against.
+        rtol : float, optional
+            Relative tolerance forwarded to ``math.isclose`` /
+            ``numpy.allclose``. Default is ``1e-12`` — matches the
+            ``dicts_equal`` helper used in the serialization tests, stricter
+            than the ``math.isclose`` and ``numpy.isclose`` defaults.
+        atol : float, optional
+            Absolute tolerance. Default is ``0.0``.
+        ignore_attributes : str or iterable of str, optional
+            ``to_dict()`` keys to skip when comparing. Useful when comparing
+            loaded files where some bookkeeping fields (``"name"``) or even
+            the element variant (``"type"``) should not affect the verdict.
+
+            Including ``"type"`` disables the strict same-class check, so
+            e.g. ``Drift`` and ``ExactDrift`` can be compared on their
+            common parameters. Any remaining keys must still match between
+            the two ``to_dict()`` outputs.
+        """
+    @typing.overload
+    def push(
+        self,
+        pc: impactx.impactx_pybind.ImpactXParticleContainer,
+        step: typing.SupportsInt | typing.SupportsIndex = 0,
+        period: typing.SupportsInt | typing.SupportsIndex = 0,
+    ) -> None:
+        """
+        Push first the reference particle, then all other particles.
+        """
+    @typing.overload
+    def push(
+        self,
+        cm: amrex.space3d.amrex_3d_pybind.SmallMatrix_6x6_F_SI1_double,
+        ref: impactx.impactx_pybind.RefPart,
+    ) -> None:
+        """
+        Linear push of the covariance matrix through an element. Expects that the reference particle was advanced first.
+        """
+    def reverse(self) -> None:
+        """
+        Reverse the element in-place so that pushing particles through
+        it reverses the effect of the original element.
+        """
+    def set_coefficients(
+        self,
+        cos_coefficients: collections.abc.Sequence[
+            typing.SupportsFloat | typing.SupportsIndex
+        ],
+        sin_coefficients: collections.abc.Sequence[
+            typing.SupportsFloat | typing.SupportsIndex
+        ],
+    ) -> None:
+        """
+        Replace both arrays at once.
+
+        They are validated together and applied as one step, so a rejected update
+        leaves the element unchanged.
+        """
+    def to_dict(
+        self,
+    ) -> dict[
+        str,
+        float
+        | int
+        | int
+        | bool
+        | str
+        | list[float]
+        | list[int]
+        | list[int]
+        | amrex.space3d.amrex_3d_pybind.SmallMatrix_6x6_F_SI1_double
+        | amrex.space3d.amrex_3d_pybind.SmallMatrix_3x1_F_SI1_double
+        | amrex.space3d.amrex_3d_pybind.SmallMatrix_3x6_F_SI1_double
+        | None,
+    ]: ...
+    def transfer_map(
+        self, ref: impactx.impactx_pybind.RefPart
+    ) -> amrex.space3d.amrex_3d_pybind.SmallMatrix_6x6_F_SI1_double:
+        """
+        Return this element's 6x6 linear transport map for the given
+        reference particle.
+
+        Phase-space ordering in the returned matrix is (x, px, y, py, t, pt).
+        For an element with ``nslice`` > 1 this is the map of a single
+        ``ds/nslice`` slice (the building block that the lattice transfer
+        map composes). Raises for an element whose linear transport map is
+        not implemented.
+
+        Uses the same convention as ``KnownElementsList.transfer_map``: the
+        reference particle is advanced through one slice first, and the map
+        is evaluated at that post-advance reference state. The reference
+        particle you pass in is copied and left unmodified.
+
+        :param ref: reference particle at the element entrance
+        """
+    @property
+    def cos_coefficients(self) -> list[float]:
+        """
+        cosine coefficients in the Fourier expansion of the on-axis field gradient
+
+        Both arrays are always the same length. To change the length, set both at
+        once with ``set_coefficients()``.
+        """
+    @cos_coefficients.setter
+    def cos_coefficients(
+        self,
+        arg1: collections.abc.Sequence[typing.SupportsFloat | typing.SupportsIndex],
+    ) -> None: ...
+    @property
+    def gscale(self) -> float:
+        """
+        Scaling factor for on-axis field gradient in inverse meters
+        """
+    @gscale.setter
+    def gscale(self, arg1: typing.SupportsFloat | typing.SupportsIndex) -> None: ...
+    @property
+    def map(self) -> amrex.space3d.amrex_3d_pybind.SmallMatrix_6x6_F_SI1_double:
+        """
+        linearized transport map around the reference particle (valid after a reference-particle push)
+        """
+    @property
+    def mapsteps(self) -> int:
+        """
+        number of integration steps per slice used for map and reference particle push in applied fields
+        """
+    @mapsteps.setter
+    def mapsteps(self, arg1: typing.SupportsInt | typing.SupportsIndex) -> None: ...
+    @property
+    def sin_coefficients(self) -> list[float]:
+        """
+        sine coefficients in the Fourier expansion of the on-axis field gradient
+
+        Both arrays are always the same length. To change the length, set both at
+        once with ``set_coefficients()``.
+        """
+    @sin_coefficients.setter
+    def sin_coefficients(
+        self,
+        arg1: collections.abc.Sequence[typing.SupportsFloat | typing.SupportsIndex],
+    ) -> None: ...
+    @property
+    def spin_coupling(
+        self,
+    ) -> amrex.space3d.amrex_3d_pybind.SmallMatrix_3x6_F_SI1_double:
+        """
+        linearized spin-orbit coupling matrix (valid after a reference-particle push)
+        """
+    @property
+    def unit(self) -> int:
+        """
+        unit specification for quad strength
+        """
+    @unit.setter
+    def unit(self, arg1: typing.SupportsInt | typing.SupportsIndex) -> None: ...
+
 class ThinDipole(mixin.Named, mixin.Thin, mixin.Alignment, mixin.PipeAperture):
     def __eq__(self, other):
         """
@@ -7335,7 +7574,11 @@ class KnownElementsList:
         legend_ncols: int
             Number of columns for lattice element types in the legend.
         palette: string
-            Color palette.
+            Color palette of the elements: ``"cern-lhc"``;
+            ``"fnal-booster"`` with dipoles blue, quadrupoles red, sextupoles (multipoles)
+            yellow and combined-function magnets green;
+            or ``"fnal-iota"`` with dipoles blue, quadrupoles green, sextupoles (multipoles)
+            yellow, nonlinear lenses red and RF cavities tan.
 
         Returns
         -------

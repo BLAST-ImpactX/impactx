@@ -1576,7 +1576,7 @@ This module provides elements and methods for the accelerator lattice.
          the special ``"type"`` key for cross-variant comparisons.
       :rtype: bool
 
-   .. py:method:: plot_survey(ref=None, ax=None, legend=True, legend_ncols=5)
+   .. py:method:: plot_survey(ref=None, ax=None, legend=True, legend_ncols=5, palette="cern-lhc")
 
       Plot over s of all elements in the KnownElementsList.
 
@@ -1588,6 +1588,7 @@ This module provides elements and methods for the accelerator lattice.
       :param ax: A plotting area in matplotlib (called axes there).
       :param legend: Plot a legend if true.
       :param legend_ncols: Number of columns for lattice element types in the legend.
+      :param palette: Color palette of the elements: ``"cern-lhc"``; ``"fnal-booster"`` with dipoles blue, quadrupoles red, sextupoles (multipoles) yellow and combined-function magnets green; or ``"fnal-iota"`` with dipoles blue, quadrupoles green, sextupoles (multipoles) yellow, nonlinear lenses red and RF cavities tan.
 
 .. py:class:: impactx.elements.FilteredElementsList
 
@@ -1840,7 +1841,9 @@ migrating existing Synergia workflows.
    <https://github.com/BLAST-ImpactX/impactx/issues/1584>`__.  Use the primary
    :py:meth:`impactx.elements.KnownElementsList.load_file` importer for new and
    general-purpose MAD-X workflows, and validate converted lattices carefully
-   when using synmadx for migration.
+   when using synmadx for migration. The synmadx reader may interpret
+   undocumented syntax and non-conforming inputs differently than
+   either MAD-X or the primary lattice importer.
 
 .. note::
 
@@ -2204,7 +2207,7 @@ The aperture is disabled entirely only if both planes are zero or less, which is
 
    dipole, quadrupole, sextupole, octupole, etc...
 
-   (Note: Dipole coefficients are currently ignored, and will be supported in a separate combined-function dipole element.)
+   (Note: A nonzero dipole normal or skew coefficient results in a kick to the beam particles, but the reference particle is not deflected.)
 
    Particle tracking is performed using symplectic integration based on the Hamiltonian splitting H = H_1 + H_2.
    Here H_1 is the nonlinear Hamiltonian for a drift (including the kinematic square root),
@@ -2862,6 +2865,44 @@ The aperture is disabled entirely only if both planes are zero or less, which is
    :param rotation: rotation error in the transverse plane [degrees]
    :param aperture_x: horizontal half-aperture (elliptical) in m
    :param aperture_y: vertical half-aperture (elliptical) in m
+   :param mapsteps: number of integration steps per slice used for map and reference particle push in applied fields
+   :param nslice: number of slices used for the application of space charge
+   :param name: an optional name for the element
+
+.. py:class:: impactx.elements.ChrSoftQuadrupole(ds, gscale, cos_coefficients, sin_coefficients, dx=0, dy=0, rotation=0, aperture_x=0, aperture_y=0, unit=0, mapsteps=10, nslice=1, name=None)
+
+   A chromatic (paraxial) model of a soft-edge quadrupole.  See :ref:`Models of Soft-Edge Elements <theory-softedge-elements>`.
+
+   The vector potential components :math:`A_x`, :math:`A_y`, and :math:`A_z` are expanded in :math:`(x,y)` through terms of degree 4, as reconstructed based on the user-supplied Fourier coefficients of the on-axis quadrupole gradient. Like other chromatic elements, a paraxial expansion of the Hamiltonian is made (to second degree in the transverse mechanical momenta). Tracking is performed using symplectic integration via a 3-term splitting of the Hamiltonian.
+
+   Provide **either** pre-computed Fourier coefficients (``cos_coefficients``, ``sin_coefficients``)
+   **or** raw on-axis field/gradient data (``z``, ``gradient_on_axis``, ``ncoef``), not both.
+   When the latter is given, Fourier coefficients are computed automatically
+   using :func:`impactx.fourier_coefficients`.
+
+   Spin tracking in this element currently uses a model that is identical to the model used in ``SoftQuadrupole``.  A refinement of this model will be added.
+
+   The units used for the on-axis quadrupole gradient are the same as those used for the quadrupole strength ``k`` in the element Quad.  For example, if the values used to
+   describe the on-axis profile (as specified in ``cos_coefficients``, ``sin_coefficients``, or ``gradient_on_axis``) attain a peak on-axis value of 1, then the parameter
+   ``gscale``, which multiplies this profile, specifies the peak value of the quadrupole field gradient on-axis, divided by the magnetic rigidity.
+
+   In this case, ``gscale`` has units of inverse meters squared.
+
+   :param ds: Segment length in m.
+   :param gscale: Scaling factor for on-axis field gradient in inverse meters squared OR in Tesla per meter
+   :param cos_coefficients: array of ``float`` cosine coefficients in Fourier expansion of on-axis field gradient dBy/dx
+            (optional); default is a tanh fringe field model based on `<http://www.physics.umd.edu/dsat/docs/MaryLieMan.pdf>`__
+   :param sin_coefficients: array of ``float`` sine coefficients in Fourier expansion of on-axis field gradient dBy/dx
+            (optional); default is a tanh fringe field model based on `<http://www.physics.umd.edu/dsat/docs/MaryLieMan.pdf>`__
+   :param z: array of longitudinal positions in m, covering the element from entry (``min(z)``) to exit (``max(z)``); the range is scaled to ``ds`` (alternative to Fourier coefficients)
+   :param gradient_on_axis: array of on-axis field gradient dBy/dx values, typically normalized to a peak absolute value of 1; multiplied by ``gscale`` (alternative to Fourier coefficients)
+   :param ncoef: number of Fourier coefficients to compute (alternative to Fourier coefficients)
+   :param dx: horizontal translation error in m
+   :param dy: vertical translation error in m
+   :param rotation: rotation error in the transverse plane [degrees]
+   :param aperture_x: horizontal half-aperture (elliptical) in m
+   :param aperture_y: vertical half-aperture (elliptical) in m
+   :param unit: specification of units for the quadrupole gradient parameter gscale (by default, this is normalized by magnetic rigidity)
    :param mapsteps: number of integration steps per slice used for map and reference particle push in applied fields
    :param nslice: number of slices used for the application of space charge
    :param name: an optional name for the element

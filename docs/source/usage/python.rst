@@ -894,6 +894,10 @@ For step-by-step recipes on how to access particle data live during a simulation
 
       Read-only: Get reference particle charge to mass ratio (C/kg)
 
+   .. py:property:: radius_classical_m
+
+      Read-only: Get reference particle classical radius (m), :math:`r_c = q^2 / (4 \pi \varepsilon_0 m c^2)`
+
    .. py:method:: reset(keep_mass=False, keep_charge=False)
 
       Reset the reference particle.

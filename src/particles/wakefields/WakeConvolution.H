@@ -120,17 +120,22 @@ namespace impactx::particles::wakefields
 
     /** CSR Wake Function
      *
-     * The wake between a source and a test particle of one elementary charge each.
-     *
-     * Eq. (28) in:
+     * Kernel of the 1D ultrarelativistic steady-state CSR force, Eq. (19) in:
      * E.L. Saldin et al., "On the coherent radiation of an electron bunch moving in an arc of a circle",
-     * NiMA Volume 398, Issues 2–3, Pages 373-394, 21 October (1997)
+     * NIMA Volume 398, Issues 2–3, Pages 373-394, 21 October (1997)
      * https://doi.org/10.1016/S0168-9002(97)00822-X
      *
-     * @param[in] s separation between source point and observation point [m]
+     * The longitudinal force on a test particle is the convolution of this kernel with the slope
+     * d lambda / ds' of the line density of the source particles. The kernel between a source and
+     * a test particle of one elementary charge each is -kappa (s - s')^(-1/3), with
+     * kappa = 2 q_e^2 / (4 pi epsilon_0 3^(1/3) R^(2/3)), for a source behind the test particle,
+     * and zero for a source ahead of it. It is averaged over [s - bin_size/2, s + bin_size/2].
+     *
+     * @param[in] s separation s - s' of the test particle and the source along the direction of
+     *              motion [m], positive for a source behind the test particle
      * @param[in] R bend radius [m]
      * @param[in] bin_size longitudinal bin size [m]
-     * @return integrated single-particle wake function in [V*C]=[J]
+     * @return kernel averaged over the bin [V*C]=[J]
      */
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     amrex::Real

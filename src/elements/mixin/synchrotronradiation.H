@@ -19,7 +19,9 @@ namespace impactx::elements::mixin
      * incoherent (ISR) synchrotron radiation are applied in it when enabled.
      *
      * If an element derives from this class, then it must implement ``rc(refpart)``, the
-     * signed radius of curvature of the reference orbit in m.
+     * signed radius of curvature of the reference orbit in m. It returns 0 if the reference
+     * orbit is straight in this element, for instance a bend with zero dipole strength: then
+     * neither CSR nor ISR apply.
      */
     struct SynchrotronRadiation
     {

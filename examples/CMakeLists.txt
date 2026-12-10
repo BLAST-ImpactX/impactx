@@ -2303,7 +2303,6 @@ if(ImpactX_FFT)
     label_impactx_test(rfcavity-wake-sc.MPI.py slow)
 endif()
 
-<<<<<<< HEAD
 # Test of CSR kick Using Finite-Gamma Steady-State Model (Gaussian) ###########
 add_impactx_test(csr-kick-finite-gamma-gaussian
     examples/wake_csr_kick/input_csr_kick_finite_gamma_gaussian.in

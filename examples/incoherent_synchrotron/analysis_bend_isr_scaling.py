@@ -128,7 +128,6 @@ print(f" pt_mean={pt_meanf:e} sig_pt={sig_ptf}")
 print("Predicted (assuming that Length << Length_isr):")
 print(f" pt_mean={dpt:e} sig_pt={dsigpt:e}")
 
-is_double = initial["position_x"].dtype == np.float64
 
 rtol = 11.0 * num_particles**-0.5  # from random sampling of a smooth distribution
 if not is_double:

@@ -7,6 +7,7 @@
 
 import glob
 import re
+import openpmd_api as io
 
 import numpy as np
 import pandas as pd
@@ -35,6 +36,10 @@ def read_time_series(file_pattern):
         ignore_index=True,
     )  # .set_index('id')
 
+# check precision
+series = io.Series("diags/openPMD/monitor.h5", io.Access.read_only)
+initial = series.iterations[1].particles["beam"].to_df()
+is_double = initial["position_x"].dtype == np.float64
 
 # read reduced diagnostics
 rbc = read_time_series("diags/reduced_beam_characteristics.*")
@@ -121,9 +126,17 @@ print("Final Beam:")
 print(f" pt_mean={pt_meanf:e} sig_pt={sig_ptf}")
 print("Predicted (assuming that Length << Length_isr):")
 print(f" pt_mean={dpt:e} sig_pt={dsigpt:e}")
-print("")
+
+is_double = initial["position_x"].dtype == np.float64
 
 rtol = 11.0 * num_particles**-0.5  # from random sampling of a smooth distribution
+if not is_double:
+    # Increased tolerance to handle the special case of single precision
+    rtol = 21.0 * num_particles**-0.5
+
+print(f"  rtol={rtol} (ignored: atol~={atol})")
+print("")
+
 assert np.allclose(
     [pt_meanf, sig_ptf],
     [

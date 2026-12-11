@@ -56,11 +56,11 @@ namespace impactx::elements::mixin
      *
      *  The primary template is intentionally an empty tag (no method bodies): the
      *  element declares its own templated adjoint members and defines them in the
-     *  generated, build-flag-guarded header @c <ElementName>_adjoint.H. Putting a
+     *  generated, build-flag-guarded header ``<ElementName>_adjoint.H``. Putting a
      *  body here would force a call into a member the element only declares before
      *  that header is included.
      *
-     *  ## Adjoint interface contract (implemented in @c <ElementName>_adjoint.H)
+     *  ## Adjoint interface contract (implemented in ``<ElementName>_adjoint.H``)
      *
      *  Every element that inherits @c Adjoint<E> defines, next to its forward
      *  @c operator() / @c spin_and_phasespace_push and templated on @c T_Real the
@@ -122,7 +122,7 @@ namespace impactx::elements::mixin
 
     /** Element-uniform parts of an element's VJP, computed once per slice.
      *
-     * Specialized per element in the generated @c <ElementName>_adjoint.H: one member per
+     * Specialized per element in the generated ``<ElementName>_adjoint.H``: one member per
      * subexpression of the VJP that is the same for every particle (it depends only on
      * the element parameters and the reference particle). Like the forward pass caches
      * such values in @c compute_constants, the backward pass computes these once per
@@ -137,7 +137,7 @@ namespace impactx::elements::mixin
      *
      * The cotangent of the reference energy @c refpart.pt sums, over the particles, the
      * derivative of the element's map by the energy of the slice-exit reference particle
-     * its push is prepared with. Specialized in the generated @c <ElementName>_adjoint.H
+     * its push is prepared with. Specialized in the generated ``<ElementName>_adjoint.H``
      * of an element whose map depends on the reference energy (@see
      * adjoint_reads_energy_v), like @c AdjointConstants; computed with
      * @c adjoint_energy_constants, only by backward passes that need this cotangent.
@@ -149,7 +149,7 @@ namespace impactx::elements::mixin
 
     /** Does the map of an element depend on the reference energy?
      *
-     * Specialized to true in the generated @c <ElementName>_adjoint.H of such an element,
+     * Specialized to true in the generated ``<ElementName>_adjoint.H`` of such an element,
      * which then defines @c adjoint_energy_constants and @c energy_adjoint (or, for an
      * element that pushes with an integrator, @c phasespace_energy_adjoint).
      *
@@ -160,7 +160,7 @@ namespace impactx::elements::mixin
 
     /** Does the push of the reference particle of an element change its energy?
      *
-     * Specialized in the generated @c <ElementName>_adjoint.H of such an element, which
+     * Specialized in the generated ``<ElementName>_adjoint.H`` of such an element, which
      * then defines @c reference_energy_adjoint: the VJP of the push of the reference
      * particle for its energy.
      *

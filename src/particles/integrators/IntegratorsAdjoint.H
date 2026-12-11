@@ -316,8 +316,21 @@ namespace adjoint_detail
 
    /** The adjoint of symp_integrate_particle: of the integrator of order 2, 4 or 6.
     *
+    * @param[in,out] particle  in: phase space after the integration; out: before it
+    * @param[in,out] cot  in: cotangent of the phase space after the integration;
+    *                     out: before it
+    * @param[out] g_zin  cotangent of zin
+    * @param[out] g_zout  cotangent of zout
+    * @param[in,out] grad_params  gradients of the element's parameters (+=)
+    * @param zin  Initial value of independent variable (z-location)
+    * @param zout  Final value of independent variable (z-location)
+    * @param nsteps  Number of integration steps
     * @param int_order  Order of the integrator: 2, 4 or 6
-    * @see symp2_integrate_particle_adjoint for the other parameters
+    * @param refpart  Reference particle data
+    * @param element  Element defining the maps and their VJPs
+    * @param adjc  the element's per-slice constants of its VJPs
+    * @param energy  @c NoEnergyAdjoint, or an @c EnergyAdjoint to also accumulate the
+    *                cotangent of the reference energy
     */
     template <typename T_Real, typename T_Element, typename T_Adjc,
               typename T_Energy = NoEnergyAdjoint>

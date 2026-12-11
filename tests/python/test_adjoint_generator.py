@@ -59,8 +59,10 @@ def _generator():
     )
 
 
+@functools.lru_cache(maxsize=None)
 def _compile_commands():
-    """compile_commands.json of the build to translate the element pushers with.
+    """compile_commands.json of the build to translate the element pushers with; skips
+    without one, or if the translator does not support the build (GPU or AMReX SIMD).
 
     By default, that of the build tree holding the tested impactx package
     (<build>/lib/site-packages/impactx); IMPACTX_COMPILE_COMMANDS overrides it (an
@@ -75,6 +77,11 @@ def _compile_commands():
     path = pathlib.Path(path)
     if not path.is_file():
         pytest.skip(f"no compile_commands.json of the build: {path}")
+    cxx_frontend = _generator()[0]
+    try:
+        cxx_frontend.clang_args(path)
+    except cxx_frontend.UnsupportedBuild as e:
+        pytest.skip(str(e))
     return path
 
 
@@ -82,12 +89,7 @@ def _compile_commands():
 def _translators(compile_commands):
     """{name: ElementTranslator} of the elements with a VJP (one parse per session)."""
     cxx_frontend, _, generate_adjoints, _ = _generator()
-    try:
-        return cxx_frontend.element_translators(
-            compile_commands, generate_adjoints.REPO
-        )
-    except cxx_frontend.UnsupportedBuild as e:
-        pytest.skip(str(e))
+    return cxx_frontend.element_translators(compile_commands, generate_adjoints.REPO)
 
 
 def _make_sim(lattice, *, npart=16, kin_energy_MeV=2.0e3):
@@ -301,12 +303,9 @@ def test_translate_powi_exponents():
     cxx_frontend, forward_maps, generate_adjoints, _ = _generator()
     import sympy as sp
 
-    try:
-        classes = cxx_frontend.parse_elements(
-            compile_commands, generate_adjoints.REPO, source=_POWI_ELEMENTS
-        )
-    except cxx_frontend.UnsupportedBuild as e:
-        pytest.skip(str(e))
+    classes = cxx_frontend.parse_elements(
+        compile_commands, generate_adjoints.REPO, source=_POWI_ELEMENTS
+    )
 
     translator = cxx_frontend.ElementTranslator(classes["PowiTest"], "PowiTest")
     out = translator.forward(inline=True)
@@ -461,12 +460,9 @@ def test_translate_branches_calls_complex():
     cxx_frontend, forward_maps, generate_adjoints, _ = _generator()
     import sympy as sp
 
-    try:
-        classes = cxx_frontend.parse_elements(
-            compile_commands, generate_adjoints.REPO, source=_BRANCH_ELEMENTS
-        )
-    except cxx_frontend.UnsupportedBuild as e:
-        pytest.skip(str(e))
+    classes = cxx_frontend.parse_elements(
+        compile_commands, generate_adjoints.REPO, source=_BRANCH_ELEMENTS
+    )
 
     translator = cxx_frontend.ElementTranslator(classes["BranchTest"], "BranchTest")
     assert translator.enum_names["m_mode"] == {
@@ -599,12 +595,9 @@ def test_translate_integration():
     cxx_frontend, forward_maps, generate_adjoints, _ = _generator()
     import sympy as sp
 
-    try:
-        classes = cxx_frontend.parse_elements(
-            compile_commands, generate_adjoints.REPO, source=_INTEGRATION_ELEMENTS
-        )
-    except cxx_frontend.UnsupportedBuild as e:
-        pytest.skip(str(e))
+    classes = cxx_frontend.parse_elements(
+        compile_commands, generate_adjoints.REPO, source=_INTEGRATION_ELEMENTS
+    )
 
     translator = cxx_frontend.ElementTranslator(
         classes["IntegrationTest"], "IntegrationTest"
@@ -711,12 +704,9 @@ def test_translate_matrices():
     cxx_frontend, forward_maps, generate_adjoints, _ = _generator()
     import sympy as sp
 
-    try:
-        classes = cxx_frontend.parse_elements(
-            compile_commands, generate_adjoints.REPO, source=_MATRIX_ELEMENTS
-        )
-    except cxx_frontend.UnsupportedBuild as e:
-        pytest.skip(str(e))
+    classes = cxx_frontend.parse_elements(
+        compile_commands, generate_adjoints.REPO, source=_MATRIX_ELEMENTS
+    )
 
     translator = cxx_frontend.ElementTranslator(classes["MatrixTest"], "MatrixTest")
     out = translator.forward()

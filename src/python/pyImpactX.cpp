@@ -20,6 +20,7 @@ using namespace impactx;
 
 
 // forward declarations of exposed classes
+void init_adjoint(py::module&);
 void init_Config(py::module&);
 void init_distribution(py::module&);
 void init_elements(py::module&);
@@ -56,6 +57,7 @@ PYBIND11_MODULE(impactx_pybind, m) {
     init_ImpactX(m);
     init_Config(m);
     init_flatten_rho(m);
+    init_adjoint(m);
 
     // expose our amrex module
     m.attr("amr") = amr;

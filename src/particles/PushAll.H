@@ -23,10 +23,32 @@ namespace impactx::elements::mixin
     // defined in elements/mixin/beamoptic.H, which includes this header
     template<typename T_Element>
     struct ParticlePush;
+
+    template<typename T_Pusher>
+    bool can_lose_particles (T_Pusher const & pusher, bool spin);
 }
 
 namespace impactx
 {
+    /** Push the reference particle through one slice of an element.
+     *
+     * This is the reference-particle half of @see push_all. The reverse-mode pass
+     * uses it with a reversed element to walk the reference particle backward.
+     *
+     * @param[in] element the beamline element
+     * @param[in,out] ref_part the reference particle, at the slice entrance on input
+     *                         and at the slice exit on output
+     */
+    template<typename T_Element>
+    void push_reference_particle (
+        T_Element const & element,
+        RefPart & ref_part
+    )
+    {
+        BL_PROFILE("impactx::push::RefPart");
+        element(ref_part);
+    }
+
     /** Push all particles on every tile of every refinement level.
      *
      * @param[in,out] pc particle container to push
@@ -78,6 +100,18 @@ namespace impactx
      * All particles are pushed independently with the same logic.
      * Particles are relative to the reference particle.
      *
+     * The beam particles are pushed with the reference particle at the slice exit,
+     * i.e., after the reference particle push: the pusher is prepared from it. Elements
+     * that change the reference energy (e.g., ShortRF, ChrUniformAcc) rely on this: their
+     * compute_constants reconstructs the entrance reference energy from the exit
+     * reference particle. The reverse-mode pass (@see push_all_adjoint) applies the
+     * adjoint of this composition in reverse order: first the beam VJP with a pusher
+     * prepared from the same exit reference particle, then the inverse reference
+     * particle push.
+     *
+     * If the push can mark particles lost, this records it on the particle container,
+     * @see ImpactXParticleContainer::may_have_lost_particles.
+     *
      * @param[in,out] pc particle container to push
      * @param[in,out] element the beamline element
      * @param[in] step global step for diagnostics
@@ -105,11 +139,8 @@ namespace impactx
         // preparing to access reference particle data: RefPart
         RefPart & ref_part = pc.GetRefParticle();
 
-        // push reference particle in global coordinates
-        {
-            BL_PROFILE("impactx::push::RefPart");
-            element(ref_part);
-        }
+        // push reference particle in global coordinates: entrance -> exit
+        push_reference_particle(element, ref_part);
 
         // Prepare the pusher exactly once for this element slice, after the
         // reference particle has been advanced and before any tile is launched. The
@@ -126,10 +157,17 @@ namespace impactx
                 return elements::make_particle_pusher(element, ref_part);
             }();
             push_tiles(pc, pusher, ref_part, spin, omp_parallel);
+
+            if (elements::mixin::can_lose_particles(pusher, spin)) {
+                pc.set_may_have_lost_particles(true);
+            }
         }
         else
         {
             push_tiles(pc, element, ref_part, spin, omp_parallel);
+
+            // an opaque push, e.g. a user callback, can mark any particle lost
+            pc.set_may_have_lost_particles(true);
         }
     }
 

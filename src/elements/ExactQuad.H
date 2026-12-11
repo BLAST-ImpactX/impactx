@@ -13,12 +13,14 @@
 #include "particles/ImpactXParticleContainer.H"
 #include "mixin/gpuelement.H"
 #include "particles/integrators/Integrators.H"
+#include "mixin/adjoint.H"
 #include "mixin/alignment.H"
 #include "mixin/pipeaperture.H"
 #include "mixin/beamoptic.H"
 #include "mixin/thick.H"
 #include "mixin/nofinalize.H"
 #include "mixin/lineartransport.H"
+#include "mixin/quad_functions.H"
 #include "mixin/spintransport.H"
 #include "helper/Kinematics.H"
 
@@ -27,6 +29,7 @@
 #include <AMReX_REAL.H>
 #include <AMReX_SIMD.H>
 
+#include <array>
 #include <cmath>
 #include <stdexcept>
 
@@ -40,6 +43,9 @@ namespace impactx::elements
       public mixin::PipeAperture,
       public mixin::SpinTransport,
       public mixin::NoFinalize,
+#ifdef ImpactX_ADJOINT
+      public mixin::Adjoint<ExactQuadGPU>,
+#endif
       public amrex::simd::Vectorized<amrex::simd::native_simd_size_particlereal>
     {
         static constexpr auto type = "ExactQuad";
@@ -131,9 +137,6 @@ namespace impactx::elements
 
             // normalize quad units to MAD-X convention if needed
             m_g = m_unit == 1 ? m_k / refpart.rigidity_Tm() : m_k;
-
-            // compute phase advance per unit length in s (in rad/m)
-            m_omega = std::sqrt(std::abs(m_g));
         }
 
         /** This is a quad functor, so that a variable of this type can be used like a quad function.
@@ -174,16 +177,9 @@ namespace impactx::elements
                 x, px, y, py, t, pt
             };
 
-            // call integrator to advance through slice (int_order = 2 or 4, otherwise default 2)
-            if (m_int_order == 2) {
-                integrators::symp2_integrate_particle(particle,zin,zout,nsteps,refpart,*this);
-            } else if (m_int_order == 4) {
-                integrators::symp4_integrate_particle(particle,zin,zout,nsteps,refpart,*this);
-            } else if (m_int_order == 6) {
-                integrators::symp6_integrate_particle(particle,zin,zout,nsteps,refpart,*this);
-            } else {
-                integrators::symp2_integrate_particle(particle,zin,zout,nsteps,refpart,*this);
-            }
+            // advance through the slice with the integrator of order m_int_order
+            integrators::symp_integrate_particle(
+                particle, zin, zout, nsteps, m_int_order, refpart, *this);
 
             // assign updated values
             x = particle(1);
@@ -213,6 +209,7 @@ namespace impactx::elements
         {
             using namespace amrex::literals; // for _rt and _prt
             using namespace std; // for cmath(float)
+            using amrex::Math::powi;
 
             T_Real const x = particle(1);
             T_Real const px = particle(2);
@@ -228,43 +225,22 @@ namespace impactx::elements
             T_Real tout = t;
             T_Real ptout = pt;
 
-            amrex::ParticleReal const sin_omega_ds = sin(m_omega*tau);
-            amrex::ParticleReal const cos_omega_ds = cos(m_omega*tau);
-            amrex::ParticleReal const sinh_omega_ds = sinh(m_omega*tau);
-            amrex::ParticleReal const cosh_omega_ds = cosh(m_omega*tau);
+            // The x and y planes have the strengths m_g and -m_g (m_g > 0 focusing in x,
+            // m_g < 0 defocusing, m_g = 0 a drift); C and S are the focusing functions of
+            // z = m_g * tau^2 of each plane (see quad_functions).
+            auto const fx = quad_functions(m_g * powi<2>(tau));
+            auto const fy = quad_functions(-m_g * powi<2>(tau));
             amrex::ParticleReal const slice_bg = tau / m_betgam2;
 
-            if (m_g > 0.0_prt)
-            {
-                // advance position and momentum (focusing quad)
-                xout = cos_omega_ds*x + sin_omega_ds/m_omega*px;
-                pxout = -m_omega*sin_omega_ds*x + cos_omega_ds*px;
+            // advance position and momentum
+            xout = fx.C*x + tau*fx.S*px;
+            pxout = -m_g*tau*fx.S*x + fx.C*px;
 
-                yout = cosh_omega_ds*y + sinh_omega_ds/m_omega*py;
-                pyout = m_omega*sinh_omega_ds*y + cosh_omega_ds*py;
+            yout = fy.C*y + tau*fy.S*py;
+            pyout = m_g*tau*fy.S*y + fy.C*py;
 
-                tout = t + slice_bg*pt;
-                // ptout = pt;
-            } else if (m_g < 0.0_prt)
-            {
-                // advance position and momentum (defocusing quad)
-                xout = cosh_omega_ds*x + sinh_omega_ds/m_omega*px;
-                pxout = m_omega*sinh_omega_ds*x + cosh_omega_ds*px;
-
-                yout = cos_omega_ds*y + sin_omega_ds/m_omega*py;
-                pyout = -m_omega*sin_omega_ds*y + cos_omega_ds*py;
-
-                tout = t + slice_bg*pt;
-                // ptout = pt;
-            } else {
-                // advance position and momentum (zero strength = drift)
-                xout = x + tau * px;
-                // pxout = px;
-                yout = y + tau * py;
-                // pyout = py;
-                tout = t + slice_bg * pt;
-                // ptout = pt;
-            }
+            tout = t + slice_bg*pt;
+            // ptout = pt;
 
             // push particle coordinates
             particle(1) = xout;
@@ -564,6 +540,12 @@ namespace impactx::elements
         int m_int_order; //! order used for the symplectic integration (2 or 4)
         int m_mapsteps; //! number of integration steps per slice
 
+#ifdef ImpactX_ADJOINT
+        /** Differentiable float parameters, in grad_* order (autograd glue). */
+        static constexpr std::array<char const *, 2> adjoint_param_names = {"ds", "k"};
+        IMPACTX_DECLARE_INTEGRATED_ADJOINT_MEMBERS(ExactQuadGPU)
+#endif // ImpactX_ADJOINT
+
     private:
         // constants that are independent of the individually tracked particle,
         // see: compute_constants() to refresh
@@ -573,13 +555,15 @@ namespace impactx::elements
         amrex::ParticleReal m_beta;           //! beta
         amrex::ParticleReal m_ibeta;          //! 1 / m_beta
         amrex::ParticleReal m_g;              //! quadrupole strength in 1/m^2
-        amrex::ParticleReal m_omega;
     };
 
     /** ExactQuad: GPU state plus common host-only metadata */
     using ExactQuad = Element<ExactQuadGPU>;
 
 } // namespace impactx
+
+// auto-generated per-element VJP definitions (guarded by ImpactX_ADJOINT inside)
+#include "ExactQuad_adjoint.H"
 
 IMPACTX_PUSH_EXTERN_TEMPLATE(impactx::elements::ExactQuadGPU)
 

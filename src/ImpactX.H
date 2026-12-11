@@ -15,13 +15,18 @@
 #include "initialization/AmrCoreData.H"
 #include "particles/distribution/All.H"
 #include "tracking/TrackingState.H"
+#ifdef ImpactX_ADJOINT
+#include "particles/AdjointState.H"
+#endif
 
 #include <AMReX_REAL.H>
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 
 namespace impactx
@@ -123,6 +128,53 @@ namespace impactx
          */
         void track_particles ();
 
+#ifdef ImpactX_ADJOINT
+        /** Check that the simulation can be differentiated with track_particles_adjoint.
+         *
+         * @throws std::runtime_error if spin tracking or a collective effect is active,
+         *         if the particle boundary condition is not open, if user hooks are
+         *         registered (they run only in the forward pass), if a lattice element
+         *         provides no VJP, or if a LinearMap is not symplectic
+         */
+        void validate_adjoint () const;
+
+        /** Run the reverse-mode (adjoint / VJP) tracking loop.
+         *
+         * Walks the lattice and the reference particle backward with the inverse
+         * maps, with no taped state. The beam's cotangent components
+         * (@see add_cotangent_components) must hold the loss gradient w.r.t. the final
+         * beam state. On return, the beam and the reference particle hold the
+         * recovered initial state, and the cotangent components the gradient w.r.t.
+         * it. MPI collective.
+         *
+         * @param[in] param_elements lattice positions (0-based) whose parameter
+         *            gradients are needed; the other elements only propagate the
+         *            state cotangents. Default: none.
+         * @param[in,out] reference_energy the cotangent of the reference energy
+         *            (@see ReferenceEnergyAdjoint): the elements whose energy-changing
+         *            parameters are differentiated, the gradient of the loss w.r.t. the
+         *            exit energy, and (out) the gradient w.r.t. the entrance energy.
+         *            Default (nullptr): the elements of param_elements that change the
+         *            reference energy, and no gradient w.r.t. the exit or the entrance
+         *            energy.
+         * @return per lattice position, in forward order: the element's parameter
+         *         gradients, @c n_adjoint_params() values (zeros where not
+         *         requested), summed over the MPI ranks
+         * @throws std::runtime_error if validate_adjoint fails, the cotangent
+         *         components are missing, or an element of reference_energy does not
+         *         change the reference energy; std::out_of_range for a position outside
+         *         the lattice. The beam state is then unchanged.
+         * @throws std::logic_error if the pass pushed another number of slices than
+         *         the lattice has, which the cotangent of the reference energy relies on
+         *         (an internal error, found after the pass: the beam is then
+         *         back-tracked)
+         */
+        std::vector<std::vector<amrex::ParticleReal>>
+        track_particles_adjoint (
+            std::vector<int> const & param_elements = {},
+            ReferenceEnergyAdjoint * reference_energy = nullptr);
+#endif
+
         /** Run the envelope tracking simulation loop
          *
          * Modeled as linear transport of the covariance matrix.
@@ -187,8 +239,11 @@ namespace impactx
          *
          * @see m_hook for function signature:
          *   void user_defined_hook (ImpactX *);
+         *
+         * @param name the name of the hook
+         * @return true if a user-defined function was called
          */
-        void call_hook (std::string const & name);
+        bool call_hook (std::string const & name);
 
         std::unordered_map<
             std::string,

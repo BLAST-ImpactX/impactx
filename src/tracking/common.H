@@ -23,6 +23,7 @@
 #include <AMReX_REAL.H>
 
 #include <list>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -169,6 +170,10 @@ namespace impactx
             // (soft-edge) maps integrate their on-axis field profile relative to it
             ref.set_edge();
 
+            // backward tracking: invert this element's map in place so the element
+            // transport below applies the inverse map M^-1, until the element is done or
+            // its transport throws
+            std::optional<elements::ScopedReverse<elements::ElementHandle>> reversed;
             if (forward)
             {
                 // book-keeping: currently visited element reference
@@ -179,9 +184,7 @@ namespace impactx
             }
             else
             {
-                // backward tracking: invert this element's map in place so the element
-                // transport below applies the inverse map M^-1.
-                elements::reverse(element_variant);
+                reversed.emplace(element_variant);
             }
 
             // number of slices used for the application of space charge
@@ -272,7 +275,7 @@ namespace impactx
             else
             {
                 // restore the forward element map (reverse() is an involution)
-                elements::reverse(element_variant);
+                reversed->restore();
             }
         };
 

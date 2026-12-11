@@ -9,12 +9,17 @@
  */
 #include "CollectLost.H"
 
+#include <AMReX_BLassert.H>
+#include <AMReX_GpuContainers.H>
+#include <AMReX_GpuDevice.H>
 #include <AMReX_GpuLaunch.H>
 #include <AMReX_GpuQualifiers.H>
 #include <AMReX_Math.H>
 #include <AMReX_Particle.H>
 #include <AMReX_ParticleTransformation.H>
 #include <AMReX_RandomEngine.H>
+
+#include <vector>
 
 
 namespace impactx
@@ -23,6 +28,10 @@ namespace impactx
     {
         int s_index; //!< runtime index of runtime attribute in destination for position s where particle got lost
         amrex::ParticleReal s_lost; //!< position s in meters where particle got lost
+        //! the destination runtime index of each source runtime real attribute: they match
+        //! by name, and an attribute added to the source after the destination got its
+        //! s_lost attribute follows s_lost in the destination
+        int const * AMREX_RESTRICT runtime_real_index;
 
         using SrcData = ImpactXParticleContainer::ParticleTileType::ConstParticleTileDataType;
         using DstData = ImpactXParticleContainer::ParticleTileType::ParticleTileDataType;
@@ -34,7 +43,7 @@ namespace impactx
             for (int j = 0; j < SrcData::NAR; ++j)
                 dst.m_rdata[j][dst_ip] = src.m_rdata[j][src_ip];
             for (int j = 0; j < src.m_num_runtime_real; ++j)
-                dst.m_runtime_rdata[j][dst_ip] = src.m_runtime_rdata[j][src_ip];
+                dst.m_runtime_rdata[runtime_real_index[j]][dst_ip] = src.m_runtime_rdata[j][src_ip];
 
             // unused: integer compile-time or runtime attributes
             //for (int j = 0; j < SrcData::NAI; ++j)
@@ -58,18 +67,32 @@ namespace impactx
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(source.GetCoordSystem() == CoordSystem::s,
                                          "collect_lost_particles: the particles must be at fixed s.");
 
+        // nothing since the last collection can have marked particles lost
+        if (!source.may_have_lost_particles())
+        {
+            // checked in builds with assertions: an operation that marked particles lost
+            // without recording it would leave them in the beam
+            AMREX_ASSERT_WITH_MESSAGE(
+                source.TotalNumberOfParticles(false, true) ==
+                    source.TotalNumberOfParticles(true, true),
+                "collect_lost_particles: particles are marked lost, but nothing since the "
+                "last collection called set_may_have_lost_particles(true)."
+            );
+            return;
+        }
+
         using SrcData = ImpactXParticleContainer::ParticleTileType::ConstParticleTileDataType;
         ImpactXParticleContainer& dest = *source.GetLostParticleContainer();
 
-        // Check destination has the same attributes as source + "s_lost"
+        // Check destination has the same attributes as source + "s_lost". The real ones
+        // are copied by name: one added to the source after the destination got
+        // "s_lost" has another index in the destination.
         for (auto & name : source.GetRealSoANames())
         {
             if (!dest.HasRealComp(name)) {
                 amrex::Print() << "adding " << name << std::endl;
                 dest.AddRealComp(name);
             }
-            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(source.GetRealCompIndex(name) == dest.GetRealCompIndex(name),
-                                             "Source and destination Real attributes misaligned!");
         }
         for (auto & name : source.GetIntSoANames())
         {
@@ -91,6 +114,23 @@ namespace impactx
                                          "Source and destination have different Int attributes!");
 
         const int s_runtime_index = dest.GetRealCompIndex("s_lost") - dest.NArrayReal;
+
+        // the destination runtime index of each source runtime real attribute
+        std::vector<int> runtime_real_index_host(source.NumRuntimeRealComps());
+        for (auto const & name : source.GetRealSoANames())
+        {
+            int const j = source.GetRealCompIndex(name) - source.NArrayReal;
+            if (j >= 0) {
+                runtime_real_index_host[j] = dest.GetRealCompIndex(name) - dest.NArrayReal;
+            } else {
+                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+                    dest.GetRealCompIndex(name) == source.GetRealCompIndex(name),
+                    "Source and destination compile-time Real attributes misaligned!");
+            }
+        }
+        amrex::Gpu::DeviceVector<int> runtime_real_index(runtime_real_index_host.size());
+        amrex::Gpu::copy(amrex::Gpu::hostToDevice, runtime_real_index_host.begin(),
+                         runtime_real_index_host.end(), runtime_real_index.begin());
 
         RefPart const ref_part = source.GetRefParticle();
         auto const s_lost = ref_part.s;
@@ -156,7 +196,7 @@ namespace impactx
                     ptile_dest,
                     ptile_source,
                     predicate,
-                    CopyAndMarkNegative{s_runtime_index, s_lost},
+                    CopyAndMarkNegative{s_runtime_index, s_lost, runtime_real_index.dataPtr()},
                     0,
                     dst_index
                 );
@@ -165,5 +205,10 @@ namespace impactx
                 amrex::removeInvalidParticles(ptile_source);
             } // particle tile loop
         } // lev
+
+        // the copies read runtime_real_index until they are done
+        amrex::Gpu::streamSynchronizeAll();
+
+        source.set_may_have_lost_particles(false);
     }
 } // namespace impactx

@@ -12,6 +12,7 @@
 
 #include "particles/ImpactXParticleContainer.H"
 #include "mixin/gpuelement.H"
+#include "mixin/adjoint.H"
 #include "mixin/alignment.H"
 #include "mixin/beamoptic.H"
 #include "mixin/thin.H"
@@ -28,6 +29,7 @@
 #include <AMReX_REAL.H>
 #include <AMReX_SIMD.H>
 
+#include <array>
 #include <cmath>
 #include <stdexcept>
 
@@ -41,6 +43,9 @@ namespace impactx::elements
       public mixin::PipeAperture,
       public mixin::SpinTransport,
       public mixin::NoFinalize,
+#ifdef ImpactX_ADJOINT
+      public mixin::Adjoint<DipEdgeGPU>,
+#endif
       public amrex::simd::Vectorized<amrex::simd::native_simd_size_particlereal>
     {
         static constexpr auto type = "DipEdge";
@@ -483,6 +488,23 @@ namespace impactx::elements
         Location m_location; //! fringe field location: entry, or exit
         bool m_modify_ref_part; //! apply fringe field to reference particle (true/false)
 
+#ifdef ImpactX_ADJOINT
+        /** Differentiable float parameters, in grad_* order (autograd glue). */
+        static constexpr std::array<char const *, 4> adjoint_param_names = {"psi", "rc", "g", "K2"};
+
+        /** Does the VJP cover this element: one of the linear models?
+         *
+         * The backward pass recovers the beam with the reversed element, which inverts
+         * the nonlinear model only approximately (see Issue #1562).
+         */
+        bool adjoint_supported () const { return m_model != Model::nonlinear_hwang_lee; }
+        /** What adjoint_supported() requires, for error messages. */
+        static constexpr auto adjoint_requirement =
+            "a linear model (linear_slac75 or linear_hwang_lee)";
+
+        IMPACTX_DECLARE_ADJOINT_MEMBERS(DipEdgeGPU)
+#endif // ImpactX_ADJOINT
+
       private:
         // constants that are independent of the individually tracked particle,
         // see: compute_constants() to refresh
@@ -497,6 +519,9 @@ namespace impactx::elements
     using DipEdge = Element<DipEdgeGPU>;
 
 } // namespace impactx
+
+// auto-generated per-element VJP definitions (guarded by ImpactX_ADJOINT inside)
+#include "DipEdge_adjoint.H"
 
 IMPACTX_PUSH_EXTERN_TEMPLATE(impactx::elements::DipEdgeGPU)
 

@@ -4,3 +4,7 @@ target_sources(lib
     particles.cpp
     reference.cpp
 )
+
+if(ImpactX_ADJOINT)
+    target_sources(lib PRIVATE adjoint.cpp)
+endif()

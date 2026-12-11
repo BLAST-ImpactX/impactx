@@ -311,6 +311,46 @@ namespace detail
             std::make_integer_sequence<int, T_PushCall::n_real>{});
     }
 
+    /** Implementation of @see push_can_mark_lost */
+    template <typename T_PushCall, typename T_Element, int... I>
+    constexpr bool push_can_mark_lost_impl (std::integer_sequence<int, I...>)
+    {
+        // every real-valued slot as an lvalue, which any slot parameter accepts
+        //   The condition only makes the type depend on I, so that it expands with the
+        //   pack: NVCC resolves a type that does not depend on I, e.g. an alias template
+        //   that ignores its parameter, and leaves the expansion without a pack.
+        return !std::is_invocable_v<
+            T_PushCall,
+            T_Element const &,
+            std::conditional_t<(I >= 0), amrex::ParticleReal &, void>...,
+            uint64_t,
+            RefPart const &
+        >;
+    }
+
+    /** Whether the push of an element can mark particles lost
+     *
+     * A push marks a particle lost through its idcpu (@see amrex::ParticleIDWrapper), which
+     * needs idcpu as a non-const reference. Like @see push_only_reads for the real-valued
+     * slots, this tests whether the push accepts idcpu as an rvalue: `T_IdCpu const &` and a
+     * by-value parameter bind to it, a non-const lvalue reference does not.
+     *
+     * A push that does not accept idcpu as an rvalue counts as one that can mark particles
+     * lost, and so does an element without this push. A push must not take idcpu as a
+     * forwarding reference (`auto &&`): it would accept an rvalue, although it can change
+     * idcpu.
+     *
+     * @tparam T_PushCall @see PhaseSpacePushCall or @see SpinPushCall
+     * @tparam T_Element This can be a \see Drift, \see Quad, \see Sbend, etc.
+     * @return true if the push can mark particles lost
+     */
+    template <typename T_PushCall, typename T_Element>
+    constexpr bool push_can_mark_lost ()
+    {
+        return push_can_mark_lost_impl<T_PushCall, T_Element>(
+            std::make_integer_sequence<int, T_PushCall::n_real>{});
+    }
+
     /** The alignment-error frame of an element, for one push of one particle
      *
      * The alignment transforms move pairs of slots into the element frame before the push
@@ -797,6 +837,35 @@ namespace detail
         }
     }
 } // namespace detail
+
+    /** Can pushing particles through this element slice mark particles lost?
+     *
+     * This mirrors @see detail::push_all_particles: true if the push it calls can mark
+     * particles lost (@see detail::push_can_mark_lost), or if the element has a transverse
+     * aperture that is set (@see PipeAperture).
+     *
+     * @tparam T_Pusher a prepared pusher, @see impactx::elements::make_particle_pusher
+     * @param pusher the prepared pusher of the element slice
+     * @param spin whether spin tracking is on
+     * @return true if pushing particles through this pusher can mark particles lost
+     */
+    template<typename T_Pusher>
+    bool can_lose_particles (T_Pusher const & pusher, bool spin)
+    {
+        // known at compile time: whether the pushes can write idcpu
+        constexpr bool phase_space_push_can = detail::push_can_mark_lost<
+            detail::PhaseSpacePushCall, T_Pusher>();
+        constexpr bool spin_push_can = detail::push_can_mark_lost<
+            detail::SpinPushCall, T_Pusher>();
+
+        // known at run time: which push runs, and whether an aperture is set
+        bool lose = spin ? spin_push_can : phase_space_push_can;
+        if constexpr (has_pipe_aperture_v<T_Pusher>) {
+            lose = lose || pusher.aperture_active();
+        }
+
+        return lose;
+    }
 
     /** Push beam particles on one tile, relative to the reference particle.
      *

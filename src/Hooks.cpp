@@ -14,7 +14,7 @@
 
 namespace impactx
 {
-    void ImpactX::call_hook (std::string const & name)
+    bool ImpactX::call_hook (std::string const & name)
     {
         if (m_hook.count(name) > 0u)
         {
@@ -22,8 +22,10 @@ namespace impactx
             {
                 BL_PROFILE("impactx::hook::" + name);
                 m_hook[name](this);
+                return true;
             }
         }
+        return false;
     }
 
 } // namespace impactx

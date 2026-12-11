@@ -12,12 +12,14 @@
 
 #include "particles/ImpactXParticleContainer.H"
 #include "mixin/gpuelement.H"
+#include "mixin/adjoint.H"
 #include "mixin/alignment.H"
 #include "mixin/pipeaperture.H"
 #include "mixin/beamoptic.H"
 #include "mixin/thick.H"
 #include "mixin/nofinalize.H"
 #include "mixin/lineartransport.H"
+#include "mixin/quad_functions.H"
 #include "mixin/spintransport.H"
 
 #include <AMReX_Extension.H>
@@ -25,6 +27,7 @@
 #include <AMReX_REAL.H>
 #include <AMReX_SIMD.H>
 
+#include <array>
 #include <cmath>
 
 namespace impactx::elements
@@ -37,6 +40,11 @@ namespace impactx::elements
       public mixin::PipeAperture,
       public mixin::SpinTransport,
       public mixin::NoFinalize,
+#ifdef ImpactX_ADJOINT
+      // a light kernel: on GPU, summing the parameter gradients in the fused
+      // backward kernel is faster than a separate reduction
+      public mixin::Adjoint<QuadGPU, mixin::AdjointReduction::fused>,
+#endif
       public amrex::simd::Vectorized<amrex::simd::native_simd_size_particlereal>
     {
         static constexpr auto type = "Quad";
@@ -112,73 +120,34 @@ namespace impactx::elements
             amrex::ParticleReal const G = refpart.gyromagnetic_anomaly;
             m_gyro_const = 1_prt + G * refpart.gamma();
 
-            // Resolve the focusing/defocusing/drift branch here, once per
-            // element, so the per-particle operator() and spin push are
-            // branch-free. omega = sqrt(|k|) is independent of the tracked
-            // particle, so all trigonometric quantities can be cached.
+            // The strength is independent of the tracked particle, so the transfer
+            // map is cached here. The x and y planes have the strengths m_k and -m_k
+            // (K > 0 focusing, K < 0 defocusing, K = 0 drift); C and S are the focusing
+            // functions of z = K * slice_ds^2 of each plane (see quad_functions).
             // The transverse 6x6 transfer-map blocks are:
             //   xout = m_R11*x + m_R12*px ;  pxout = m_R21*x + m_R22*px
             //   yout = m_R33*y + m_R34*py ;  pyout = m_R43*y + m_R44*py
             // and the spin generator is:
             //   lambdax = m_spin_py*py + m_spin_y*y
             //   lambday = m_spin_px*px + m_spin_x*x
-            amrex::ParticleReal const omega = std::sqrt(std::abs(m_k));
-            amrex::ParticleReal const sin_omega_ds = std::sin(omega * m_slice_ds);
-            amrex::ParticleReal const cos_omega_ds = std::cos(omega * m_slice_ds);
-            amrex::ParticleReal const sinh_omega_ds = std::sinh(omega * m_slice_ds);
-            amrex::ParticleReal const cosh_omega_ds = std::cosh(omega * m_slice_ds);
+            amrex::ParticleReal const zx = m_k * powi<2>(m_slice_ds);
+            amrex::ParticleReal const zy = -m_k * powi<2>(m_slice_ds);
+            auto const fx = quad_functions(zx);
+            auto const fy = quad_functions(zy);
 
-            if (m_k > 0.0_prt)
-            {
-                // horizontally focusing quad (x focusing, y defocusing)
-                m_R11 = cos_omega_ds;
-                m_R12 = sin_omega_ds / omega;
-                m_R21 = -omega * sin_omega_ds;
-                m_R22 = cos_omega_ds;
-                m_R33 = cosh_omega_ds;
-                m_R34 = sinh_omega_ds / omega;
-                m_R43 = omega * sinh_omega_ds;
-                m_R44 = cosh_omega_ds;
+            m_R11 = fx.C;
+            m_R12 = m_slice_ds * fx.S;
+            m_R21 = -m_k * m_slice_ds * fx.S;
+            m_R22 = fx.C;
+            m_R33 = fy.C;
+            m_R34 = m_slice_ds * fy.S;
+            m_R43 = m_k * m_slice_ds * fy.S;
+            m_R44 = fy.C;
 
-                m_spin_py = -m_gyro_const * (cosh_omega_ds - 1_prt);
-                m_spin_y  = -m_gyro_const * omega * sinh_omega_ds;
-                m_spin_px = -m_gyro_const * (1_prt - cos_omega_ds);
-                m_spin_x  = -m_gyro_const * omega * sin_omega_ds;
-            }
-            else if (m_k < 0.0_prt)
-            {
-                // horizontally defocusing quad (x defocusing, y focusing)
-                m_R11 = cosh_omega_ds;
-                m_R12 = sinh_omega_ds / omega;
-                m_R21 = omega * sinh_omega_ds;
-                m_R22 = cosh_omega_ds;
-                m_R33 = cos_omega_ds;
-                m_R34 = sin_omega_ds / omega;
-                m_R43 = -omega * sin_omega_ds;
-                m_R44 = cos_omega_ds;
-
-                m_spin_py = m_gyro_const * (1_prt - cos_omega_ds);
-                m_spin_y  = m_gyro_const * omega * sin_omega_ds;
-                m_spin_px = m_gyro_const * (cosh_omega_ds - 1_prt);
-                m_spin_x  = m_gyro_const * omega * sinh_omega_ds;
-            }
-            else
-            {
-                // zero strength = drift
-                m_R11 = 1.0_prt;
-                m_R12 = m_slice_ds;
-                m_R21 = 0.0_prt;
-                m_R22 = 1.0_prt;
-                m_R33 = 1.0_prt;
-                m_R34 = m_slice_ds;
-                m_R43 = 0.0_prt;
-                m_R44 = 1.0_prt;
-
-                m_spin_py = 0.0_prt;
-                m_spin_y  = 0.0_prt;
-                m_spin_px = 0.0_prt;
-                m_spin_x  = 0.0_prt;
-            }
+            m_spin_py = m_gyro_const * (1_prt - fy.C);
+            m_spin_y  = -m_gyro_const * m_k * m_slice_ds * fy.S;
+            m_spin_px = -m_gyro_const * (1_prt - fx.C);
+            m_spin_x  = -m_gyro_const * m_k * m_slice_ds * fx.S;
         }
 
         /** This is a quad functor, so that a variable of this type can be used like a quad function.
@@ -280,37 +249,24 @@ namespace impactx::elements
             amrex::ParticleReal const pt_ref = refpart.pt;
             amrex::ParticleReal const betgam2 = powi<2>(pt_ref) - 1.0_prt;
 
-            // compute phase advance per unit length in s (in rad/m)
-            amrex::ParticleReal const omega = std::sqrt(std::abs(m_k));
+            // focusing functions of the x and y planes (strengths m_k and -m_k)
+            amrex::ParticleReal const zx = m_k * powi<2>(slice_ds);
+            amrex::ParticleReal const zy = -m_k * powi<2>(slice_ds);
+            auto const fx = quad_functions(zx);
+            auto const fy = quad_functions(zy);
 
             // initialize linear map matrix elements
             Map6x6 R = Map6x6::Identity();
 
-            if (m_k > 0.0) {
-                R(1,1) = std::cos(omega*slice_ds);
-                R(1,2) = std::sin(omega*slice_ds)/omega;
-                R(2,1) = -omega*std::sin(omega*slice_ds);
-                R(2,2) = std::cos(omega*slice_ds);
-                R(3,3) = std::cosh(omega*slice_ds);
-                R(3,4) = std::sinh(omega*slice_ds)/omega;
-                R(4,3) = omega*std::sinh(omega*slice_ds);
-                R(4,4) = std::cosh(omega*slice_ds);
-                R(5,6) = slice_ds/betgam2;
-            } else if (m_k < 0.0) {
-                R(1,1) = std::cosh(omega*slice_ds);
-                R(1,2) = std::sinh(omega*slice_ds)/omega;
-                R(2,1) = omega*std::sinh(omega*slice_ds);
-                R(2,2) = std::cosh(omega*slice_ds);
-                R(3,3) = std::cos(omega*slice_ds);
-                R(3,4) = std::sin(omega*slice_ds)/omega;
-                R(4,3) = -omega*std::sin(omega*slice_ds);
-                R(4,4) = std::cos(omega*slice_ds);
-                R(5,6) = slice_ds/betgam2;
-            } else {
-                R(1,2) = slice_ds;
-                R(3,4) = slice_ds;
-                R(5,6) = slice_ds / betgam2;
-            }
+            R(1,1) = fx.C;
+            R(1,2) = slice_ds * fx.S;
+            R(2,1) = -m_k * slice_ds * fx.S;
+            R(2,2) = fx.C;
+            R(3,3) = fy.C;
+            R(3,4) = slice_ds * fy.S;
+            R(4,3) = m_k * slice_ds * fy.S;
+            R(4,4) = fy.C;
+            R(5,6) = slice_ds / betgam2;
 
             // apply the transverse rotation (roll) alignment error
             return rotate_aligned_map(R);
@@ -348,9 +304,7 @@ namespace impactx::elements
         {
             using namespace amrex::literals; // for _rt and _prt
 
-            // the axis-angle vector
-            // The focusing/defocusing/drift selection is fully resolved in
-            // compute_constants(), see the m_spin_* coefficients there.
+            // the axis-angle vector, see the m_spin_* coefficients in compute_constants()
             T_Real const lambdax = m_spin_py * py + m_spin_y * y;
             T_Real const lambday = m_spin_px * px + m_spin_x * x;
             T_Real const lambdaz = 0_prt;
@@ -367,6 +321,12 @@ namespace impactx::elements
 
         amrex::ParticleReal m_k; //! quadrupole strength in 1/m
 
+#ifdef ImpactX_ADJOINT
+        /** Differentiable float parameters, in grad_* order (autograd glue). */
+        static constexpr std::array<char const *, 2> adjoint_param_names = {"ds", "k"};
+        IMPACTX_DECLARE_ADJOINT_MEMBERS(QuadGPU)
+#endif // ImpactX_ADJOINT
+
     private:
         // constants that are independent of the individually tracked particle,
         // see: compute_constants() to refresh
@@ -377,7 +337,7 @@ namespace impactx::elements
         // pre-resolved 6x6 transfer-map elements (transverse blocks), see compute_constants()
         amrex::ParticleReal m_R11, m_R12, m_R21, m_R22; //! x--px block
         amrex::ParticleReal m_R33, m_R34, m_R43, m_R44; //! y--py block
-        // branch-free spin generator coefficients, see compute_constants()
+        // spin generator coefficients, see compute_constants()
         amrex::ParticleReal m_spin_px;        //! lambday += m_spin_px*px
         amrex::ParticleReal m_spin_x;         //! lambday += m_spin_x*x
         amrex::ParticleReal m_spin_py;        //! lambdax += m_spin_py*py
@@ -389,6 +349,9 @@ namespace impactx::elements
     using Quad = Element<QuadGPU>;
 
 } // namespace impactx
+
+// auto-generated per-element VJP definitions (guarded by ImpactX_ADJOINT inside)
+#include "Quad_adjoint.H"
 
 IMPACTX_PUSH_EXTERN_TEMPLATE(impactx::elements::QuadGPU)
 

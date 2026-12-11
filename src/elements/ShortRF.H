@@ -12,6 +12,7 @@
 
 #include "particles/ImpactXParticleContainer.H"
 #include "mixin/gpuelement.H"
+#include "mixin/adjoint.H"
 #include "mixin/alignment.H"
 #include "mixin/beamoptic.H"
 #include "mixin/thin.H"
@@ -25,6 +26,7 @@
 #include <AMReX_REAL.H>
 #include <AMReX_SIMD.H>
 
+#include <array>
 #include <cmath>
 
 namespace impactx::elements
@@ -37,6 +39,11 @@ namespace impactx::elements
       public mixin::PipeAperture,
       public mixin::SpinTransport,
       public mixin::NoFinalize,
+#ifdef ImpactX_ADJOINT
+      // a light kernel, lighter than Drift's and Quad's: for these, summing the
+      // parameter gradients in the fused backward kernel is faster on GPU
+      public mixin::Adjoint<ShortRFGPU, mixin::AdjointReduction::fused>,
+#endif
       public amrex::simd::Vectorized<amrex::simd::native_simd_size_particlereal>
     {
         static constexpr auto type = "ShortRF";
@@ -373,6 +380,19 @@ namespace impactx::elements
         amrex::ParticleReal m_freq; //! RF frequency in Hz.
         amrex::ParticleReal m_phase; //! reference RF phase in degrees.
 
+#ifdef ImpactX_ADJOINT
+        /** Differentiable float parameters, in grad_* order (autograd glue).
+         *
+         * V and phase also change the energy of the reference particle, and with it
+         * the maps of all elements after this one: their gradients include the
+         * cotangent of the reference energy, which the backward pass carries from these
+         * elements (reference_energy_adjoint).
+         */
+        static constexpr std::array<char const *, 3> adjoint_param_names =
+            {"freq", "V", "phase"};
+        IMPACTX_DECLARE_ADJOINT_MEMBERS(ShortRFGPU)
+#endif // ImpactX_ADJOINT
+
       private:
         // constants that are independent of the individually tracked particle,
         // see: compute_constants() to refresh
@@ -383,6 +403,9 @@ namespace impactx::elements
     using ShortRF = Element<ShortRFGPU>;
 
 } // namespace impactx
+
+// auto-generated per-element VJP definitions (guarded by ImpactX_ADJOINT inside)
+#include "ShortRF_adjoint.H"
 
 IMPACTX_PUSH_EXTERN_TEMPLATE(impactx::elements::ShortRFGPU)
 

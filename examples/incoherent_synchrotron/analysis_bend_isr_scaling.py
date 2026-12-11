@@ -7,9 +7,9 @@
 
 import glob
 import re
-import openpmd_api as io
 
 import numpy as np
+import openpmd_api as io
 import pandas as pd
 
 
@@ -35,6 +35,7 @@ def read_time_series(file_pattern):
         axis=0,
         ignore_index=True,
     )  # .set_index('id')
+
 
 # check precision
 series = io.Series("diags/openPMD/monitor.h5", io.Access.read_only)

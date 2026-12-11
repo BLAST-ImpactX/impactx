@@ -57,9 +57,31 @@ def _assert_ulp_close(actual, expected, max_ulp=4, scale=0.0):
 
 
 def _make_sim(
-    lattice, *, npart=8, kin_energy_MeV=2.0e3, species="positron", distr=None
+    lattice,
+    *,
+    npart=8,
+    kin_energy_MeV=2.0e3,
+    species="positron",
+    lambdas=None,
+    seed=0,
 ):
-    """A small, diagnostics-free simulation with a Waterbag beam and given lattice."""
+    """A small, diagnostics-free simulation with a Waterbag beam and given lattice.
+
+    The beam is the same for any number of OpenMP threads: add_particles samples a
+    share of the particles per thread, with a random generator per thread, so its
+    beam depends on the number of threads, which can also change between the
+    simulations of one process. _waterbag_state samples it instead. The particles are
+    still split into one tile per thread, so tests that compare two runs, e.g. with a
+    finite difference or bitwise, run both in one simulation: sums over particles,
+    and in SIMD builds the particles that a SIMD remainder loop pushes, depend on the
+    tiles.
+
+    @param lambdas the sizes and correlations of the Waterbag (default: _BEAM_LAMBDAS)
+    @param seed the seed of the beam on MPI rank 0 (the others add to it)
+    """
+    from impactx import autograd as ixad
+
+    lambdas = _BEAM_LAMBDAS if lambdas is None else lambdas
     sim = ImpactX()
     sim.verbose = 0
     sim.space_charge = False
@@ -70,11 +92,42 @@ def _make_sim(
     ref = sim.beam.ref
     ref.set_species(species).set_kin_energy_MeV(kin_energy_MeV)
 
-    if distr is None:
-        distr = distribution.Waterbag(**_BEAM_LAMBDAS)
-    sim.add_particles(1.0e-12, distr, npart)
+    sim.add_particles(1.0e-12, distribution.Waterbag(**lambdas), npart)
     sim.lattice.extend(lattice)
+    like = ixad.beam_state(sim)[0]
+    ixad.set_beam_state(sim, *_waterbag_state(len(like), lambdas, seed, like))
     return sim
+
+
+def _waterbag_state(n, lambdas, seed, like):
+    """n particles of a Waterbag distribution, sampled as ImpactX's Waterbag does:
+    uniform in the six-dimensional ball of radius sqrt(8), then transformed to the beam
+    ellipse of the sizes and correlations in lambdas. From a generator seeded per MPI
+    rank, as tensors of the dtype and device of like."""
+    import amrex.space3d as amr
+
+    rank = amr.ParallelDescriptor.MyProc()
+    generator = torch.Generator().manual_seed(seed + 7919 * rank)
+    g = torch.randn(n, 6, generator=generator, dtype=torch.float64)
+    g = g / g.norm(dim=1, keepdim=True)
+    u = math.sqrt(8.0) * torch.rand(n, generator=generator, dtype=torch.float64) ** (
+        1.0 / 6.0
+    )
+    x, y, t, px, py, pt = (g * u[:, None]).T
+    state = []
+    for q, p, (size_q, size_p, mu) in (
+        (x, px, ("lambdaX", "lambdaPx", "muxpx")),
+        (y, py, ("lambdaY", "lambdaPy", "muypy")),
+        (t, pt, ("lambdaT", "lambdaPt", "mutpt")),
+    ):
+        root = math.sqrt(1.0 - lambdas.get(mu, 0.0) ** 2)
+        state.append(lambdas[size_q] * q / root)
+        state.append(lambdas[size_p] * (-lambdas.get(mu, 0.0) * q / root + p))
+    x, px, y, py, t, pt = state
+    return tuple(
+        c.contiguous().to(dtype=like.dtype, device=like.device)
+        for c in (x, y, t, px, py, pt)
+    )
 
 
 # the beam of _make_sim: a Waterbag with these sizes per coordinate
@@ -153,17 +206,9 @@ def test_drift_family_gradcheck(factory):
 
 
 def test_drift_param_grad_finite_difference():
-    """Cross-check dL/d(ds) from the adjoint against a central finite difference."""
+    """Cross-check dL/d(ds) from the adjoint against a central finite difference, in
+    one simulation (see _make_sim)."""
     from impactx import autograd as ixad
-
-    def loss_for(ds_value):
-        sim = _make_sim([elements.Drift(ds=ds_value, nslice=1, name="d1")])
-        try:
-            x, y, t, px, py, pt = ixad.beam_state(sim)
-            out = ixad.track(sim, x, y, t, px, py, pt)
-            return float(_normalized_loss(out))
-        finally:
-            sim.finalize()
 
     ds0 = 0.5
     sim = _make_sim([elements.Drift(ds=ds0, nslice=1, name="d1")])
@@ -174,11 +219,18 @@ def test_drift_param_grad_finite_difference():
         loss = _normalized_loss(out)
         loss.backward()
         grad_adjoint = float(ds.grad)
+
+        def loss_for(ds_value):
+            ds = torch.tensor(ds_value, dtype=torch.float64)
+            with torch.no_grad():
+                out = ixad.track(sim, x, y, t, px, py, pt, params={(0, "ds"): ds})
+            return float(_normalized_loss(out))
+
+        eps = 1e-6
+        grad_fd = (loss_for(ds0 + eps) - loss_for(ds0 - eps)) / (2 * eps)
     finally:
         sim.finalize()
 
-    eps = 1e-6
-    grad_fd = (loss_for(ds0 + eps) - loss_for(ds0 - eps)) / (2 * eps)
     assert np.isclose(grad_adjoint, grad_fd, rtol=1e-4, atol=1e-8), (
         f"adjoint dL/dds={grad_adjoint} vs finite-diff={grad_fd}"
     )
@@ -708,7 +760,7 @@ def test_reference_energy_cotangent():
     """The backward pass with and without the cotangent of the reference energy.
 
     It changes only the gradients of the parameters that change the reference energy
-    (V and phase of the ShortRF), here by about 1 %: the state cotangents and the
+    (V and phase of the ShortRF), here by 0.6 % and 2 %: the state cotangents and the
     other gradients stay those of the backward pass without it. Without a request, the
     backward pass carries it from the elements of param_elements that change the
     reference energy."""
@@ -923,7 +975,7 @@ def test_iota_period_gradients():
         npart=16,
         species="proton",
         kin_energy_MeV=2.5,
-        distr=distribution.Waterbag(**_IOTA_LAMBDAS),
+        lambdas=_IOTA_LAMBDAS,
     )
     try:
         position = {e.name: i for i, e in reversed(list(enumerate(lattice)))}
@@ -1131,13 +1183,16 @@ def test_misaligned_element_rejected(misalignment):
 
 def test_negative_element_positions():
     """A parameter passed at a negative lattice position, counted from the end, gets
-    the gradient of the same parameter passed at its position from the start."""
+    the gradient of the same parameter passed at its position from the start (bitwise,
+    in one simulation, see _make_sim)."""
     from impactx import autograd as ixad
 
-    def gradients(position):
-        sim = _make_sim(_drift_chrquad())
-        try:
-            state = ixad.beam_state(sim, requires_grad=True)
+    sim = _make_sim(_drift_chrquad())
+    try:
+        state0 = ixad.beam_state(sim)
+
+        def gradients(position):
+            state = [s.clone().requires_grad_(True) for s in state0]
             k = ixad.lattice_param(sim, position, "k")
             ds = ixad.lattice_param(sim, position - 1, "ds")
             out = ixad.track(
@@ -1145,10 +1200,12 @@ def test_negative_element_positions():
             )
             _normalized_loss(out).backward()
             return [_np(s.grad) for s in state] + [float(k.grad), float(ds.grad)]
-        finally:
-            sim.finalize()
 
-    for a, b in zip(gradients(-1), gradients(1)):
+        from_end, from_start = gradients(-1), gradients(1)
+    finally:
+        sim.finalize()
+
+    for a, b in zip(from_end, from_start):
         np.testing.assert_array_equal(a, b)
 
 
@@ -1287,13 +1344,16 @@ def test_missing_cotangents_raise():
 
 def test_requested_params_only():
     """The gradients of a quadrupole's k and of the state do not depend on which other
-    parameters are passed (the others' gradients are not computed)."""
+    parameters are passed (the others' gradients are not computed); in one simulation
+    (see _make_sim)."""
     from impactx import autograd as ixad
 
-    def gradients(all_params):
-        sim = _make_sim(_mixed_lattice())
-        try:
-            state = ixad.beam_state(sim, requires_grad=True)
+    sim = _make_sim(_mixed_lattice())
+    try:
+        state0 = ixad.beam_state(sim)
+
+        def gradients(all_params):
+            state = [s.clone().requires_grad_(True) for s in state0]
             k = ixad.lattice_param(sim, 0, "k")
             params = {(0, "k"): k}
             if all_params:
@@ -1307,10 +1367,11 @@ def test_requested_params_only():
             out = ixad.track(sim, *state, params=params)
             torch.stack([(o**2).sum() for o in out]).sum().backward()
             return [k.grad.clone()] + [s.grad.clone() for s in state]
-        finally:
-            sim.finalize()
 
-    only_k, everything = gradients(False), gradients(True)
+        only_k, everything = gradients(False), gradients(True)
+    finally:
+        sim.finalize()
+
     tol = 1e-12 if only_k[1].dtype == torch.float64 else 1e-5
     for a, b in zip(only_k, everything):
         torch.testing.assert_close(a, b, rtol=tol, atol=tol * b.abs().max().item())
@@ -1418,28 +1479,39 @@ def test_hooks_rejected():
 def test_particle_loss_rejected():
     """The backward pass cannot recover particles lost in the forward pass: an
     aperture that loses particles raises, one that loses none leaves the gradients
-    unchanged."""
+    unchanged (bitwise, in one simulation, see _make_sim)."""
     from impactx import autograd as ixad
 
-    def gradients(aperture):
-        sim = _make_sim(
-            [
-                elements.Drift(
-                    ds=0.5, nslice=1, name="d", aperture_x=aperture, aperture_y=aperture
-                )
-            ]
-        )
-        try:
-            state = ixad.beam_state(sim, requires_grad=True)
-            out = ixad.track(sim, *state)
-            torch.stack([(o**2).sum() for o in out]).sum().backward()
-            return [s.grad.clone() for s in state]
-        finally:
-            sim.finalize()
+    def lattice(aperture):
+        return [
+            elements.Drift(
+                ds=0.5, nslice=1, name="d", aperture_x=aperture, aperture_y=aperture
+            )
+        ]
 
-    with pytest.raises(RuntimeError, match="particles were lost"):
-        gradients(1.0e-5)  # far inside the beam (lambdaX = 2e-4 m)
-    for a, b in zip(gradients(1.0), gradients(0.0)):  # 0: no aperture
+    def gradients(sim, state0):
+        state = [s.clone().requires_grad_(True) for s in state0]
+        out = ixad.track(sim, *state)
+        torch.stack([(o**2).sum() for o in out]).sum().backward()
+        return [s.grad.clone() for s in state]
+
+    sim = _make_sim(lattice(1.0e-5))  # far inside the beam (lambdaX = 2e-4 m)
+    try:
+        with pytest.raises(RuntimeError, match="particles were lost"):
+            gradients(sim, ixad.beam_state(sim))
+    finally:
+        sim.finalize()
+
+    sim = _make_sim(lattice(1.0))
+    try:
+        state0 = ixad.beam_state(sim)
+        wide = gradients(sim, state0)
+        sim.lattice[0].aperture_x = 0.0  # 0: no aperture
+        sim.lattice[0].aperture_y = 0.0
+        without = gradients(sim, state0)
+    finally:
+        sim.finalize()
+    for a, b in zip(wide, without):
         assert torch.equal(a, b)
 
 
@@ -1714,7 +1786,8 @@ def test_backward_independent_of_earlier_backward():
 
 
 def test_shared_element_param_grad_finite_difference():
-    """An element at several lattice positions is one parameter: its gradient sums them."""
+    """An element at several lattice positions is one parameter: its gradient sums them.
+    The finite difference is in the same simulation (see _make_sim)."""
     from impactx import autograd as ixad
 
     def lattice(k_value):
@@ -1723,14 +1796,6 @@ def test_shared_element_param_grad_finite_difference():
 
     def loss_of(out):
         return _normalized_loss(out)
-
-    def loss_for(k_value):
-        sim = _make_sim(lattice(k_value))
-        try:
-            state = ixad.beam_state(sim)
-            return float(loss_of(ixad.track(sim, *state)))
-        finally:
-            sim.finalize()
 
     k0 = 1.3
     sim = _make_sim(lattice(k0))
@@ -1747,11 +1812,17 @@ def test_shared_element_param_grad_finite_difference():
         k2 = ixad.lattice_param(sim, 2, "k", requires_grad=True)
         with pytest.raises(ValueError, match="same element"):
             ixad.track(sim, *state, params={(0, "k"): k, (2, "k"): k2})
+
+        def loss_for(k_value):
+            k = torch.tensor(k_value, dtype=torch.float64)
+            with torch.no_grad():
+                return float(loss_of(ixad.track(sim, *state, params={(0, "k"): k})))
+
+        eps = 1e-6
+        grad_fd = (loss_for(k0 + eps) - loss_for(k0 - eps)) / (2 * eps)
     finally:
         sim.finalize()
 
-    eps = 1e-6
-    grad_fd = (loss_for(k0 + eps) - loss_for(k0 - eps)) / (2 * eps)
     assert np.isclose(grad_adjoint, grad_fd, rtol=1e-5, atol=1e-10), (
         f"adjoint dL/dk={grad_adjoint} vs finite-diff={grad_fd}"
     )
@@ -1846,28 +1917,33 @@ def test_collective_effect_raises(effect):
 
 
 def test_identity_elements_pass_through():
-    """Empty elements and markers need no VJP: gradients match the lattice without them."""
+    """Empty elements and markers need no VJP: gradients match the lattice without them
+    (bitwise, in one simulation, see _make_sim)."""
     from impactx import autograd as ixad
 
-    def grads(lattice):
-        sim = _make_sim(lattice)
-        try:
-            state = ixad.beam_state(sim, requires_grad=True)
+    sim = _make_sim([elements.Drift(ds=0.5, nslice=2, name="d")])
+    try:
+        state0 = ixad.beam_state(sim)
+
+        def grads(lattice):
+            sim.lattice.clear()
+            sim.lattice.extend(lattice)
+            state = [s.clone().requires_grad_(True) for s in state0]
             out = ixad.track(sim, *state)
             torch.stack([(o**2).sum() for o in out]).sum().backward()
             return [_np(s.grad).copy() for s in state]
-        finally:
-            sim.finalize()
 
-    plain = grads([elements.Drift(ds=0.5, nslice=2, name="d")])
-    marked = grads(
-        [
-            elements.Marker(name="m0"),
-            elements.Empty(),
-            elements.Drift(ds=0.5, nslice=2, name="d"),
-            elements.Marker(name="m1"),
-        ]
-    )
+        plain = grads([elements.Drift(ds=0.5, nslice=2, name="d")])
+        marked = grads(
+            [
+                elements.Marker(name="m0"),
+                elements.Empty(),
+                elements.Drift(ds=0.5, nslice=2, name="d"),
+                elements.Marker(name="m1"),
+            ]
+        )
+    finally:
+        sim.finalize()
     for a, b in zip(plain, marked):
         np.testing.assert_array_equal(a, b)
 
@@ -2038,29 +2114,33 @@ _EXACT_SLICE_CASES = (
 def test_many_slices_gradients(case):
     """With hundreds of slices, the gradients are those of one slice: the slices of
     these elements compose exactly to the element map. The per-slice constants of the
-    VJPs hold up to the fourth power of the number of slices."""
+    VJPs hold up to the fourth power of the number of slices. Both in one simulation
+    (see _make_sim)."""
     from impactx import autograd as ixad
 
     factory, names = _MANY_PARTICLE_CASES[case]
 
-    def gradients(nslice):
-        element = factory()
-        element.nslice = nslice
-        sim = _make_sim([element])
-        try:
-            state = ixad.beam_state(sim, requires_grad=True)
+    sim = _make_sim([factory()])
+    try:
+        state0 = ixad.beam_state(sim)
+
+        def gradients(nslice):
+            sim.lattice[0].nslice = nslice
+            state = [s.clone().requires_grad_(True) for s in state0]
             params = {(0, n): ixad.lattice_param(sim, 0, n) for n in names}
             out = ixad.track(sim, *state, params=params)
             _normalized_loss(out).backward()
             return [_np(s.grad) for s in state] + [
                 float(p.grad) for p in params.values()
             ]
-        finally:
-            sim.finalize()
+
+        many_slices, one_slice = gradients(256), gradients(1)
+    finally:
+        sim.finalize()
 
     # the rounding errors of 256 slices, with a margin
     eps = float(torch.finfo(ixad._particle_dtype()).eps)
-    for many, one in zip(gradients(256), gradients(1)):
+    for many, one in zip(many_slices, one_slice):
         np.testing.assert_allclose(
             many, one, rtol=4096 * eps, atol=4096 * eps * np.max(np.abs(one))
         )

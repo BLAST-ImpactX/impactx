@@ -16,7 +16,7 @@ import math
 import numpy as np
 import pytest
 
-from impactx import ImpactX, distribution, elements, impactx_pybind
+from impactx import Config, ImpactX, distribution, elements, impactx_pybind
 
 # skip the whole module unless built with ImpactX_ADJOINT and torch is importable
 torch = pytest.importorskip("torch")
@@ -26,13 +26,18 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+# the precision of the particles, and so of the tracking and its gradients
+_DOUBLE = Config.precision_particles == "DOUBLE"
+
+
 def _np(tensor):
     """A host NumPy copy of a tensor on any device (CPU, or GPU in a GPU build)."""
     return tensor.detach().cpu().numpy()
 
 
 def _assert_ulp_close(actual, expected, max_ulp=4, scale=0.0):
-    """Assert agreement within a few units in the last place (ULP), per component.
+    """Assert agreement within a few units in the last place (ULP) of the particle
+    precision, per component.
 
     The backward pass recovers the primal with the same element code as plain
     back-tracking, but that code is inlined into a different kernel (the fused
@@ -44,12 +49,19 @@ def _assert_ulp_close(actual, expected, max_ulp=4, scale=0.0):
     scale: compare in ULP of at least this magnitude, for a push that computes a
     value as the difference of larger terms: a different rounding of these terms is
     many ULP of a value near zero.
+
+    In single precision, with fast-math, both are equally far from the exact beam (up to
+    about 80 ULP of its largest value in ExactQuad), but not the same way: there, the
+    check allows 64 ULP of the largest value.
     """
     a = np.asarray(_np(actual) if torch.is_tensor(actual) else actual, dtype=float)
     b = np.asarray(
         _np(expected) if torch.is_tensor(expected) else expected, dtype=float
     )
-    ulp = np.spacing(np.maximum(np.maximum(np.abs(a), np.abs(b)), scale))
+    if not _DOUBLE:
+        max_ulp, scale = 64, max(scale, np.abs(b).max())
+    magnitude = np.maximum(np.maximum(np.abs(a), np.abs(b)), scale)
+    ulp = np.spacing(magnitude.astype(np.float64 if _DOUBLE else np.float32))
     diff = np.abs(a - b)
     assert np.all(diff <= max_ulp * ulp), (
         f"max deviation {np.max(diff / ulp)} ULP exceeds {max_ulp} ULP"
@@ -149,7 +161,40 @@ def _normalized_loss(out, scales=_BEAM_SCALES):
     """sum of the squared coordinates, each in units of its beam size: a loss whose
     gradients are of order one or larger, so that gradcheck's absolute tolerance does
     not hide small parameter gradients."""
-    return torch.stack([((o / s) ** 2).sum() for o, s in zip(out, scales)]).sum()
+    return torch.stack(
+        [((o.double() / s) ** 2).sum() for o, s in zip(out, scales)]
+    ).sum()
+
+
+def _gradcheck(f, inputs, *, single_eps=1e-2, single_atol=1e-2):
+    """torch.autograd.gradcheck of a loss f w.r.t. all inputs, in both precisions.
+
+    The error of a finite difference is the rounding error of the tracking, divided by
+    the step: single precision needs larger steps than double precision. There, the
+    check steps in units of the size of each input, its largest absolute value (or 1):
+    it varies float64 variables u around 0, with input = x + size * u.
+
+    @param single_eps,single_atol step and absolute tolerance in single precision, both
+                   for the variables u
+    """
+    if _DOUBLE:
+        return torch.autograd.gradcheck(f, inputs, eps=1e-6, atol=1e-6, rtol=1e-3)
+
+    x = [i.detach().double() for i in inputs]
+    sizes = [float(x_i.abs().max()) or 1.0 for x_i in x]
+
+    def scaled(*u):
+        return f(
+            *(
+                (x_i + size * u_i).to(dtype=i.dtype)
+                for x_i, size, u_i, i in zip(x, sizes, u, inputs)
+            )
+        )
+
+    u = [torch.zeros_like(x_i, requires_grad=True) for x_i in x]
+    return torch.autograd.gradcheck(
+        scaled, u, eps=single_eps, atol=single_atol, rtol=1e-2
+    )
 
 
 def test_drift_gradcheck():
@@ -166,9 +211,7 @@ def test_drift_gradcheck():
             # a simple scalar loss that depends on all outputs and on ds
             return _normalized_loss(out)
 
-        assert torch.autograd.gradcheck(
-            f, (x, y, t, px, py, pt, ds), eps=1e-6, atol=1e-6, rtol=1e-3
-        )
+        assert _gradcheck(f, (x, y, t, px, py, pt, ds))
     finally:
         sim.finalize()
 
@@ -198,9 +241,13 @@ def test_drift_family_gradcheck(factory):
             out = ixad.track(sim, x, y, t, px, py, pt, params={(0, "ds"): ds})
             return _normalized_loss(out)
 
-        assert torch.autograd.gradcheck(
-            f, (x, y, t, px, py, pt, ds), eps=1e-6, atol=1e-6, rtol=1e-3
-        )
+        # FIXME: in single precision, the arrival time of ChrDrift is off by up to 2 %
+        # of its change, which needs a larger step for pt and a larger tolerance
+        # https://github.com/BLAST-ImpactX/impactx/issues/1482
+        single = {}
+        if isinstance(sim.lattice[0], elements.ChrDrift):
+            single = dict(single_eps=0.3, single_atol=3e-2)
+        assert _gradcheck(f, (x, y, t, px, py, pt, ds), **single)
     finally:
         sim.finalize()
 
@@ -226,12 +273,13 @@ def test_drift_param_grad_finite_difference():
                 out = ixad.track(sim, x, y, t, px, py, pt, params={(0, "ds"): ds})
             return float(_normalized_loss(out))
 
-        eps = 1e-6
+        eps = 1e-6 if _DOUBLE else 1e-2
         grad_fd = (loss_for(ds0 + eps) - loss_for(ds0 - eps)) / (2 * eps)
     finally:
         sim.finalize()
 
-    assert np.isclose(grad_adjoint, grad_fd, rtol=1e-4, atol=1e-8), (
+    rtol = 1e-4 if _DOUBLE else 1e-2
+    assert np.isclose(grad_adjoint, grad_fd, rtol=rtol, atol=1e-8), (
         f"adjoint dL/dds={grad_adjoint} vs finite-diff={grad_fd}"
     )
 
@@ -268,9 +316,7 @@ def test_drift_nslice_gradcheck():
             out = ixad.track(sim, x, y, t, px, py, pt, params={(0, "ds"): ds})
             return _normalized_loss(out)
 
-        assert torch.autograd.gradcheck(
-            f, (x, y, t, px, py, pt, ds), eps=1e-6, atol=1e-6, rtol=1e-3
-        )
+        assert _gradcheck(f, (x, y, t, px, py, pt, ds))
     finally:
         sim.finalize()
 
@@ -297,9 +343,7 @@ def test_sbend_gradcheck(rc):
             )
             return _normalized_loss(out)
 
-        assert torch.autograd.gradcheck(
-            f, (x, y, t, px, py, pt, ds, h), eps=1e-6, atol=1e-6, rtol=1e-3
-        )
+        assert _gradcheck(f, (x, y, t, px, py, pt, ds, h))
     finally:
         sim.finalize()
 
@@ -355,9 +399,7 @@ def test_arc_cell_gradcheck():
             out = ixad.track(sim, x, y, t, px, py, pt, params={(1, "curvature"): h})
             return _normalized_loss(out)
 
-        assert torch.autograd.gradcheck(
-            f, (x, y, t, px, py, pt, h), eps=1e-6, atol=1e-6, rtol=1e-3
-        )
+        assert _gradcheck(f, (x, y, t, px, py, pt, h))
     finally:
         sim.finalize()
 
@@ -396,9 +438,7 @@ def test_constf_gradcheck():
             )
             return _normalized_loss(out)
 
-        assert torch.autograd.gradcheck(
-            f, (x, y, t, px, py, pt, ds, kx, ky, kt), eps=1e-6, atol=1e-6, rtol=1e-3
-        )
+        assert _gradcheck(f, (x, y, t, px, py, pt, ds, kx, ky, kt))
     finally:
         sim.finalize()
 
@@ -426,9 +466,9 @@ def test_chrquad_gradcheck(k):
             )
             return _normalized_loss(out)
 
-        assert torch.autograd.gradcheck(
-            f, (x, y, t, px, py, pt, ds, kk), eps=1e-6, atol=1e-6, rtol=1e-3
-        )
+        # single precision: a larger step, for the rounding errors of the arrival time
+        # https://github.com/BLAST-ImpactX/impactx/issues/1482
+        assert _gradcheck(f, (x, y, t, px, py, pt, ds, kk), single_eps=0.1)
     finally:
         sim.finalize()
 
@@ -454,9 +494,7 @@ def test_quad_gradcheck(k):
             )
             return _normalized_loss(out)
 
-        assert torch.autograd.gradcheck(
-            f, (x, y, t, px, py, pt, ds, kk), eps=1e-6, atol=1e-6, rtol=1e-3
-        )
+        assert _gradcheck(f, (x, y, t, px, py, pt, ds, kk))
     finally:
         sim.finalize()
 
@@ -492,9 +530,7 @@ def test_exactquad_gradcheck(int_order, k, unit):
             )
             return _normalized_loss(out)
 
-        assert torch.autograd.gradcheck(
-            f, (x, y, t, px, py, pt, ds, kk), eps=1e-6, atol=1e-6, rtol=1e-3
-        )
+        assert _gradcheck(f, (x, y, t, px, py, pt, ds, kk))
     finally:
         sim.finalize()
 
@@ -538,9 +574,7 @@ def test_dipedge_gradcheck(model, psi):
             values = dict(zip([(0, n) for n in names], args[6:]))
             return _normalized_loss(ixad.track(sim, *args[:6], params=values))
 
-        assert torch.autograd.gradcheck(
-            f, (*state, *params), eps=1e-6, atol=1e-6, rtol=1e-3
-        )
+        assert _gradcheck(f, (*state, *params))
     finally:
         sim.finalize()
 
@@ -586,9 +620,7 @@ def test_nonlinear_lens_gradcheck():
             )
             return _normalized_loss(out)
 
-        assert torch.autograd.gradcheck(
-            f, (*state, knll, cnll), eps=1e-6, atol=1e-6, rtol=1e-3
-        )
+        assert _gradcheck(f, (*state, knll, cnll))
     finally:
         sim.finalize()
 
@@ -629,9 +661,7 @@ def test_shortrf_gradcheck(phase):
             out = ixad.track(sim, x, y, t, px, py, pt, params=params)
             return _normalized_loss(out)
 
-        assert torch.autograd.gradcheck(
-            f, (*state, freq_ghz, voltage, rf_phase), eps=1e-6, atol=1e-6, rtol=1e-3
-        )
+        assert _gradcheck(f, (*state, freq_ghz, voltage, rf_phase))
     finally:
         sim.finalize()
 
@@ -719,7 +749,9 @@ def test_reference_energy_gradcheck(lattice, periods):
             return _normalized_loss(out) + 10.0 * exit_energy
 
         inputs = (*state, voltage_milli, freq_ghz, rf_phase, kin_energy)
-        assert torch.autograd.gradcheck(f, inputs, eps=1e-6, atol=1e-6, rtol=1e-3)
+        # in single precision, rounding errors of the arrival time dominate the finite
+        # differences; the gradients w.r.t. the last four inputs are of order 1e4
+        assert _gradcheck(f, inputs, single_atol=1e2 if periods == 1 else 5e2)
     finally:
         sim.finalize()
 
@@ -749,9 +781,7 @@ def test_reference_energy_shared_element():
             out = ixad.track(sim, x, y, t, px, py, pt, params=params)
             return _normalized_loss(out)
 
-        assert torch.autograd.gradcheck(
-            f, (*state, voltage_milli, rf_phase), eps=1e-6, atol=1e-6, rtol=1e-3
-        )
+        assert _gradcheck(f, (*state, voltage_milli, rf_phase))
     finally:
         sim.finalize()
 
@@ -801,7 +831,11 @@ def test_reference_energy_cotangent():
             np.testing.assert_allclose(a, b, rtol=tol, atol=tol * np.abs(b).max())
         for i in positions:
             if i != 1:
-                np.testing.assert_allclose(grads_with[i], grads_without[i], rtol=tol)
+                # single precision: relative to the largest gradient of the element
+                atol = 0.0 if _DOUBLE else tol * np.abs(grads_without[i]).max()
+                np.testing.assert_allclose(
+                    grads_with[i], grads_without[i], rtol=tol, atol=atol
+                )
         np.testing.assert_allclose(grads_with[1][0], grads_without[1][0], rtol=tol)
         for slot in (1, 2):  # V, phase
             assert abs(grads_with[1][slot] - grads_without[1][slot]) > 1e-3 * abs(
@@ -1002,17 +1036,19 @@ def test_iota_period_gradients():
         _normalized_loss(ixad.track(sim, *state, params=params), scales).backward()
 
         # the backward pass recovers the initial beam
+        atol = 1e-11 if _DOUBLE else 2e-4
         for a, b, scale in zip(ixad.beam_state(sim), state0, scales):
-            assert torch.allclose(a, b, rtol=0, atol=1e-11 * scale)
+            assert torch.allclose(a, b, rtol=0, atol=atol * scale)
 
+        rtol = 1e-6 if _DOUBLE else 1e-2
         values = {k: float(p) for k, p in params.items()}
         for k in keys:
-            h = 1e-6 * abs(values[k])
+            h = (1e-6 if _DOUBLE else 1e-2) * abs(values[k])
             fd = (
                 loss_at(state0, values | {k: values[k] + h})
                 - loss_at(state0, values | {k: values[k] - h})
             ) / (2 * h)
-            assert np.isclose(float(params[k].grad), fd, rtol=1e-6, atol=0), (
+            assert np.isclose(float(params[k].grad), fd, rtol=rtol, atol=0), (
                 f"{k}: adjoint {float(params[k].grad)} vs FD {fd}"
             )
 
@@ -1021,14 +1057,14 @@ def test_iota_period_gradients():
             torch.as_tensor(rng.standard_normal(len(s)), dtype=s.dtype) * scale
             for s, scale in zip(state0, scales[:5] + (0.0,))
         ]
-        h = 1e-6
+        h = 1e-6 if _DOUBLE else 1e-2
         plus = tuple(s + h * d.to(s.device) for s, d in zip(state0, direction))
         minus = tuple(s - h * d.to(s.device) for s, d in zip(state0, direction))
         fd = (loss_at(plus, values) - loss_at(minus, values)) / (2 * h)
         adjoint = sum(
             float((s.grad * d.to(s.device)).sum()) for s, d in zip(state, direction)
         )
-        assert np.isclose(adjoint, fd, rtol=1e-6, atol=0), (
+        assert np.isclose(adjoint, fd, rtol=rtol, atol=0), (
             f"state: adjoint directional derivative {adjoint} vs FD {fd}"
         )
     finally:
@@ -1049,9 +1085,7 @@ def test_linearmap_gradcheck():
             out = ixad.track(sim, x, y, t, px, py, pt, params={(0, "ds"): ds})
             return _normalized_loss(out)
 
-        assert torch.autograd.gradcheck(
-            f, (x, y, t, px, py, pt, ds), eps=1e-6, atol=1e-6, rtol=1e-3
-        )
+        assert _gradcheck(f, (x, y, t, px, py, pt, ds))
         f(x, y, t, px, py, pt, ds).backward()
         assert float(ds.grad) == 0.0
     finally:
@@ -1080,9 +1114,7 @@ def test_linearmap_between_quads_gradcheck():
             out = ixad.track(sim, x, y, t, px, py, pt, params=params)
             return _normalized_loss(out)
 
-        assert torch.autograd.gradcheck(
-            f, (*state, k1, k2), eps=1e-6, atol=1e-6, rtol=1e-3
-        )
+        assert _gradcheck(f, (*state, k1, k2))
     finally:
         sim.finalize()
 
@@ -1232,7 +1264,7 @@ def test_elements_by_name():
         def gradients(element):
             state = [s.clone().requires_grad_(True) for s in state0]
             k = ixad.lattice_param(sim, element, "k")
-            assert float(k.detach()) == 1.3
+            assert float(k.detach()) == q1.k
             out = ixad.track(sim, *state, params={(element, "k"): k})
             _normalized_loss(out).backward()
             return [_np(s.grad) for s in state] + [float(k.grad)]
@@ -1245,14 +1277,18 @@ def test_elements_by_name():
         # a list of parameters gives the params of track
         params = ixad.lattice_param(sim, [("q1", "k"), (5, "k"), (1, "ds")])
         assert list(params) == [("q1", "k"), (5, "k"), (1, "ds")]
-        assert [float(p.detach()) for p in params.values()] == [1.3, -0.7, 0.5]
+        assert [float(p.detach()) for p in params.values()] == [
+            q1.k,
+            sim.lattice[5].k,
+            sim.lattice[1].ds,
+        ]
         assert all(p.requires_grad for p in params.values())
         _normalized_loss(ixad.track(sim, *state0, params=params)).backward()
         tol = 1e-12 if state0[0].dtype == torch.float64 else 1e-5
         np.testing.assert_allclose(float(params["q1", "k"].grad), by_name[-1], rtol=tol)
         assert ixad.lattice_param(sim, []) == {}
         k = ixad.lattice_param(sim, element="q1", element_param="k")
-        assert float(k.detach()) == 1.3
+        assert float(k.detach()) == q1.k
         with pytest.raises(TypeError, match="needs the element_param"):
             ixad.lattice_param(sim, "q1")
         for keys in (("q1", "k"), [("q1", "k", 1)], [1]):  # not a list of tuples
@@ -1344,7 +1380,7 @@ def test_linearmap_R_gradcheck_symplectic():
             out = ixad.track(sim, x, y, t, px, py, pt, params={(0, "R"): R_of(s)})
             return _normalized_loss(out)
 
-        assert torch.autograd.gradcheck(f, (*state, s0), eps=1e-6, atol=1e-6, rtol=1e-3)
+        assert _gradcheck(f, (*state, s0))
     finally:
         sim.finalize()
 
@@ -1892,12 +1928,13 @@ def test_shared_element_param_grad_finite_difference():
             with torch.no_grad():
                 return float(loss_of(ixad.track(sim, *state, params={(0, "k"): k})))
 
-        eps = 1e-6
+        eps = 1e-6 if _DOUBLE else 1e-2
         grad_fd = (loss_for(k0 + eps) - loss_for(k0 - eps)) / (2 * eps)
     finally:
         sim.finalize()
 
-    assert np.isclose(grad_adjoint, grad_fd, rtol=1e-5, atol=1e-10), (
+    rtol = 1e-5 if _DOUBLE else 1e-2
+    assert np.isclose(grad_adjoint, grad_fd, rtol=rtol, atol=1e-10), (
         f"adjoint dL/dk={grad_adjoint} vs finite-diff={grad_fd}"
     )
 
@@ -2114,7 +2151,7 @@ def test_many_particles_gradients(case):
         sim.track_reference(ref_exit)
 
         def loss_of(out):
-            return torch.stack([(o**2).sum() for o in out]).sum()
+            return torch.stack([(o.double() ** 2).sum() for o in out]).sum()
 
         def loss_at(state, values):
             params = {(0, n): torch.tensor(v, dtype=torch.float64) for n, v in values}
@@ -2145,11 +2182,12 @@ def test_many_particles_gradients(case):
         values = [(n, float(params[(0, n)])) for n in names]
         for i, name in enumerate(names):
             v0 = values[i][1]
-            h = 1e-6 * max(1.0, abs(v0))
+            h = 1e-6 * max(1.0, abs(v0)) if _DOUBLE else 1e-2 * abs(v0)
             plus = [(n, v + h if j == i else v) for j, (n, v) in enumerate(values)]
             minus = [(n, v - h if j == i else v) for j, (n, v) in enumerate(values)]
             fd = (loss_at(state0, plus) - loss_at(state0, minus)) / (2 * h)
-            assert np.isclose(float(params[(0, name)].grad), fd, rtol=1e-5, atol=0), (
+            rtol = 1e-5 if _DOUBLE else 1e-2
+            assert np.isclose(float(params[(0, name)].grad), fd, rtol=rtol, atol=0), (
                 f"{case}.{name}: adjoint {float(params[(0, name)].grad)} vs FD {fd}"
             )
 
@@ -2160,12 +2198,13 @@ def test_many_particles_gradients(case):
             * s.std()
             for s in state0
         )
-        h = 1e-4
+        h = 1e-4 if _DOUBLE else 1e-2
         plus = tuple(s + h * d for s, d in zip(state0, direction))
         minus = tuple(s - h * d for s, d in zip(state0, direction))
         fd = (loss_at(plus, values) - loss_at(minus, values)) / (2 * h)
         adjoint = sum(float((s.grad * d).sum()) for s, d in zip(state, direction))
-        assert np.isclose(adjoint, fd, rtol=1e-6, atol=0), (
+        rtol = 1e-6 if _DOUBLE else 1e-2
+        assert np.isclose(adjoint, fd, rtol=rtol, atol=0), (
             f"{case}: adjoint directional derivative {adjoint} vs FD {fd}"
         )
     finally:

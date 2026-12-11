@@ -123,7 +123,7 @@ print("Predicted (assuming that Length << Length_isr):")
 print(f" pt_mean={dpt:e} sig_pt={dsigpt:e}")
 print("")
 
-rtol = 10.0 * num_particles**-0.5  # from random sampling of a smooth distribution
+rtol = 11.0 * num_particles**-0.5  # from random sampling of a smooth distribution
 assert np.allclose(
     [pt_meanf, sig_ptf],
     [

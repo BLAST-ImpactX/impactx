@@ -231,7 +231,7 @@ namespace impactx::particles::spacecharge
 
                        // Use long_scale to adjust the length scale for the 2D Green's function
                        amrex::Real const log_coeff_factor = 2_rt * Qb / (4_rt * ablastr::constant::math::pi * ablastr::constant::SI::epsilon_0 * dr[2]);
-                       potential_interp += log_coeff_factor * std::log(long_scale); 
+                       potential_interp += log_coeff_factor * std::log(long_scale);
 
                        // push momentum
                        px += field_interp[0] * Fxy * push_consts * dr[2] / beta;

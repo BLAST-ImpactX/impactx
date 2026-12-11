@@ -72,7 +72,7 @@ namespace impactx::particles::spacecharge
             }
 
             pp_algo.queryAdd("apply_longitudinal_kick", apply_longitudinal_kick);
-            pp_algo.queryWithParser("gauss_long_scale", long_scale); 
+            pp_algo.queryWithParser("gauss_long_scale", long_scale);
             charge_distribution = Deposit1D( pc, bin_min, bin_max, num_bins);
 
             // distance between the grid points, which lie on bin_min, bin_max and in between

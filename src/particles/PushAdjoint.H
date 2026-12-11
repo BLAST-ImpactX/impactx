@@ -295,6 +295,22 @@ namespace adjoint_detail
     };
 #endif
 
+    /** Run the fused backward kernel of a tile: @c sums.eval(np, func).
+     *
+     *  Called from a branch of push_all_adjoint that is discarded for elements without
+     *  fused sums, whose placeholder has no @c eval. As a call with a functor argument,
+     *  it depends on the functor's type, so compilers do not check it there.
+     *
+     *  @param sums the fused gradient sums (@see GradSums)
+     *  @param np number of particles of the tile
+     *  @param func the backward functor of the slice
+     */
+    template <typename T_Sums, typename T_Func>
+    void eval_fused (T_Sums & sums, int np, T_Func const & func)
+    {
+        sums.eval(np, func);
+    }
+
     /** The fused pass without parameter gradients, for an element whose parameters are
      *  not differentiated: it recovers the primal and propagates the cotangents, and
      *  discards the parameter-gradient contributions, so the compiler drops their
@@ -692,7 +708,7 @@ namespace adjoint_detail
                             Pusher, elements::mixin::detail::push_simd_ps<Pusher>::value>(
                             np, adjoint_detail::StateOnly<Func>{func});
                     } else if constexpr (fused) {
-                        fused_sums->eval(np, func);
+                        adjoint_detail::eval_fused(*fused_sums, np, func);
                     } else {
                         // same scalar/SIMD choice as the element's own phase-space push,
                         // so the inverse push recovers the primal as back-tracking does

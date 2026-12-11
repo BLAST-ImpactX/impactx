@@ -12,6 +12,7 @@
 #include "initialization/Algorithms.H"
 #include "particles/wakefields/InterpolateLinear1D.H"
 #include "particles/spacecharge/Deposit1D.H"
+#include "diagnostics/ReducedBeamCharacteristics.H"
 
 #include <ablastr/particles/NodalFieldGather.H>
 
@@ -72,6 +73,16 @@ namespace impactx::particles::spacecharge
             }
 
             pp_algo.queryAdd("apply_longitudinal_kick", apply_longitudinal_kick);
+            if (apply_longitudinal_kick) {
+                // set the default value of long_scale.
+                // note: the default value below is the optimal value minimizing the L2-norm
+                // of the error in the on-axis longitudinal field Ez for a 3D Gaussian bunch
+                std::unordered_map<std::string, amrex::ParticleReal> const rbc = diagnostics::reduced_beam_characteristics(pc);
+                amrex::ParticleReal const sigt = rbc.at("sig_t");
+                amrex::ParticleReal const beta_gamma = pc.GetRefParticle().beta_gamma();
+                long_scale = 1.103_rt * beta_gamma * sigt;
+            }
+
             pp_algo.queryWithParser("gauss_long_scale", long_scale);
             if (!(long_scale > 0.0_rt)) {
                  throw std::runtime_error(

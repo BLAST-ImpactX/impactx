@@ -7,6 +7,37 @@ This guide covers the changes that need attention when moving an existing script
 build to a newer ImpactX version: changed behavior, replaced APIs, and raised
 requirements. Newest release first.
 
+26.12
+-----
+
+``finalize()`` only finalizes AMReX if ImpactX initialized it
+"""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""
+
+:py:meth:`~impactx.ImpactX.finalize` leaves AMReX initialized if the script initialized it, e.g., with ``amrex.space3d.initialize()``.
+Previously, it always finalized AMReX, also for the rest of the script.
+
+**What to check in your scripts:** look for calls to ``amrex.space3d.initialize()``.
+Often, you can remove the calls that initialize and finalize AMReX and let ImpactX manage it.
+Set AMReX options on the simulation instead, before :py:meth:`~impactx.ImpactX.init_grids`:
+
+.. code-block:: python
+
+   # before
+   amr.initialize(["amrex.omp_threads=4", "tiny_profiler.enabled=0"])
+   sim = ImpactX()
+
+   # now
+   sim = ImpactX()
+   sim.omp_threads = 4
+   sim.tiny_profiler = False
+
+If your script still needs to initialize AMReX itself, e.g., for an option that ImpactX does not expose, then it also has to finalize AMReX:
+
+.. code-block:: python
+
+   sim.finalize()
+   amr.finalize()  # add this
+
 26.11
 -----
 

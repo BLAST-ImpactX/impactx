@@ -11,6 +11,7 @@
 #include "diagnostics/DiagnosticOutput.H"
 #include "diagnostics/FilePrefix.H"
 #include "elements/helper/Accessors.H"
+#include "initialization/InitAMReX.H"
 #include "initialization/InitAmrCore.H"
 #include "particles/ImpactXParticleContainer.H"
 #include "particles/Push.H"
@@ -33,6 +34,15 @@
 
 
 namespace impactx {
+namespace
+{
+    /** Number of simulations in this process that hold AMReX data
+     *
+     * These are the simulations between @see ImpactX::init_grids and @see ImpactX::finalize.
+     */
+    int num_initialized_simulations = 0;
+}
+
     ImpactX::ImpactX() {
         // todo: if amr.n_cells is provided, overwrite/redefine AmrCore object
 
@@ -111,14 +121,17 @@ namespace impactx {
 
         if (m_grids_initialized)
         {
-            // this one last
             amr_data.reset();
-
-            if (amrex::Initialized())
-                amrex::Finalize();
 
             // only finalize once
             m_grids_initialized = false;
+            --num_initialized_simulations;
+
+            // this one last: all simulations in this process share AMReX
+            if (num_initialized_simulations == 0)
+            {
+                initialization::default_finalize_AMReX();
+            }
         }
     }
 
@@ -234,8 +247,12 @@ namespace impactx {
             }
         }
 
-        // keep track that init is done
-        m_grids_initialized = true;
+        // keep track that init is done, counting a repeated init only once
+        if (!m_grids_initialized)
+        {
+            m_grids_initialized = true;
+            ++num_initialized_simulations;
+        }
     }
 
     void ImpactX::evolve ()

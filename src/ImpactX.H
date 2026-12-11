@@ -52,6 +52,9 @@ namespace impactx
          * Finalizes the elements, empties the lattice, releases the hooks and shuts AMReX
          * down, in that order. Refuses while a tracking traversal is walking the lattice.
          *
+         * AMReX is only shut down if ImpactX initialized it and no other simulation in this
+         * process uses it.
+         *
          * Calls @see m_release_lattice_owners after emptying the lattice and before
          * shutting AMReX down, including when called from the destructor.
          */

@@ -62,6 +62,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -1794,12 +1795,17 @@ def _require_scalar_amrex(argv, compile_commands):
 def clang_args(compile_commands: Path, source: str = "src/elements/Drift.cpp"):
     """libclang arguments from the build's compile command of one element source.
 
+    A unity build has no command of its own for the element source: the one of the
+    merged source of the same library has the same arguments.
+
     libclang uses the header search path of the build's own C++ compiler, so it sees
     the same standard library as the build. _OPENMP is defined instead of passing
     -fopenmp (libclang 18 crashes on it here); the pragmas do not affect the maps.
     """
     commands = json.loads(Path(compile_commands).read_text())
     entry = next((e for e in commands if e["file"].endswith(source)), None)
+    if entry is None:  # ImpactX_UNITY_BUILD, of the CMake target "lib"
+        entry = next((e for e in commands if "/lib.dir/Unity/" in e["file"]), None)
     if entry is None:
         raise TranslationError(f"{compile_commands}: no compile command for {source}")
     argv = entry.get("arguments") or shlex.split(entry["command"])
@@ -1823,15 +1829,22 @@ def clang_args(compile_commands: Path, source: str = "src/elements/Drift.cpp"):
         if a.startswith(("-f", "-m", "-O", "-W", "-g", "-pipe")):
             continue
         args.append(a)
+    # without preloaded libraries: a sanitizer for this process (LD_PRELOAD) would also
+    # check the compiler, and fail it for its own memory leaks
+    env = {k: v for k, v in os.environ.items() if k != "LD_PRELOAD"}
     search = subprocess.run(
         [compiler, "-x", "c++", "-std=c++20", "-E", "-v", "/dev/null"],
         capture_output=True,
         text=True,
         check=True,
+        env=env,
     ).stderr.splitlines()
     begin = search.index("#include <...> search starts here:") + 1
     end = search.index("End of search list.")
     args += ["-x", "c++", "-D_OPENMP=201511", "-nostdinc", "-nostdinc++"]
+    # omp.h of GCC >= 12 has the attribute __malloc__ (omp_free), with an argument that
+    # clang rejects: remove it
+    args += ["-D__malloc__(...)="]
     for d in search[begin:end]:
         args += ["-isystem", d.strip()]
     return args

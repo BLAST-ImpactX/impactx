@@ -42,6 +42,10 @@ in the forward pass), no collective effects and no spin tracking; :func:`track` 
 this before it starts, and raises if the forward pass loses particles, e.g. at
 apertures, since the backward pass cannot recover them.
 
+Elements are given by their position in the lattice or by their name, e.g.
+``params={("q1", "k"): k}``. Names do not need to be unique in a lattice, but a name
+used here must stand for one element, which can be at several positions.
+
 Parameters are floats, or matrices like the 6x6 transport map ``R`` of a
 ``LinearMap``: :func:`lattice_param` then returns, and ``params`` takes, a tensor of
 the matrix's shape, and its gradient has that shape too.
@@ -60,17 +64,22 @@ Example
 -------
 >>> from impactx import autograd as ixad
 >>> x, y, t, px, py, pt = ixad.beam_state(sim, requires_grad=True)
->>> k = ixad.lattice_param(sim, element_index=1, name="k", requires_grad=True)
+>>> k = ixad.lattice_param(sim, 1, "k", requires_grad=True)
 >>> out = ixad.track(sim, x, y, t, px, py, pt, params={(1, "k"): k})
 >>> loss = (out[0] ** 2).sum()  # e.g. <x^2>
 >>> loss.backward()
 >>> x.grad, k.grad  # dL/dx_initial, dL/dk
 
->>> R = ixad.lattice_param(sim, element_index=2, name="R")  # a LinearMap: 6x6
+>>> params = ixad.lattice_param(sim, [("q1", "k"), ("q2", "k")])  # several, by name
+>>> out = ixad.track(sim, x, y, t, px, py, pt, params=params)
+
+>>> R = ixad.lattice_param(sim, 2, "R")  # a LinearMap: 6x6
 >>> out = ixad.track(sim, x, y, t, px, py, pt, params={(2, "R"): R})
 """
 
 from __future__ import annotations
+
+import operator
 
 import numpy as np
 
@@ -254,38 +263,112 @@ def _lattice_layout(sim):
     return sim.lattice.generation, sim.periods
 
 
+def _elements_by_name(lattice, keys):
+    """{name: [(position, element), ...]} of the lattice elements that have a name; empty
+    if none of the keys, (element position or name, parameter name), uses a name."""
+    named = {}
+    if not any(isinstance(element, str) for element, _ in keys):
+        return named
+    for position, element in enumerate(lattice):
+        name = getattr(element, "name", None)
+        if name is not None:
+            named.setdefault(name, []).append((position, element))
+    return named
+
+
+def _element_position(lattice, element, named):
+    """The position of an element in the lattice, counted from the start.
+
+    @param element the element's position, where a negative one counts from the end of
+                   the lattice, as in Python lists; or its name. If the element is at
+                   several positions, its name gives the first one.
+    @param named see _elements_by_name
+    """
+    if not isinstance(element, str):
+        position, size = operator.index(element), len(lattice)
+        if not -size <= position < size:
+            raise IndexError(
+                f"lattice position {position} is out of range: the lattice has {size} "
+                "elements"
+            )
+        return position + size if position < 0 else position
+
+    found = named.get(element)
+    if not found:
+        raise KeyError(f"the lattice has no element named '{element}'")
+    first_position, first = found[0]
+    if any(el is not first for _, el in found):
+        raise ValueError(
+            f"the name '{element}' is ambiguous: different elements have it, at the "
+            f"lattice positions {[i for i, _ in found]}. Use the position instead."
+        )
+    return first_position
+
+
 def lattice_param(
-    sim, element_index: int, name: str, *, requires_grad: bool = True, dtype=None
+    sim,
+    element: int | str | list[tuple[int | str, str]],
+    element_param: str | None = None,
+    *,
+    requires_grad: bool = True,
+    dtype=None,
 ):
-    """Return a torch tensor seeded with a lattice element's parameter.
+    """Return a torch tensor seeded with a lattice element's parameter, or a dict of them
+    for a list of parameters.
 
     A float parameter gives a 0-d tensor; a matrix parameter, like LinearMap's ``R``, a
     tensor of the matrix's shape (6x6).
+
+    @param element the element's position in the lattice, or its name; or a list of
+                   ``(element, element_param)`` tuples, without the next argument
+    @param element_param the name of the element's parameter, e.g. "k"
+    @return the tensor; for a list, the dict ``{(element, element_param): tensor}``
+            that :func:`track` takes as ``params``
     """
     _require_torch()
     _require_adjoint()
-    element = sim.lattice[element_index]
-    names = _adjoint_param_names(element)
-    if name not in names:
-        raise KeyError(
-            f"element {element_index} has no differentiable parameter '{name}' "
-            f"(available: {names})"
+    if element_param is not None:
+        keys = [(element, element_param)]
+    elif isinstance(element, (int, str)):
+        raise TypeError("lattice_param needs the element_param, e.g. 'k'")
+    else:
+        keys = [tuple(k) if isinstance(k, (tuple, list)) else k for k in element]
+        for key in keys:
+            if not isinstance(key, tuple) or len(key) != 2:
+                raise TypeError(
+                    "lattice_param takes a list of (element, element_param) tuples, "
+                    f"but got the entry {key!r}"
+                )
+
+    lattice = sim.lattice
+    named = _elements_by_name(lattice, keys)
+    tensors = {}
+    for given, param in keys:
+        el = lattice[_element_position(lattice, given, named)]
+        names = _adjoint_param_names(el)
+        if param not in names:
+            raise KeyError(
+                f"element {given!r} has no differentiable parameter '{param}' "
+                f"(available: {names})"
+            )
+        tensors[given, param] = torch.tensor(
+            _param_value(el, param),
+            dtype=dtype or torch.float64,
+            requires_grad=requires_grad,
         )
-    dtype = dtype or torch.float64
-    return torch.tensor(
-        _param_value(element, name), dtype=dtype, requires_grad=requires_grad
-    )
+    return tensors if element_param is None else tensors[keys[0]]
 
 
 def _build_manifest(sim, params):
-    """Map a {(element_index, name): tensor} dict to an ordered manifest.
+    """Map a {(element position or name, parameter name): tensor} dict to an ordered
+    manifest.
 
     Returns (manifest, param_tensors) where manifest[slot] = (element_index,
     element, name, offset, size) aligns with param_tensors[slot]: the parameter's
     values are gradients [offset, offset + size) of the element. ``element`` is the
     tracked lattice element itself, so setting its attribute retunes the lattice.
-    A negative element_index counts from the end of the lattice, as in Python
-    lists; the manifest holds the position from the start.
+    See _element_position for the elements; the manifest holds the position from the
+    start.
 
     An element can occupy several lattice positions; its parameter is then one
     physical quantity and may be passed only once, at any of its positions.
@@ -294,10 +377,12 @@ def _build_manifest(sim, params):
     manifest = []
     param_tensors = []
     seen = {}
-    for (position, name), tens in (params or {}).items():
-        element = lattice[position]
+    params = params or {}
+    named = _elements_by_name(lattice, params)
+    for (given, name), tens in params.items():
         # the position from the start, as the backward pass reports the gradients
-        eidx = int(position) + len(lattice) if position < 0 else int(position)
+        eidx = _element_position(lattice, given, named)
+        element = lattice[eidx]
         avail = _adjoint_param_names(element)
         if name not in avail:
             raise KeyError(
@@ -307,10 +392,10 @@ def _build_manifest(sim, params):
         key = (id(element), name)
         if key in seen:
             raise ValueError(
-                f"elements {seen[key]} and {eidx} are the same element: pass its "
+                f"elements {seen[key]!r} and {given!r} are the same element: pass its "
                 f"parameter '{name}' only once"
             )
-        seen[key] = eidx
+        seen[key] = given
         offset, size = _param_slots(element, name)
         if tens.numel() != size:
             raise ValueError(
@@ -552,9 +637,10 @@ def track(
 
     @param sim an :class:`ImpactX` whose lattice and beam are configured
     @param x,y,t,px,py,pt initial beam-state tensors (see :func:`beam_state`)
-    @param params optional dict ``{(element_index, name): tensor}`` of element
-                  float parameters to differentiate w.r.t.; a negative element_index
-                  counts from the end of the lattice
+    @param params optional dict ``{(element, element_param): tensor}`` of element
+                  parameters to differentiate w.r.t.; element is the element's
+                  position in the lattice, where a negative one counts from the end, or
+                  its name (see :func:`lattice_param`)
     @param kin_energy_MeV optional 0-d tensor: the kinetic energy of the reference
                   particle at the lattice entrance, in MeV, set like a parameter
                   (see :func:`reference_kin_energy`)

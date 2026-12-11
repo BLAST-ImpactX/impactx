@@ -1209,6 +1209,80 @@ def test_negative_element_positions():
         np.testing.assert_array_equal(a, b)
 
 
+def test_elements_by_name():
+    """lattice_param and track take an element's name instead of its position, with
+    the same gradients (bitwise, in one simulation, see _make_sim), also for an element
+    at several positions. Names that do not stand for one element raise."""
+    from impactx import autograd as ixad
+
+    q1 = elements.Quad(ds=0.3, k=1.3, nslice=2, name="q1")
+    sim = _make_sim(
+        [
+            elements.Empty(),  # has no name
+            elements.Drift(ds=0.5, nslice=1, name="d"),
+            q1,
+            elements.Drift(ds=0.4, nslice=1, name="d"),  # another drift, same name
+            q1,  # the same quadrupole again
+            elements.Quad(ds=0.2, k=-0.7, nslice=1),  # unnamed
+        ]
+    )
+    try:
+        state0 = ixad.beam_state(sim)
+
+        def gradients(element):
+            state = [s.clone().requires_grad_(True) for s in state0]
+            k = ixad.lattice_param(sim, element, "k")
+            assert float(k.detach()) == 1.3
+            out = ixad.track(sim, *state, params={(element, "k"): k})
+            _normalized_loss(out).backward()
+            return [_np(s.grad) for s in state] + [float(k.grad)]
+
+        by_name = gradients("q1")
+        for position in (2, 4, -2):
+            for a, b in zip(by_name, gradients(position)):
+                np.testing.assert_array_equal(a, b)
+
+        # a list of parameters gives the params of track
+        params = ixad.lattice_param(sim, [("q1", "k"), (5, "k"), (1, "ds")])
+        assert list(params) == [("q1", "k"), (5, "k"), (1, "ds")]
+        assert [float(p.detach()) for p in params.values()] == [1.3, -0.7, 0.5]
+        assert all(p.requires_grad for p in params.values())
+        _normalized_loss(ixad.track(sim, *state0, params=params)).backward()
+        tol = 1e-12 if state0[0].dtype == torch.float64 else 1e-5
+        np.testing.assert_allclose(float(params["q1", "k"].grad), by_name[-1], rtol=tol)
+        assert ixad.lattice_param(sim, []) == {}
+        k = ixad.lattice_param(sim, element="q1", element_param="k")
+        assert float(k.detach()) == 1.3
+        with pytest.raises(TypeError, match="needs the element_param"):
+            ixad.lattice_param(sim, "q1")
+        for keys in (("q1", "k"), [("q1", "k", 1)], [1]):  # not a list of tuples
+            with pytest.raises(TypeError, match="takes a list of"):
+                ixad.lattice_param(sim, keys)
+        with pytest.raises(KeyError, match="element 'q1' has no differentiable"):
+            ixad.lattice_param(sim, [("q1", "knll")])
+
+        # names do not need to be unique, but here they must stand for one element
+        with pytest.raises(ValueError, match=r"'d' is ambiguous.*\[1, 3\]"):
+            ixad.lattice_param(sim, "d", "ds")
+        k = ixad.lattice_param(sim, "q1", "k")
+        ds = ixad.lattice_param(sim, 1, "ds")
+        with pytest.raises(ValueError, match=r"'d' is ambiguous.*\[1, 3\]"):
+            ixad.track(sim, *state0, params={("d", "ds"): ds})
+        # a name is not a pattern, unlike in lattice.select
+        for name in ("q", "q.", "q2", ""):
+            with pytest.raises(KeyError, match="no element named"):
+                ixad.track(sim, *state0, params={(name, "k"): k})
+        with pytest.raises(ValueError, match="elements 'q1' and 4 are the same"):
+            ixad.track(sim, *state0, params={("q1", "k"): k, (4, "k"): k})
+        for position in (6, -7):
+            with pytest.raises(IndexError, match="out of range"):
+                ixad.track(sim, *state0, params={(position, "k"): k})
+        with pytest.raises(TypeError):
+            ixad.lattice_param(sim, 2.5, "k")
+    finally:
+        sim.finalize()
+
+
 def test_linearmap_R_gradients_match_torch():
     """The gradients w.r.t. the transport map R and the state equal those of the same
     map written in PyTorch: (x, px, y, py, t, pt)_out = R (x, px, y, py, t, pt)_in."""

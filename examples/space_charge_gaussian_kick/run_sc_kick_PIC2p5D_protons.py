@@ -16,6 +16,7 @@ sim.space_charge = "2p5D"
 sim.poisson_solver = "fft"
 sim.space_charge_num_longitudinal_bins = 51
 sim.space_charge_apply_longitudinal_kick = True
+sim.space_charge_gauss_long_scale = 6.0
 sim.slice_step_diagnostics = True
 
 # set numerical parameters and IO control

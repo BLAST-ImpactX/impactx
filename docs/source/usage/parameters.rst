@@ -2582,7 +2582,7 @@ See there ``nslice`` option on lattice elements for slicing.
       .. pp:param:: algo.space_charge.gauss_long_scale
           :type: ``float``
           :default: in-situ :math:`1.103 \cdot \gamma \cdot \sigma_z`
-    
+
           Longitudinal space charge scale for the 2.5D PIC space charge model.
           This is an approximation that only influences the longitudinal momentum (``pt``) kick.
           If not set, it defaults to :math:`1.103 \cdot \gamma \cdot \sigma_z`, estimated in-situ from the

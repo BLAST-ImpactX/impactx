@@ -73,6 +73,10 @@ namespace impactx::particles::spacecharge
 
             pp_algo.queryAdd("apply_longitudinal_kick", apply_longitudinal_kick);
             pp_algo.queryWithParser("gauss_long_scale", long_scale);
+            if (!(long_scale > 0.0_rt)) {
+                 throw std::runtime_error(
+                     "algo.space_charge.gauss_long_scale must be strictly positive");
+             }
             charge_distribution = Deposit1D( pc, bin_min, bin_max, num_bins);
 
             // distance between the grid points, which lie on bin_min, bin_max and in between
@@ -223,10 +227,11 @@ namespace impactx::particles::spacecharge
                        // Force contributions: the line charge density and its slope, normalized
                        // to the bunch charge, since the 2D fields and potential carry the charge
                        amrex::ParticleReal const Fxy = (Qb==0.0) ? 0.0_prt : beam_profile_interp / Qb;
-                       amrex::ParticleReal const Fz = (Qb==0.0) ? 0.0_prt : beam_profile_slope_interp / Qb;
+                       amrex::ParticleReal const Fz = (!apply_longitudinal_kick || Qb==0.0) ? 0.0_prt : beam_profile_slope_interp / Qb;
 
                        // Use long_scale to adjust the length scale for the 2D Green's function
-                       potential_interp += 2000_rt * std::log(long_scale);  //leading factor TBD; works for example parameters, long_scale = 6
+                       amrex::Real const log_coeff_factor = 2_rt * Qb / (4_rt * ablastr::constant::math::pi * ablastr::constant::SI::epsilon_0 * dr[2]);
+                       potential_interp += log_coeff_factor * std::log(long_scale); 
 
                        // push momentum
                        px += field_interp[0] * Fxy * push_consts * dr[2] / beta;

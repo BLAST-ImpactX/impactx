@@ -14,6 +14,7 @@
 #include "particles/CovarianceMatrix.H"
 #include "particles/ImpactXParticleContainer.H"
 #include "elements/mixin/lineartransport.H"
+#include "elements/mixin/noparticleloss.H"
 
 #include <AMReX_Extension.H>
 #include <AMReX_REAL.H>
@@ -66,7 +67,8 @@ namespace detail
      */
     struct BeamMonitor
     : public mixin::LinearTransport<BeamMonitor>,
-      public mixin::Thin
+      public mixin::Thin,
+      public mixin::NoParticleLoss
     {
         static constexpr auto type = "BeamMonitor";
         using PType = typename ImpactXParticleContainer::ParticleType;

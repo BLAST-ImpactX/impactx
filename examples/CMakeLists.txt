@@ -1469,6 +1469,14 @@ add_impactx_test(FODO.envelope.sc.py
     examples/fodo_space_charge/analysis_fodo_envelope_sc.py
     OFF  # no plot script yet
 )
+if(ImpactX_CLAD)
+    add_impactx_test(FODO.envelope.sc.match.py
+        examples/fodo_space_charge/run_fodo_envelope_match_sc.py
+        OFF   # ImpactX MPI-parallel
+        examples/fodo_space_charge/analysis_fodo_envelope_match_sc.py
+        OFF  # no plot script yet
+    )
+endif()
 
 # FODO cell with Gaussian 3D space charge using particle tracking #############
 #

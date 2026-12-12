@@ -7,6 +7,7 @@
 
 #include <ImpactX.H>
 #include <elements/All.H>
+#include <envelope/EnvelopeMatch.H>
 
 #ifndef PYIMPACTX_VERSION_INFO
 #   include <ImpactXVersion.H>
@@ -56,6 +57,15 @@ PYBIND11_MODULE(impactx_pybind, m) {
     init_ImpactX(m);
     init_Config(m);
     init_flatten_rho(m);
+
+    m.def("envelope_match_fodo", &envelope_match_fodo,
+          py::arg("sim"), py::arg("q1_k"), py::arg("q2_k"), py::arg("mode") = "backward",
+          "Periodic-envelope matching error of the space-charge FODO cell at the quadrupole "
+          "strengths q1_k and q2_k, from sim's initial envelope, and its gradient: mode "
+          "'backward' (clad, reverse mode), 'forward' (clad, forward mode) or "
+          "'gradient-free' (error only).  Returns the keys 'error', 'derror_dq1_k' and "
+          "'derror_dq2_k'."
+    );
 
     // expose our amrex module
     m.attr("amr") = amr;

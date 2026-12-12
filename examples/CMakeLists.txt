@@ -2303,6 +2303,14 @@ if(ImpactX_FFT)
     label_impactx_test(rfcavity-wake-sc.MPI.py slow)
 endif()
 
+# A Single Bend with ISR, Charge and Mass Scaling ###########
+add_impactx_test(bend-isr-scaling.py
+    examples/incoherent_synchrotron/run_bend_isr_scaling.py
+    ON   # ImpactX MPI-parallel
+    examples/incoherent_synchrotron/analysis_bend_isr_scaling.py
+    OFF  # no plot script yet
+)
+
 # Scaling Test for a Chromatic Soft-Edge Quadrupole ###########
 add_impactx_test(quad-softedge-chromatic.py
     examples/quadrupole_softedge/run_quadrupole_softedge_chromatic.py

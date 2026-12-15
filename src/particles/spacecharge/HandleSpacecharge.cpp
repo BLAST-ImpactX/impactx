@@ -19,6 +19,7 @@
 #include "particles/spacecharge/PoissonSolve.H"
 #include "particles/transformation/CoordinateTransformation.H"
 
+#include <AMReX_ParmParse.H>
 #include <AMReX_REAL.H>
 
 #include <memory>
@@ -27,6 +28,30 @@
 
 namespace impactx::particles::spacecharge
 {
+namespace detail
+{
+    /** Whether a Redistribute after ResizeMesh would not change the space-charge result
+     *
+     * With a dynamically sized domain, ResizeMesh just made the domain enclose
+     * all particles. If charge deposition also does not depend on which tile of
+     * their box the particles are in, a Redistribute would only spend a pass over
+     * all particles to sort them into tiles.
+     *
+     * @param pc the particle container, after ResizeMesh
+     * @return true if Redistribute can be skipped
+     */
+    bool
+    redistribute_is_noop (ImpactXParticleContainer const & pc)
+    {
+        amrex::ParmParse const pp_geometry("geometry");
+        bool dynamic_size = true;
+        pp_geometry.query("dynamic_size", dynamic_size);
+        if (!dynamic_size) { return false; }
+
+        return pc.DepositIsTileIndependent();
+    }
+} // namespace detail
+
     void HandleSpacecharge (
         std::unique_ptr<initialization::AmrCoreData> & amr_data,
         std::function<void()> ResizeMesh,
@@ -73,7 +98,9 @@ namespace impactx::particles::spacecharge
             // Redistribute particles in the new mesh in:
             // 3D: x, y, z
             // 2D: x, y, t
-            amr_data->track_particles.m_particle_container->Redistribute();
+            if (!detail::redistribute_is_noop(*amr_data->track_particles.m_particle_container)) {
+                amr_data->track_particles.m_particle_container->Redistribute();
+            }
 
             // charge deposition
             amr_data->track_particles.m_particle_container->DepositCharge(

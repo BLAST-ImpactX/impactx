@@ -293,6 +293,21 @@ namespace impactx
         DepositCharge (std::unordered_map<int, amrex::MultiFab> & rho,
                        amrex::Vector<amrex::IntVect> const & ref_ratio);
 
+        /** Whether DepositCharge works for particles in any tile of their box
+         *
+         * This is the case for a single box, owned by the only MPI rank, without
+         * mesh refinement. On CPU, DepositCharge then deposits into one array per
+         * OpenMP thread that spans the whole box, and particle tiles only split
+         * the particles among the threads. On GPU, this needs a single tile.
+         *
+         * If all particles are also inside that box, a Redistribute would not
+         * change the result of DepositCharge, so it can be skipped.
+         *
+         * @return true if particles do not need to be in the tile of their position
+         */
+        bool
+        DepositIsTileIndependent () const;
+
         /** Get the current coordinate system of particles in this container */
         CoordSystem
         GetCoordSystem () const;

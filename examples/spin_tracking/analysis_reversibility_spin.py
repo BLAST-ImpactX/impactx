@@ -32,7 +32,10 @@ print("Change in the spin:")
 print("||delta s||_max", dspinmax)
 
 is_double = np.dtype(sxi.dtype) == np.dtype(np.float64)
-atol = 1.5e-9
+# The beam grows by up to cosh(sqrt(60) * 1.5) = 5.5e4 in the quadrupoles and shrinks
+# back, which amplifies rounding errors: for slightly different quadrupole strengths,
+# ||delta s||_max varies between 1e-9 and 2.2e-9.
+atol = 3.0e-9
 if not is_double:
     # FIXME: the spin does not return in single precision, ||delta s||_max is up to
     # 0.84 of the maximum of 2 for unit vectors

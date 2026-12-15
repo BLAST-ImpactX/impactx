@@ -216,6 +216,34 @@ namespace impactx
         ImpactXParticleContainer *
         GetLostParticleContainer ();
 
+        /** Whether particles may have been marked lost since the last collection
+         *
+         * A particle is marked lost through its idcpu, @see amrex::ParticleIDWrapper::make_invalid.
+         * Every operation that can do so sets this flag, @see set_may_have_lost_particles, and
+         * @see collect_lost_particles moves the lost particles out of this container only while
+         * it is set.
+         *
+         * @return true if particles may have been marked lost since the last collection
+         */
+        bool
+        may_have_lost_particles () const
+        {
+            return m_may_have_lost_particles;
+        }
+
+        /** Record whether particles may have been marked lost since the last collection
+         *
+         * Set this to true after any operation that can mark particles lost, even if it
+         * marked none. @see collect_lost_particles sets it to false.
+         *
+         * @param may_have_lost true if particles may have been marked lost
+         */
+        void
+        set_may_have_lost_particles (bool may_have_lost)
+        {
+            m_may_have_lost_particles = may_have_lost;
+        }
+
         /** Set reference particle attributes
          *
          * @param refpart reference particle
@@ -352,6 +380,10 @@ namespace impactx
 
         //! a non-owning reference to lost particles, i.e., due to apertures
         ImpactXParticleContainer* m_particles_lost = nullptr;
+
+        //! particles may have been marked lost since the last collection
+        //!   @see may_have_lost_particles
+        bool m_may_have_lost_particles = true;
 
         //! the current coordinate system of particles in this container
         CoordSystem m_coordsystem = CoordSystem::s;

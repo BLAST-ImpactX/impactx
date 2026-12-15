@@ -9,6 +9,9 @@
 #include <elements/All.H>
 #include <elements/helper/Copy.H>
 #include <elements/helper/Accessors.H>
+#ifdef ImpactX_ADJOINT
+#include <elements/mixin/adjoint.H>
+#endif
 #include <particles/CovarianceMatrix.H>
 
 #include <AMReX_Enum.H>
@@ -156,6 +159,38 @@ namespace
         );
     }
 
+    /** Register the reverse-mode (VJP) information of an element type
+     *
+     * An element with a VJP gets the class attributes ``adjoint_param_names``, the names
+     * of its differentiable parameters in the order of the parameter gradients, and
+     * ``adjoint_param_sizes``, the number of values of each (1 for a float, 36 for a 6x6
+     * matrix, whose gradients follow in row-major order).
+     */
+    template<typename T_PyClass>
+    void register_adjoint ([[maybe_unused]] T_PyClass & cl)
+    {
+#ifdef ImpactX_ADJOINT
+        using Element = typename T_PyClass::type;
+        if constexpr (elements::mixin::has_adjoint_v<Element>)
+        {
+            py::tuple names(Element::adjoint_param_names.size());
+            for (std::size_t i = 0; i < Element::adjoint_param_names.size(); ++i) {
+                names[i] = py::str(Element::adjoint_param_names[i]);
+            }
+            cl.attr("adjoint_param_names") = names;
+            py::tuple sizes(Element::adjoint_param_names.size());
+            for (std::size_t i = 0; i < Element::adjoint_param_names.size(); ++i) {
+                if constexpr (requires { Element::adjoint_param_sizes; }) {
+                    sizes[i] = py::int_(Element::adjoint_param_sizes[i]);
+                } else {
+                    sizes[i] = py::int_(1);
+                }
+            }
+            cl.attr("adjoint_param_sizes") = sizes;
+        }
+#endif
+    }
+
     /** Register push() method overloads */
     template<typename T_PyClass>
     void register_push (T_PyClass & cl)
@@ -163,6 +198,7 @@ namespace
         register_beamoptics_push(cl);
         register_envelope_push(cl);
         register_transfer_map(cl);
+        register_adjoint(cl);
     }
 
     /** Register copy(), giving a distinct element with the same configuration
@@ -1809,9 +1845,9 @@ void init_elements(py::module& m)
              py::arg("name") = py::none(),
              "An ideal sector bend using the exact nonlinear map.  When B = 0, the reference bending radius is defined by r0 = length / (angle in rad), corresponding to a magnetic field of B = rigidity / r0; otherwise the reference bending radius is defined by r0 = rigidity / B."
         )
-        .def("rc", &ExactSbend::rc,
+        .def("signed_rc", &ExactSbend::rc,
             py::arg("ref"),
-            "Radius of curvature in m"
+            "Signed radius of curvature of the reference orbit in m; the sign is the bend direction"
         )
         .def_property("phi",
             [](ExactSbend & exact_sbend) { return exact_sbend.m_phi; },
@@ -2516,7 +2552,7 @@ void init_elements(py::module& m)
              [](Sbend const & sbend) {
                  return element_name(
                      sbend,
-                     std::make_pair("rc", sbend.m_rc)
+                     std::make_pair("rc", Sbend::inverse_or_zero(sbend.m_curvature))
                  );
              }
         )
@@ -2524,7 +2560,7 @@ void init_elements(py::module& m)
             [](Sbend const & sbend) {
                 return element_dict(
                     sbend,
-                    std::make_pair("rc", sbend.m_rc)
+                    std::make_pair("rc", Sbend::inverse_or_zero(sbend.m_curvature))
                 );
             }
         )
@@ -2551,9 +2587,23 @@ void init_elements(py::module& m)
              py::arg("name") = py::none(),
              "An ideal sector bend."
         )
-        .def("rc", &Sbend::rc,
-            py::arg("ref") = py::none(),
-            "Radius of curvature in m"
+        .def_property("rc",
+            [](Sbend & sbend) { return Sbend::inverse_or_zero(sbend.m_curvature); },
+            [](Sbend & sbend, amrex::ParticleReal rc) {
+                sbend.m_curvature = Sbend::inverse_or_zero(rc);
+            },
+            "Signed radius of curvature in m; the sign is the bend direction, 0 is straight"
+        )
+        .def_property("curvature",
+            [](Sbend & sbend) { return sbend.m_curvature; },
+            [](Sbend & sbend, amrex::ParticleReal curvature) {
+                sbend.m_curvature = curvature;
+            },
+            "Signed curvature 1/rc in 1/m; the sign is the bend direction, 0 is straight"
+        )
+        .def("signed_rc", &Sbend::rc,
+            py::arg("ref"),
+            "Signed radius of curvature of the reference orbit in m; the sign is the bend direction"
         )
     ;
     register_push(py_Sbend);
@@ -3463,7 +3513,7 @@ void init_elements(py::module& m)
                 return element_dict(
                     linearmap,
                     std::make_pair("ds", linearmap.m_ds),
-                    std::make_pair("R", linearmap.m_transport_map)
+                    std::make_pair("R", linearmap.m_R)
                 );
             }
         )
@@ -3489,8 +3539,8 @@ void init_elements(py::module& m)
              "(A user-provided linear map, represented as a 6x6 transport matrix.)"
         )
         .def_property("R",
-            [](LinearMap & linearmap) { return linearmap.m_transport_map; },
-            [](LinearMap & linearmap, Map6x6 R) { linearmap.m_transport_map = R; },
+            [](LinearMap & linearmap) { return linearmap.m_R; },
+            [](LinearMap & linearmap, Map6x6 R) { linearmap.m_R = R; },
             "linear map as a 6x6 transport matrix"
         )
         .def_property("ds",

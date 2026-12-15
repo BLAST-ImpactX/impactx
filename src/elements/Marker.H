@@ -16,6 +16,7 @@
 #include "mixin/lineartransport.H"
 #include "mixin/spintransport.H"
 #include "mixin/nofinalize.H"
+#include "mixin/noparticleloss.H"
 
 #include <AMReX_Extension.H>
 #include <AMReX_REAL.H>
@@ -28,6 +29,7 @@ namespace impactx::elements
       public mixin::Thin,
       public mixin::SpinTransport,
       public mixin::NoFinalize,
+      public mixin::NoParticleLoss,
       public amrex::simd::Vectorized<amrex::simd::native_simd_size_particlereal>
     {
         static constexpr auto type = "Marker";

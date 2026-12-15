@@ -4,6 +4,7 @@
 #
 target_sources(pyImpactX
   PRIVATE
+    adjoint.cpp
     Config.cpp
     distribution.cpp
     elements.cpp

@@ -352,7 +352,7 @@ namespace impactx::elements
         amrex::ParticleReal m_cnll; //! distance of singularities from the origin (m)
 
 #ifdef ImpactX_ADJOINT
-        /** Differentiable float parameters, in grad_* order (autograd glue). */
+        /** Differentiable float parameters, in grad_* order (autodiff glue). */
         static constexpr std::array<char const *, 2> adjoint_param_names = {"knll", "cnll"};
         IMPACTX_DECLARE_ADJOINT_MEMBERS(NonlinearLensGPU)
 #endif // ImpactX_ADJOINT

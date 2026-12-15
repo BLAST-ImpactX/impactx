@@ -6,31 +6,37 @@ This wraps the reverse-mode (per-element VJP / adjoint) C++ tracking loop as a
 ``ImpactX.track_particles()`` (so differentiable and non-differentiable runs are
 bit-identical); the backward pass walks the lattice and reference particle
 backward by the exact inverse maps -- no taped state -- recovering the primal in
-place and accumulating gradients w.r.t. both the initial beam state and the
-elements' float parameters. Only the final beam and reference particle are kept
-for the backward pass, which can therefore be run more than once.
+place and accumulating gradients w.r.t. both the initial beam and the elements'
+float parameters. Only the final beam and reference particle are kept for the
+backward pass, which can therefore be run more than once.
+
+A beam is a :class:`BeamState`: the phase-space coordinates of its particles,
+``x, y, t, px, py, pt``, and the kinetic energy ``kin_energy_MeV`` of the reference
+particle they are relative to. :func:`beam_state` reads it from a simulation, and
+:func:`track_particles` takes the beam at the lattice entrance and returns the one at
+the exit.
 
 The reference particle of the simulation is the one at the lattice entrance, before
-and after :func:`track` and its backward pass, so that repeated calls start from the
-same reference particle, also through elements that change its energy (e.g. an RF
-cavity). The outputs are relative to the reference particle at the lattice exit;
-``ref = sim.beam.ref.copy(); sim.track_reference(ref)`` computes it.
+and after :func:`track_particles` and its backward pass, so that repeated calls start
+from the same reference particle, also through elements that change its energy (e.g.
+an RF cavity). The returned beam is relative to the reference particle at the lattice
+exit, and has its kinetic energy; ``ref = sim.beam.ref.copy();
+sim.track_reference(ref)`` computes the rest of it.
 
 The maps of most elements depend on the energy of the reference particle (through
 beta, gamma and the magnetic rigidity), and some elements change it, e.g. a
 ``ShortRF`` with its ``V`` and ``phase``. The gradients of such parameters include
 their effect on all later elements: the backward pass carries the cotangent of the
 reference energy from the first element whose energy-changing parameters need
-gradients to the lattice exit, and only there. Strengths in normalized units (e.g. a
-``Quad``'s ``k`` in 1/m^2) follow the reference energy; strengths in SI units (T/m)
-do not, so their focusing changes with it. With ``kin_energy_MeV``, the kinetic
-energy of the reference particle at the entrance is an input of :func:`track`, and
-with ``return_kin_energy``, its kinetic energy at the exit is an output, e.g. for a
-loss on the energy gain. The beam coordinates are relative to the reference
-particle: a different entrance energy moves the beam with it.
+gradients, or from the entrance if the entrance energy needs one, to the lattice
+exit, and only there. Strengths in normalized units (e.g. a ``Quad``'s ``k`` in
+1/m^2) follow the reference energy; strengths in SI units (T/m) do not, so their
+focusing changes with it. The exit energy can enter the loss, e.g. as the energy
+gain. The beam coordinates are relative to the reference particle: a different
+entrance energy moves the beam with it.
 
-The forward pass sets the passed parameters in the lattice elements, and the passed
-entrance energy in the reference particle, and leaves them set. Its backward pass runs
+The forward pass sets the passed parameters in the lattice elements, and the entrance
+energy in the reference particle, and leaves them set. Its backward pass runs
 with the values of its own forward pass, also when other forward passes ran in between
 (as in ``torch.autograd.gradcheck``), and leaves the parameters and the reference
 particle as it found them. The other settings of the elements must not change
@@ -38,17 +44,17 @@ between a forward pass and its backward pass; the backward pass raises if the la
 changed its elements or periods.
 
 Differentiable tracking needs open particle boundaries, no user hooks (they run only
-in the forward pass), no collective effects and no spin tracking; :func:`track` checks
-this before it starts, and raises if the forward pass loses particles, e.g. at
-apertures, since the backward pass cannot recover them.
+in the forward pass), no collective effects and no spin tracking;
+:func:`track_particles` checks this before it starts, and raises if the forward pass
+loses particles, e.g. at apertures, since the backward pass cannot recover them.
 
 Elements are given by their position in the lattice or by their name, e.g.
-``params={("q1", "k"): k}``. Names do not need to be unique in a lattice, but a name
-used here must stand for one element, which can be at several positions.
+``{("q1", "k"): k}``. Names do not need to be unique in a lattice, but a name used
+here must stand for one element, which can be at several positions.
 
 Parameters are floats, or matrices like the 6x6 transport map ``R`` of a
-``LinearMap``: :func:`lattice_param` then returns, and ``params`` takes, a tensor of
-the matrix's shape, and its gradient has that shape too.
+``LinearMap``: :func:`lattice_param` then returns, and :func:`track_particles` takes,
+a tensor of the matrix's shape, and its gradient has that shape too.
 
 A ``LinearMap`` is inverted with the symplectic inverse of its transport map, so the
 map must be symplectic; tracking checks this, for the map and its inverse, before it
@@ -62,24 +68,30 @@ PyTorch to be importable.
 
 Example
 -------
->>> from impactx import autograd as ixad
->>> x, y, t, px, py, pt = ixad.beam_state(sim, requires_grad=True)
->>> k = ixad.lattice_param(sim, 1, "k", requires_grad=True)
->>> out = ixad.track(sim, x, y, t, px, py, pt, params={(1, "k"): k})
->>> loss = (out[0] ** 2).sum()  # e.g. <x^2>
+>>> from impactx import autodiff
+>>> beam = autodiff.beam_state(sim, requires_grad=True)
+>>> k = autodiff.lattice_param(sim, "q1", "k")
+>>> out = autodiff.track_particles(sim, beam, {("q1", "k"): k})
+>>> loss = (out.x**2).sum()
 >>> loss.backward()
->>> x.grad, k.grad  # dL/dx_initial, dL/dk
+>>> beam.x.grad, k.grad  # dL/dx_initial, dL/dk
 
->>> params = ixad.lattice_param(sim, [("q1", "k"), ("q2", "k")])  # several, by name
->>> out = ixad.track(sim, x, y, t, px, py, pt, params=params)
+>>> params = autodiff.lattice_param(sim, [("q1", "k"), ("q2", "k")])  # several
+>>> out = autodiff.track_particles(sim, beam, params)
 
->>> R = ixad.lattice_param(sim, 2, "R")  # a LinearMap: 6x6
->>> out = ixad.track(sim, x, y, t, px, py, pt, params={(2, "R"): R})
+>>> beam = autodiff.beam_state(sim, requires_grad="kin_energy_MeV")
+>>> out = autodiff.track_particles(sim, beam, params)
+>>> (out.kin_energy_MeV - beam.kin_energy_MeV).backward()  # the energy gain
+
+>>> R = autodiff.lattice_param(sim, 2, "R")  # a LinearMap: 6x6
+>>> out = autodiff.track_particles(sim, beam, {(2, "R"): R})
 """
 
 from __future__ import annotations
 
 import operator
+from collections.abc import Iterable
+from typing import NamedTuple
 
 import numpy as np
 
@@ -104,10 +116,47 @@ _PS_COMPS = (
 )
 
 
+class BeamState(NamedTuple):
+    """A beam: the phase-space coordinates of its particles, and the kinetic energy of
+    the reference particle that they are relative to.
+
+    The coordinates are 1-D tensors, with one value per particle of the beam on this
+    MPI rank. As in the particle data of ImpactX, positions are in meters and momenta
+    are normalized by the reference momentum (unitless). ``kin_energy_MeV`` is a 0-d
+    tensor or a float, in MeV, or None for the kinetic energy of the reference particle
+    of the simulation.
+    """
+
+    x: torch.Tensor
+    y: torch.Tensor
+    t: torch.Tensor
+    px: torch.Tensor
+    py: torch.Tensor
+    pt: torch.Tensor
+    kin_energy_MeV: torch.Tensor | float | None = None
+
+
+# the coordinates of a BeamState, in the order of _PS_COMPS
+_COORDINATES = BeamState._fields[:6]
+
+
+def _as_beam_state(beam):
+    """A BeamState of the given one, or of a tuple or list of its fields."""
+    if isinstance(beam, BeamState):
+        return beam
+    if isinstance(beam, (tuple, list)) and len(beam) in (6, 7):
+        return BeamState(*beam)
+    raise TypeError(
+        f"the beam is a BeamState, with the fields {BeamState._fields}, but got "
+        f"{type(beam).__name__}"
+        + (f" with {len(beam)} entries" if isinstance(beam, (tuple, list)) else "")
+    )
+
+
 def _require_torch():
     if torch is None:  # pragma: no cover - depends on env
         raise RuntimeError(
-            "impactx.autograd requires PyTorch to be installed in the active "
+            "impactx.autodiff requires PyTorch to be installed in the active "
             "Python environment."
         ) from _TORCH_IMPORT_ERROR
 
@@ -115,7 +164,7 @@ def _require_torch():
 def _require_adjoint():
     if not hasattr(_cxx, "track_particles_adjoint"):
         raise RuntimeError(
-            "impactx.autograd requires ImpactX built with -DImpactX_ADJOINT=ON."
+            "impactx.autodiff requires ImpactX built with -DImpactX_ADJOINT=ON."
         )
 
 
@@ -195,25 +244,70 @@ def _fill(sim, comps, value):
             torch.as_tensor(real[c]).fill_(value)
 
 
-def beam_state(sim, *, requires_grad: bool = False, dtype=None):
-    """Return the current beam phase space as six 1-D torch tensors.
+def _set_kin_energy(sim, kin_energy):
+    """Set the kinetic energy of the reference particle of sim, in MeV, unless it has
+    it already: setting it computes the momentum from it, which can round differently.
+    """
+    value = float(kin_energy)
+    if value != sim.beam.ref.kin_energy_MeV:
+        sim.beam.ref.set_kin_energy_MeV(value)
 
-    The order matches the tracking/seeding order used internally, so these are
-    the correct leaves to differentiate w.r.t. the initial beam state.
+
+def beam_state(
+    sim, *, requires_grad: bool | str | Iterable[str] = False, dtype=None
+) -> BeamState:
+    """Return the beam of ``sim`` as a :class:`BeamState` of torch tensors.
+
+    The coordinates are copies of the particle data on this rank, on its device. The
+    kinetic energy of the reference particle is a 0-d tensor on the CPU, like the
+    parameters of :func:`lattice_param`.
+
+    @param requires_grad which tensors need gradients: True or False for all of them,
+                         or the names of the fields that need them, e.g.
+                         "kin_energy_MeV" or ("x", "px")
+    @param dtype the dtype of all tensors; by default, the precision of the particles
+                 for the coordinates and float64 for the kinetic energy
     """
     _require_torch()
     _require_adjoint()
-    return tuple(
-        t.to(dtype=dtype or t.dtype).requires_grad_(requires_grad)
-        for t in _gather(sim, _PS_COMPS)
+    if isinstance(requires_grad, bool):
+        wanted = set(BeamState._fields) if requires_grad else set()
+    else:
+        wanted = (
+            {requires_grad} if isinstance(requires_grad, str) else set(requires_grad)
+        )
+        unknown = wanted - set(BeamState._fields)
+        if unknown:
+            raise ValueError(
+                f"requires_grad has the unknown fields {sorted(unknown)}: a BeamState "
+                f"has the fields {BeamState._fields}"
+            )
+    coordinates = (
+        c.to(dtype=dtype or c.dtype).requires_grad_(name in wanted)
+        for name, c in zip(_COORDINATES, _gather(sim, _PS_COMPS))
     )
+    kin_energy = torch.tensor(
+        sim.beam.ref.kin_energy_MeV,
+        dtype=dtype or torch.float64,
+        requires_grad="kin_energy_MeV" in wanted,
+    )
+    return BeamState(*coordinates, kin_energy)
 
 
-def set_beam_state(sim, x, y, t, px, py, pt):
-    """Write the beam phase space from six 1-D tensors or arrays (see :func:`beam_state`)."""
+def set_beam_state(sim, beam):
+    """Write a beam into ``sim``: its coordinates into the particles, and its kinetic
+    energy, unless None, into the reference particle.
+
+    @param beam a :class:`BeamState` of tensors or arrays (see :func:`beam_state`), or
+                a tuple of its fields; its coordinates have one value per particle of
+                the beam on this rank
+    """
     _require_torch()
     _require_adjoint()
-    _scatter(sim, _PS_COMPS, (x, y, t, px, py, pt))
+    beam = _as_beam_state(beam)
+    _scatter(sim, _PS_COMPS, beam[:6])
+    if beam.kin_energy_MeV is not None:
+        _set_kin_energy(sim, beam.kin_energy_MeV)
 
 
 def _adjoint_param_names(element):
@@ -323,7 +417,7 @@ def lattice_param(
                    ``(element, element_param)`` tuples, without the next argument
     @param element_param the name of the element's parameter, e.g. "k"
     @return the tensor; for a list, the dict ``{(element, element_param): tensor}``
-            that :func:`track` takes as ``params``
+            that :func:`track_particles` takes as ``params``
     """
     _require_torch()
     _require_adjoint()
@@ -422,7 +516,6 @@ if torch is not None:
             ctx,
             sim,
             manifest,
-            return_kin_energy,
             x,
             y,
             t,
@@ -437,7 +530,7 @@ if torch is not None:
                 _set_param(element, name, param_values[slot])
             # and the kinetic energy of the reference particle at the entrance
             if kin_energy is not None:
-                sim.beam.ref.set_kin_energy_MeV(float(kin_energy))
+                _set_kin_energy(sim, kin_energy)
 
             # write the input beam state, run the gradient-free forward tracker; the
             # reference particle of sim stays at the entrance (see the module doc)
@@ -460,13 +553,12 @@ if torch is not None:
 
             ctx.sim = sim
             ctx.manifest = manifest
-            ctx.return_kin_energy = return_kin_energy
             # the rest energy, for the derivatives of the kinetic energies by refpart.pt
             ctx.mass_MeV = entrance_ref.mass_MeV
             ctx.energy_meta = (
                 (kin_energy.dtype, kin_energy.device)
                 if kin_energy is not None
-                else (torch.float64, x.device)
+                else (torch.float64, torch.device("cpu"))
             )
             # the passed parameters as the elements hold them (in their precision), for
             # the backward pass: other forward passes can set other values before it
@@ -492,21 +584,19 @@ if torch is not None:
             # restore it and re-run.
             ctx.save_for_backward(*out_tensors)
             ctx.final_ref = final_ref
-            if return_kin_energy:
-                dtype, device = ctx.energy_meta
-                exit_energy = torch.tensor(
-                    final_ref.kin_energy_MeV, dtype=dtype, device=device
-                )
-                return (*out_tensors, exit_energy)
-            return out_tensors
+            # and the kinetic energy of the reference particle at the exit
+            dtype, device = ctx.energy_meta
+            exit_energy = torch.tensor(
+                final_ref.kin_energy_MeV, dtype=dtype, device=device
+            )
+            return (*out_tensors, exit_energy)
 
         @staticmethod
-        def backward(ctx, gx, gy, gt, gpx, gpy, gpt, *g_kin_energy):
+        def backward(ctx, gx, gy, gt, gpx, gpy, gpt, g_exit_energy):
             sim = ctx.sim
             grads_out = [gx, gy, gt, gpx, gpy, gpt]
-            g_exit_energy = g_kin_energy[0] if g_kin_energy else None
-            # inputs: sim, manifest, return_kin_energy, 6 state, kin_energy, params
-            n_before_params = 10
+            # inputs: sim, manifest, 6 coordinates, kin_energy, params
+            n_before_params = 9
 
             # the cotangents of the outputs the loss does not use are None (zero)
             if all(g is None for g in grads_out) and g_exit_energy is None:
@@ -574,7 +664,7 @@ if torch is not None:
                             & set(_cxx.reference_energy_params(sim, eidx))
                         }
                     )
-                    energy.entrance = ctx.needs_input_grad[9]
+                    energy.entrance = ctx.needs_input_grad[8]
                     if g_exit_energy is not None:
                         energy.exit_cotangent = -ctx.mass_MeV * float(g_exit_energy)
                     param_grads = _cxx.track_particles_adjoint(
@@ -586,10 +676,10 @@ if torch is not None:
             finally:
                 sim.beam.set_ref_particle(found_ref)
 
-            # dL/d(initial state) for the state inputs that need it (inputs 2-7 of
+            # dL/d(initial state) for the coordinates that need it (inputs 2-7 of
             # forward): copies, since the next backward pass overwrites the
             # cotangent components and torch may keep a returned tensor as .grad
-            wanted = ctx.needs_input_grad[3:9]
+            wanted = ctx.needs_input_grad[2:8]
             gathered = iter(_gather(sim, [n for n, w in zip(names, wanted) if w]))
             grad_state = tuple(
                 next(gathered).to(dtype=ctx.dtype, device=ctx.device) if w else None
@@ -615,42 +705,38 @@ if torch is not None:
                     dtype=dtype,
                     device=device,
                 )
-            # grads for (sim, manifest, return_kin_energy) are None; then 6 state
-            # grads, the entrance energy grad, then param grads
-            return (None, None, None, *grad_state, grad_energy, *grad_params)
+            # grads for (sim, manifest) are None; then 6 state grads, the entrance
+            # energy grad, then param grads
+            return (None, None, *grad_state, grad_energy, *grad_params)
 
 
-def track(
-    sim,
-    x,
-    y,
-    t,
-    px,
-    py,
-    pt,
-    params=None,
-    *,
-    kin_energy_MeV=None,
-    return_kin_energy=False,
-):
+def track_particles(sim, beam, params=None) -> BeamState:
     """Differentiably track a beam through ``sim``'s lattice.
 
     @param sim an :class:`ImpactX` whose lattice and beam are configured
-    @param x,y,t,px,py,pt initial beam-state tensors (see :func:`beam_state`)
+    @param beam the beam at the lattice entrance, a :class:`BeamState` (see
+                :func:`beam_state`) or a tuple of its fields; its kinetic energy, unless
+                None, is set in the reference particle of ``sim``, like a parameter
     @param params optional dict ``{(element, element_param): tensor}`` of element
                   parameters to differentiate w.r.t.; element is the element's
                   position in the lattice, where a negative one counts from the end, or
                   its name (see :func:`lattice_param`)
-    @param kin_energy_MeV optional 0-d tensor: the kinetic energy of the reference
-                  particle at the lattice entrance, in MeV, set like a parameter
-                  (see :func:`reference_kin_energy`)
-    @param return_kin_energy also return the kinetic energy of the reference particle
-                  at the lattice exit, in MeV, as a 0-d tensor
-    @return a 6-tuple of output beam-state tensors (x,y,t,px,py,pt), with the exit
-            kinetic energy as a seventh entry if return_kin_energy
+    @return the beam at the lattice exit, a :class:`BeamState`: its coordinates are
+            relative to the reference particle at the exit, and its kinetic energy is
+            that of the reference particle there, as a 0-d tensor of the dtype and
+            device of the entrance energy (a float or None: float64 on the CPU)
     """
     _require_torch()
     _require_adjoint()
+    beam = _as_beam_state(beam)
+    kin_energy = beam.kin_energy_MeV
+    if kin_energy is not None and not isinstance(kin_energy, torch.Tensor):
+        kin_energy = torch.tensor(float(kin_energy), dtype=torch.float64)
+    if kin_energy is not None and kin_energy.numel() != 1:
+        raise ValueError(
+            "kin_energy_MeV is the kinetic energy of the reference particle, one "
+            f"value, got a tensor of shape {tuple(kin_energy.shape)}"
+        )
     _validate_adjoint(sim)
     # Add the cotangent runtime components up front (idempotent), so the beam's
     # SoA schema is fixed before the first forward track. Adding them later (e.g.
@@ -658,32 +744,6 @@ def track(
     # collect_lost_particles keeps attribute-aligned with the beam.
     _cxx.add_cotangent_components(sim, False)
     manifest, param_tensors = _build_manifest(sim, params)
-    if kin_energy_MeV is not None and kin_energy_MeV.numel() != 1:
-        raise ValueError(
-            "kin_energy_MeV is the kinetic energy of the reference particle, one "
-            f"value, got a tensor of shape {tuple(kin_energy_MeV.shape)}"
-        )
-    return _ReversibleTrack.apply(
-        sim,
-        manifest,
-        bool(return_kin_energy),
-        x,
-        y,
-        t,
-        px,
-        py,
-        pt,
-        kin_energy_MeV,
-        *param_tensors,
-    )
-
-
-def reference_kin_energy(sim, *, requires_grad: bool = True, dtype=None):
-    """Return a 0-d torch tensor seeded with the kinetic energy of the reference
-    particle of ``sim``, in MeV, for the ``kin_energy_MeV`` input of :func:`track`."""
-    _require_torch()
-    return torch.tensor(
-        sim.beam.ref.kin_energy_MeV,
-        dtype=dtype or torch.float64,
-        requires_grad=requires_grad,
+    return BeamState(
+        *_ReversibleTrack.apply(sim, manifest, *beam[:6], kin_energy, *param_tensors)
     )

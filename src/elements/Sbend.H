@@ -415,7 +415,7 @@ namespace impactx::elements
         amrex::ParticleReal m_curvature; //! signed curvature 1/rc in 1/m (0: straight)
 
 #ifdef ImpactX_ADJOINT
-        /** Differentiable float parameters, in grad_* order (autograd glue). */
+        /** Differentiable float parameters, in grad_* order (autodiff glue). */
         static constexpr std::array<char const *, 2> adjoint_param_names = {"ds", "curvature"};
         IMPACTX_DECLARE_ADJOINT_MEMBERS(SbendGPU)
 #endif // ImpactX_ADJOINT

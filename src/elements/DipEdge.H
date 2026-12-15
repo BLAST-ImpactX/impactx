@@ -489,7 +489,7 @@ namespace impactx::elements
         bool m_modify_ref_part; //! apply fringe field to reference particle (true/false)
 
 #ifdef ImpactX_ADJOINT
-        /** Differentiable float parameters, in grad_* order (autograd glue). */
+        /** Differentiable float parameters, in grad_* order (autodiff glue). */
         static constexpr std::array<char const *, 4> adjoint_param_names = {"psi", "rc", "g", "K2"};
 
         /** Does the VJP cover this element: one of the linear models?

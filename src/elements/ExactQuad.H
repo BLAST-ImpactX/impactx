@@ -541,7 +541,7 @@ namespace impactx::elements
         int m_mapsteps; //! number of integration steps per slice
 
 #ifdef ImpactX_ADJOINT
-        /** Differentiable float parameters, in grad_* order (autograd glue). */
+        /** Differentiable float parameters, in grad_* order (autodiff glue). */
         static constexpr std::array<char const *, 2> adjoint_param_names = {"ds", "k"};
         IMPACTX_DECLARE_INTEGRATED_ADJOINT_MEMBERS(ExactQuadGPU)
 #endif // ImpactX_ADJOINT

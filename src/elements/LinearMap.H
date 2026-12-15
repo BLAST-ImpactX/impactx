@@ -298,7 +298,7 @@ namespace impactx::elements
         }
 
 #ifdef ImpactX_ADJOINT
-        /** Differentiable parameters, in grad_* order (autograd glue): ds and the 6x6
+        /** Differentiable parameters, in grad_* order (autodiff glue): ds and the 6x6
          *  transport map R, whose 36 values follow in row-major order. R must stay
          *  symplectic: the backward pass inverts the map with its symplectic inverse. */
         static constexpr std::array<char const *, 2> adjoint_param_names = {"ds", "R"};

@@ -331,7 +331,7 @@ namespace impactx::elements
         amrex::ParticleReal m_kt; //! focusing t strength in 1/m
 
 #ifdef ImpactX_ADJOINT
-        /** Differentiable float parameters, in grad_* order (autograd glue). */
+        /** Differentiable float parameters, in grad_* order (autodiff glue). */
         static constexpr std::array<char const *, 4> adjoint_param_names = {"ds", "kx", "ky", "kt"};
         IMPACTX_DECLARE_ADJOINT_MEMBERS(ConstFGPU)
 #endif // ImpactX_ADJOINT

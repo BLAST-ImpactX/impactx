@@ -381,7 +381,7 @@ namespace impactx::elements
         amrex::ParticleReal m_phase; //! reference RF phase in degrees.
 
 #ifdef ImpactX_ADJOINT
-        /** Differentiable float parameters, in grad_* order (autograd glue).
+        /** Differentiable float parameters, in grad_* order (autodiff glue).
          *
          * V and phase also change the energy of the reference particle, and with it
          * the maps of all elements after this one: their gradients include the

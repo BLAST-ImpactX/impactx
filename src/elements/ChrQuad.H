@@ -358,7 +358,7 @@ namespace impactx::elements
         int m_unit; //! unit specification for quad strength
 
 #ifdef ImpactX_ADJOINT
-        /** Differentiable float parameters, in grad_* order (autograd glue). */
+        /** Differentiable float parameters, in grad_* order (autodiff glue). */
         static constexpr std::array<char const *, 2> adjoint_param_names = {"ds", "k"};
         IMPACTX_DECLARE_ADJOINT_MEMBERS(ChrQuadGPU)
 #endif // ImpactX_ADJOINT

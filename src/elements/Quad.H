@@ -322,7 +322,7 @@ namespace impactx::elements
         amrex::ParticleReal m_k; //! quadrupole strength in 1/m
 
 #ifdef ImpactX_ADJOINT
-        /** Differentiable float parameters, in grad_* order (autograd glue). */
+        /** Differentiable float parameters, in grad_* order (autodiff glue). */
         static constexpr std::array<char const *, 2> adjoint_param_names = {"ds", "k"};
         IMPACTX_DECLARE_ADJOINT_MEMBERS(QuadGPU)
 #endif // ImpactX_ADJOINT

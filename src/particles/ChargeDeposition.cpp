@@ -21,7 +21,12 @@
 #include <AMReX_ParallelDescriptor.H>
 #include <AMReX_ParticleTile.H>
 
+#ifdef AMREX_USE_OMP
+#   include <omp.h>
+#endif
+
 #include <array>
+#include <cstddef>
 
 
 namespace impactx
@@ -94,6 +99,120 @@ namespace impactx
         return rho_2d;
     }
 
+#ifndef AMREX_USE_GPU
+namespace
+{
+    /** Largest total size of the per-thread charge arrays of the whole-box deposition
+     *
+     * Above this, DepositCharge uses tile-sized arrays, which need a Redistribute
+     * of the particles into the tiles of their positions.
+     */
+    constexpr std::size_t max_whole_box_deposit_bytes = std::size_t(1) << 30;  // 1 GiB
+
+    /** Deposit with shape order N into one array per OpenMP thread that spans the whole box
+     *
+     * Particles may be in any tile of the box. Each thread deposits the particles of the
+     * tiles it iterates over into its own array, which is then added to rho.
+     *
+     * @param pc the particle container, with a single box on level 0
+     * @param rho_at_level charge density on level 0
+     * @param gm geometry of level 0
+     * @param charge charge of the reference particle in C
+     */
+    template<int depos_order>
+    void
+    deposit_into_whole_box (
+        ImpactXParticleContainer & pc,
+        amrex::MultiFab & rho_at_level,
+        amrex::Geometry const & gm,
+        amrex::ParticleReal const charge
+    )
+    {
+        using namespace amrex::literals;
+
+        // the box with guard nodes, at its lower end in index and physical space
+        amrex::Box const box = rho_at_level.fabbox(0);
+        amrex::RealBox const grid_box{box, gm.CellSize(), gm.ProbLo()};
+        amrex::XDim3 const xyzmin = {grid_box.lo(0), grid_box.lo(1), grid_box.lo(2)};
+        amrex::Dim3 const lo = amrex::lbound(box);
+        amrex::XDim3 const dinv = {1.0_rt/gm.CellSize(0), 1.0_rt/gm.CellSize(1), 1.0_rt/gm.CellSize(2)};
+
+        int const * const ion_lev = nullptr;
+        int const n_rz_azimuthal_modes = 0;  // RZ modes (unused)
+
+        // cells of the box, grown by the guard cells that the particle shape does not need
+        amrex::IntVect const range = rho_at_level.nGrowVect() - amrex::IntVect(depos_order / 2 + 1);
+        amrex::Box const valid_range = amrex::grow(pc.ParticleBoxArray(0)[0], range);
+        auto const plo = gm.ProbLoArray();
+        auto const dxi = gm.InvCellSizeArray();
+        amrex::Box const domain = gm.Domain();
+
+#ifdef AMREX_USE_OMP
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
+#endif
+        {
+            amrex::FArrayBox local_rho(box, 1);
+            local_rho.setVal<amrex::RunOn::Host>(0.0_rt);
+
+            using ParIt = ImpactXParticleContainer::iterator;
+            for (ParIt pti(pc, 0); pti.isValid(); ++pti) {
+                long const np = pti.numParticles();
+                auto const & soa_real = pti.GetStructOfArrays().GetRealData();
+                amrex::ParticleReal const * const wp = soa_real[RealSoA::w].dataPtr();
+                GetParticlePosition<PIdx> const GetPosition(pti);
+
+                // as in ablastr::particles::deposit_charge, but for the whole box
+                using CellAssignor = ParIt::CellAssignor;
+                auto const ptd = pti.GetParticleTile().getConstParticleTileData();
+                long num_out_of_range = 0;
+                for (long i = 0; i < np; ++i) {
+                    auto const p = ptd[i];
+                    if (p.id().is_valid() &&
+                        !valid_range.contains(CellAssignor{}(p, plo, dxi, domain))) {
+                        ++num_out_of_range;
+                    }
+                }
+                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(num_out_of_range == 0,
+                    "Particles shape does not fit within the box used for charge deposition");
+
+                doChargeDepositionShapeN<depos_order>(
+                    GetPosition, wp, ion_lev, local_rho, np,
+                    dinv, xyzmin, lo, charge, n_rz_azimuthal_modes);
+            }
+
+            // threads add different parts of the box at the same time
+            rho_at_level[0].lockAdd(local_rho, box, box, 0, 0, 1);
+        }
+    }
+} // namespace
+#endif
+
+    bool
+    ImpactXParticleContainer::DepositIsTileIndependent () const
+    {
+        if (amrex::ParallelDescriptor::NProcs() != 1) { return false; }
+        if (this->finestLevel() != 0) { return false; }
+
+        amrex::BoxArray const & ba = this->ParticleBoxArray(0);
+        if (ba.size() != 1) { return false; }
+
+#ifdef AMREX_USE_GPU
+        // particles deposit directly into rho, but ablastr::particles::deposit_charge
+        // checks that each is in its tile
+        return amrex::numTilesInBox(ba[0], do_tiling, tile_size) == 1;
+#else
+        // memory of the per-thread charge arrays: nodal box with guard nodes
+        int nthreads = 1;
+#if defined(AMREX_USE_OMP)
+        nthreads = omp_get_max_threads();
+#endif
+        int const num_guards = m_particle_shape.value_or(1) / 2 + 1;
+        amrex::Box const box = amrex::grow(amrex::surroundingNodes(ba[0]), num_guards);
+        std::size_t const bytes = std::size_t(nthreads) * box.numPts() * sizeof(amrex::Real);
+        return bytes <= max_whole_box_deposit_bytes;
+#endif
+    }
+
     void
     ImpactXParticleContainer::DepositCharge (
         std::unordered_map<int, amrex::MultiFab> & rho,
@@ -117,6 +236,10 @@ namespace impactx
             (space_charge == SpaceChargeAlgo::True_2D ||
              space_charge == SpaceChargeAlgo::True_2p5D);
 
+        // a single box: deposit into arrays that span it, not into tile-sized arrays
+        bool const whole_box = DepositIsTileIndependent();
+        amrex::ignore_unused(whole_box);  // GPU: one tile, which spans the box
+
         // reset the values in rho to zero
         int const nLevel = this->finestLevel();
         for (int lev = 0; lev <= nLevel; ++lev) {
@@ -130,6 +253,20 @@ namespace impactx
             // get simulation geometry information
             amrex::Geometry const & gm = this->Geom(lev);
 
+#ifndef AMREX_USE_GPU
+            if (whole_box)
+            {
+                amrex::ParticleReal const charge = m_refpart.charge;  // in SI [C]
+                switch (m_particle_shape.value()) {
+                    case 1: deposit_into_whole_box<1>(*this, rho_at_level, gm, charge); break;
+                    case 2: deposit_into_whole_box<2>(*this, rho_at_level, gm, charge); break;
+                    case 3: deposit_into_whole_box<3>(*this, rho_at_level, gm, charge); break;
+                    case 4: deposit_into_whole_box<4>(*this, rho_at_level, gm, charge); break;
+                    default: throw std::runtime_error("DepositCharge: Particle shape must be <= 4");
+                }
+            }
+            else
+#endif
             // Loop over particle tiles and deposit charge on each level
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())

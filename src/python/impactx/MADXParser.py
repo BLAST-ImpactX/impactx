@@ -241,13 +241,17 @@ class MADXLexer:
             while self._peek() is not None and self._peek().isdigit():
                 chars.append(self._advance())
 
-        # Exponent (E, e, D, d)
-        if self._peek() is not None and self._peek().upper() in "ED":
-            chars.append(self._advance())
-            if self._peek() in "+-":
+        # Only consume an exponent if it has digits. In an unquoted string
+        # such as TYPE=2ENTRY the E starts the next token.
+        if self._peek() in ("E", "e", "D", "d"):
+            signed = self._peek(1) in ("+", "-")
+            digit = self._peek(2 if signed else 1)
+            if digit is not None and digit.isdigit():
                 chars.append(self._advance())
-            while self._peek() is not None and self._peek().isdigit():
-                chars.append(self._advance())
+                if signed:
+                    chars.append(self._advance())
+                while self._peek() is not None and self._peek().isdigit():
+                    chars.append(self._advance())
 
         value_str = "".join(chars).upper().replace("D", "E")
         try:
@@ -2501,13 +2505,32 @@ class MADXParser:
             self.tokens[start:end] + [eof], file=last.file or self._current_file
         )
 
-    def _parse_expression(self, *, attribute: bool = False) -> Expression:
+    def _parse_expression(
+        self, *, attribute: bool = False, negated_flags: bool = False
+    ) -> Expression:
         """Parse a value up to the next comma or semicolon.
 
         :param attribute: the value of a command or element attribute. As in MAD-X
             (mad_cmdpar.c, decode_par), TRUE, FALSE and a {...} array end there, so
             that the next attribute can follow without a comma.
+        :param negated_flags: a minus followed by a flag can start the next
+            parameter, as in OPTION, RBARC=FALSE -WARN.
         """
+        # Do not split an arithmetic expression such as FALSE+1 or TRUE-S.
+        first = self._current()
+        if (
+            attribute
+            and first.type == TokenType.IDENTIFIER
+            and first.value in ("true", "false")
+        ):
+            following = self._peek(1).type
+            if following == TokenType.IDENTIFIER or (
+                negated_flags
+                and following == TokenType.MINUS
+                and self._peek(2).type == TokenType.IDENTIFIER
+            ):
+                return VariableExpr(self._advance().value)
+
         # Find the extent of the expression (until comma, semicolon, or rparen at depth 0)
         start = self.pos
         array = attribute and self._current().type == TokenType.LBRACE
@@ -2539,14 +2562,6 @@ class MADXParser:
             self.pos += 1
 
         end = self.pos
-        first = self.tokens[start]
-        if (
-            attribute
-            and first.type == TokenType.IDENTIFIER
-            and first.value in ("true", "false")
-        ):
-            end = start + 1
-
         hint = "missing comma or operator?" if attribute else "missing operator?"
         expr = self._expression_parser(start, end).parse_complete_expression(hint)
         self.pos = end
@@ -2573,7 +2588,12 @@ class MADXParser:
         text = token.spelling
         while (
             self._current().type
-            not in (TokenType.COMMA, TokenType.SEMICOLON, TokenType.EOF)
+            not in (
+                TokenType.COMMA,
+                TokenType.SEMICOLON,
+                TokenType.RBRACE,
+                TokenType.EOF,
+            )
             and self._current().line == token.line
             and self._current().column == token.column + len(token.spelling)
         ):
@@ -2685,7 +2705,9 @@ class MADXParser:
             elif attr_name == "sequence":
                 sequence_name = self._parse_beam_name()
             else:
-                exprs[attr_name] = self._parse_expression(attribute=True)
+                exprs[attr_name] = self._parse_expression(
+                    attribute=True, negated_flags=attr_name in ("bunched", "radiate")
+                )
 
         self._expect(TokenType.SEMICOLON)
 
@@ -2970,7 +2992,9 @@ class MADXParser:
 
             if self._current().type in (TokenType.EQUALS, TokenType.COLON_EQUALS):
                 self._advance()
-                expr = self._parse_expression(attribute=True)
+                expr = self._parse_expression(
+                    attribute=True, negated_flags=opt_name != "fdstep"
+                )
                 value = self.context.evaluate(expr)
             else:
                 # Bare flag means "set true" unless explicitly negated.

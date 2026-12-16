@@ -1088,7 +1088,9 @@ TOTAL_NONE = BEAM%NOSUCH->ENERGY;
         ),
         ("BEAM, RADIATE;", None, {"radiate": 1.0, "bunched": 1.0}),
         ("BEAM, -RADIATE, -BUNCHED;", None, {"radiate": 0.0, "bunched": 0.0}),
+        ("BEAM, RADIATE=TRUE, BUNCHED=FALSE;", None, {"radiate": 1.0, "bunched": 0.0}),
         ("BEAM, RADIATE=TRUE BUNCHED=FALSE;", None, {"radiate": 1.0, "bunched": 0.0}),
+        ("BEAM, RADIATE=TRUE -BUNCHED;", None, {"radiate": 1.0, "bunched": 0.0}),
         # a quoted sequence name keeps its case, so `a` keeps the default beam
         (
             'BEAM, PARTICLE=ELECTRON, ENERGY=2; BEAM, SEQUENCE="A", PARTICLE=PROTON, ENERGY=5;',
@@ -1343,6 +1345,8 @@ def test_use_skips_an_unknown_sequence(statement, skipped):
         ("IF (V = 3) { V=1; };", 2, "Use == for a comparison"),
         ("IF (V > 2) { V=1 };", 2, "Expected SEMICOLON, got RBRACE"),
         ('ADD2EXPR, VAR=V, EXPR="2 3";', 2, "token '3'"),
+        ('ADD2EXPR, VAR=V, EXPR="2E";', 2, "token 'E'"),
+        ("IF (V > 2) { Q: QUADRUPOLE, TYPE=MX};", 2, "Expected SEMICOLON"),
     ],
 )
 def test_trailing_expression_tokens(tmp_madx, statement, line, message):
@@ -1351,6 +1355,30 @@ def test_trailing_expression_tokens(tmp_madx, statement, line, message):
         MADXParser().parse(path)
     assert excinfo.value.file == path
     assert excinfo.value.line_number == line
+
+
+def test_boolean_at_start_of_numeric_expression():
+    parser = MADXParser()
+    parser.parse_string(
+        """
+S = 0.25;
+Q: QUADRUPOLE, K1=FALSE+1, L=TRUE-S;
+"""
+    )
+    q = parser.getElement("q")
+    assert q.attributes["l"] == 0.75
+    assert q.attributes["k1"] == 1.0
+    parser.parse_string("Q, K1=FALSE*2;")
+    assert parser.getElement("q").attributes["k1"] == 0.0
+
+
+def test_exponent_or_unquoted_type():
+    parser = MADXParser()
+    parser.parse_string("Q: QUADRUPOLE, TYPE=2ENTRY K1=2D-2, L=1E+1;")
+    q = parser.getElement("q")
+    assert q.attributes["type"] == "2entry"
+    assert q.attributes["k1"] == tight_approx(0.02)
+    assert q.attributes["l"] == 10.0
 
 
 def test_lenient_commas():
@@ -1905,15 +1933,16 @@ WHILE (-(N+1)^2 > -10) { N = N + 1; };
     assert parser.getVariable("n") == 3.0
 
 
-def test_power_sign_add2expr():
+@pytest.mark.parametrize("expression", ["-a^2", "-a^2;"])
+def test_power_sign_add2expr(expression):
     """A quoted ``ADD2EXPR`` expression uses the same grammar as other input, and
     can end in a semicolon as in MAD-X."""
     parser = MADXParser()
     parser.parse_string(
-        """\
+        f"""\
 A = 2;
 X := 1;
-ADD2EXPR, VAR=X, EXPR="-a^2;";
+ADD2EXPR, VAR=X, EXPR="{expression}";
 """
     )
     assert parser.getVariable("x") == tight_approx(-3.0)

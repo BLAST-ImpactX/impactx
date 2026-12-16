@@ -134,6 +134,11 @@ namespace impactx
             amrex::ParticleReal slice_ds
         )
         {
+            // move particles lost earlier in this slice, e.g., in the first half of a
+            // Strang split, to another particle container: they must not take part in
+            // the kicks, and a Redistribute would delete them
+            collect_lost_particles(*pc);
+
             // Wakefield calculation: call wakefield function to apply wake effects
             particles::wakefields::HandleWakefield(*pc, element_variant, slice_ds);
 

@@ -24,6 +24,7 @@
 
 #include <memory>
 #include <stdexcept>
+#include <vector>
 
 
 namespace impactx::particles::spacecharge
@@ -32,10 +33,11 @@ namespace detail
 {
     /** Whether a Redistribute after ResizeMesh would not change the space-charge result
      *
-     * With a dynamically sized domain, ResizeMesh just made the domain enclose
-     * all particles. If charge deposition also does not depend on which tile of
-     * their box the particles are in, a Redistribute would only spend a pass over
-     * all particles to sort them into tiles.
+     * With a dynamically sized domain and padding around the beam, ResizeMesh just
+     * made the domain enclose all particles. If charge deposition also does not
+     * depend on which tile of their box the particles are in, and no particle is
+     * invalid, a Redistribute would only spend a pass over all particles to sort
+     * them into tiles.
      *
      * @param pc the particle container, after ResizeMesh
      * @return true if Redistribute can be skipped
@@ -48,7 +50,17 @@ namespace detail
         pp_geometry.query("dynamic_size", dynamic_size);
         if (!dynamic_size) { return false; }
 
-        return pc.DepositIsTileIndependent();
+        // without padding, the outermost particles are on the upper domain boundary,
+        // which Redistribute treats as outside of the domain
+        std::vector<amrex::Real> prob_relative{3.0};
+        pp_geometry.queryarr("prob_relative", prob_relative);
+        if (!(prob_relative.at(0) > 1.0)) { return false; }
+
+        if (!pc.DepositIsTileIndependent()) { return false; }
+
+        // particles lost earlier in this slice are invalid until the end of the slice,
+        // and Redistribute removes them before they deposit charge
+        return pc.TotalNumberOfParticles(false, true) == pc.TotalNumberOfParticles(true, true);
     }
 } // namespace detail
 

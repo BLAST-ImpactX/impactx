@@ -140,6 +140,13 @@ namespace
         int const * const ion_lev = nullptr;
         int const n_rz_azimuthal_modes = 0;  // RZ modes (unused)
 
+        // cells of the box, grown by the guard cells that the particle shape does not need
+        amrex::IntVect const range = rho_at_level.nGrowVect() - amrex::IntVect(depos_order / 2 + 1);
+        amrex::Box const valid_range = amrex::grow(pc.ParticleBoxArray(0)[0], range);
+        auto const plo = gm.ProbLoArray();
+        auto const dxi = gm.InvCellSizeArray();
+        amrex::Box const domain = gm.Domain();
+
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
 #endif
@@ -153,6 +160,20 @@ namespace
                 auto const & soa_real = pti.GetStructOfArrays().GetRealData();
                 amrex::ParticleReal const * const wp = soa_real[RealSoA::w].dataPtr();
                 GetParticlePosition<PIdx> const GetPosition(pti);
+
+                // as in ablastr::particles::deposit_charge, but for the whole box
+                using CellAssignor = ParIt::CellAssignor;
+                auto const ptd = pti.GetParticleTile().getConstParticleTileData();
+                long num_out_of_range = 0;
+                for (long i = 0; i < np; ++i) {
+                    auto const p = ptd[i];
+                    if (p.id().is_valid() &&
+                        !valid_range.contains(CellAssignor{}(p, plo, dxi, domain))) {
+                        ++num_out_of_range;
+                    }
+                }
+                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(num_out_of_range == 0,
+                    "Particles shape does not fit within the box used for charge deposition");
 
                 doChargeDepositionShapeN<depos_order>(
                     GetPosition, wp, ion_lev, local_rho, np,

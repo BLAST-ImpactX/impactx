@@ -300,8 +300,8 @@ namespace impactx
          * OpenMP thread that spans the whole box, and particle tiles only split
          * the particles among the threads. On GPU, this needs a single tile.
          *
-         * If all particles are also inside that box, a Redistribute would not
-         * change the result of DepositCharge, so it can be skipped.
+         * If all particles are also valid and inside that box, a Redistribute
+         * would not change the result of DepositCharge, so it can be skipped.
          *
          * @return true if particles do not need to be in the tile of their position
          */

@@ -198,6 +198,11 @@ class RefPart:
         Get reference particle charge to mass ratio [C/kg]
         """
     @property
+    def radius_classical_m(self) -> float:
+        """
+        Get reference particle classical radius [m]
+        """
+    @property
     def rigidity_Tm(self) -> float:
         """
         Get reference particle magnetic rigidity Brho [T*m]
@@ -1143,6 +1148,7 @@ class ImpactX:
         | elements.ChrDrift
         | elements.ChrPlasmaLens
         | elements.ChrQuad
+        | elements.ChrSoftQuadrupole
         | elements.ConstF
         | elements.BeamMonitor
         | elements.DipEdge
@@ -1324,6 +1330,7 @@ def push(
     | elements.ChrDrift
     | elements.ChrPlasmaLens
     | elements.ChrQuad
+    | elements.ChrSoftQuadrupole
     | elements.ConstF
     | elements.BeamMonitor
     | elements.DipEdge
@@ -1372,6 +1379,7 @@ def push(
     | elements.ChrDrift
     | elements.ChrPlasmaLens
     | elements.ChrQuad
+    | elements.ChrSoftQuadrupole
     | elements.ConstF
     | elements.BeamMonitor
     | elements.DipEdge
@@ -1416,6 +1424,7 @@ def reverse(
     | elements.ChrDrift
     | elements.ChrPlasmaLens
     | elements.ChrQuad
+    | elements.ChrSoftQuadrupole
     | elements.ConstF
     | elements.BeamMonitor
     | elements.DipEdge

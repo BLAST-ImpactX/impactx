@@ -92,30 +92,27 @@ namespace impactx::particles::wakefields
 
     /** Interpolated User-Defined Wake Function
      *
-     * The values are tabulated at the separations i * dz, @see elements::mixin::ShortRangeWake
+     * The values are tabulated at the separations z_data, @see elements::mixin::ShortRangeWake
      *
      * @param[in] s separation between source and test particle [m]
+     * @param[in] z_data strictly increasing separations of the tabulated values [m]
      * @param[in] wake_data tabulated single-particle wake function supplied by user [V/(C*m)],
      *                      positive where it decelerates a trailing particle
-     * @param[in] n_data number of tabulated values in wake_data, at least two
-     * @param[in] dz spacing of the tabulated values [m]
-     * @return value wake function [V/(C*m)], zero outside the tabulated range
+     * @param[in] n_data number of tabulated values in z_data and wake_data, at least two
+     * @return value wake function [V/(C*m)], interpolated linearly between the tabulated
+     *         values and zero outside the tabulated range
      */
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     amrex::Real
     w_user (
         amrex::Real s,
+        amrex::Real const * z_data,
         amrex::Real const * wake_data,
-        int const n_data,
-        amrex::Real const dz
+        int const n_data
     )
     {
-        using namespace amrex::literals;
-
         // outside the tabulated range the wake function is not defined: it is taken as zero
-        if (s < 0_rt || s > static_cast<amrex::Real>(n_data - 1) * dz) { return 0_rt; }
-
-        return InterpolateLinear1D(s, wake_data, n_data, 0_rt, 1_rt / dz);
+        return InterpolateLinear1D<BoundaryCondition::ZeroValue>(s, z_data, wake_data, n_data);
     }
 
     /** CSR Wake Function

@@ -52,11 +52,9 @@ namespace impactx::particles::spacecharge
 
         bool apply_longitudinal_kick = true;
 
-        [[maybe_unused]] auto const [x_min, y_min, t_min, x_max, y_max, t_max] =
-            pc.MinAndMaxPositions();
-
-        amrex::Real bin_min = t_min;
-        amrex::Real bin_max = t_max;
+        // longitudinal extent of the 1D charge density (2.5D model only)
+        amrex::Real bin_min = 0.0_rt;
+        amrex::Real bin_max = 0.0_rt;
         amrex::Real inv_bin_size = 0.0_rt;
 
         // charge density and its slope at the grid points of Deposit1D
@@ -71,6 +69,11 @@ namespace impactx::particles::spacecharge
             }
 
             pp_algo.queryAdd("apply_longitudinal_kick", apply_longitudinal_kick);
+
+            [[maybe_unused]] auto const [x_min, y_min, t_min, x_max, y_max, t_max] =
+                pc.MinAndMaxPositions();
+            bin_min = t_min;
+            bin_max = t_max;
             charge_distribution = Deposit1D( pc, bin_min, bin_max, num_bins);
 
             // distance between the grid points, which lie on bin_min, bin_max and in between

@@ -80,7 +80,7 @@ namespace impactx::particles::spacecharge
                 std::unordered_map<std::string, amrex::ParticleReal> const rbc = diagnostics::reduced_beam_characteristics(pc);
                 amrex::ParticleReal const sigt = rbc.at("sig_t");
                 amrex::ParticleReal const beta_gamma = pc.GetRefParticle().beta_gamma();
-                long_scale = 1.103_rt * beta_gamma * sigt;
+                long_scale = (rbc.at("charge_C") == 0.0_prt)? 1.0_rt : 1.103_rt * beta_gamma * sigt;
             }
 
             pp_algo.queryWithParser("gauss_long_scale", long_scale);

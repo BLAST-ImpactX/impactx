@@ -358,6 +358,22 @@ if(ImpactX_COMPUTE STREQUAL CUDA)
             CUDA_STANDARD_REQUIRED ON
         )
     endif()
+
+    # A static Ascent contains relocatable device code (Viskores, VTK-h, Devil Ray)
+    # that must be device linked into the executable or shared library. CMake adds
+    # this step on its own only for relocatable device code it builds (RDC), not for
+    # an imported library, so we request it. With a shared Ascent, this step has no
+    # relocatable device code to link.
+    if(ImpactX_ASCENT)
+        foreach(ImpactX_tgt IN LISTS _ALL_TARGETS)
+            get_target_property(_ImpactX_tgt_type ${ImpactX_tgt} TYPE)
+            if(NOT _ImpactX_tgt_type STREQUAL "STATIC_LIBRARY")
+                set_target_properties(${ImpactX_tgt} PROPERTIES
+                    CUDA_RESOLVE_DEVICE_SYMBOLS ON)
+            endif()
+        endforeach()
+        unset(_ImpactX_tgt_type)
+    endif()
 endif()
 
 # fancy binary name for build variants

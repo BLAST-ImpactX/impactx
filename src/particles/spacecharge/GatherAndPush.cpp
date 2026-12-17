@@ -73,7 +73,7 @@ namespace impactx::particles::spacecharge
             }
 
             pp_algo.queryAdd("apply_longitudinal_kick", apply_longitudinal_kick);
-            if (apply_longitudinal_kick) {
+            if (apply_longitudinal_kick && !pp_algo.contains("gauss_long_scale")) {
                 // set the default value of long_scale.
                 // note: the default value below is the optimal value minimizing the L2-norm
                 // of the error in the on-axis longitudinal field Ez for a 3D Gaussian bunch

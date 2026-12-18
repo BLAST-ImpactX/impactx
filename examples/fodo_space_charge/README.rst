@@ -53,6 +53,27 @@ We run the following script to analyze correctness:
       :caption: You can copy this file from ``examples/fodo_space_charge/analysis_fodo_envelope_sc.py``.
 
 
+Match
+-----
+
+With ImpactX built with `clad <https://github.com/vgvassilev/clad>`__ (``-DImpactX_CLAD=ON``),
+``impactx.envelope_match_fodo`` evaluates the periodic-envelope matching error of this FODO cell
+at given quadrupole strengths, starting from the simulation's initial envelope, together with the
+gradient clad generates in reverse (``mode="backward"``) or forward (``mode="forward"``) mode.
+The script below matches the cell with scipy's optimizers, gradient-free and with the clad
+gradient, and reports how many evaluations each needed and what one evaluation costs:
+
+.. literalinclude:: run_fodo_envelope_match_sc.py
+   :language: python3
+   :caption: You can copy this file from ``examples/fodo_space_charge/run_fodo_envelope_match_sc.py``.
+
+.. dropdown:: Script ``analysis_fodo_envelope_match_sc.py``
+
+   .. literalinclude:: analysis_fodo_envelope_match_sc.py
+      :language: python3
+      :caption: You can copy this file from ``examples/fodo_space_charge/analysis_fodo_envelope_match_sc.py``.
+
+
 .. _examples-fodo-Gaussian-sc:
 
 FODO Cell with 3D Gaussian Space Charge Using Particle Tracking

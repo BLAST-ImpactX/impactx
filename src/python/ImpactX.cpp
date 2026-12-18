@@ -777,7 +777,8 @@ void init_ImpactX (py::module& m)
         )
 
         .def("finalize", &ImpactX::finalize,
-             "Deallocate all contexts and data."
+             "Deallocate all contexts and data.\n\n"
+             "Also finalizes AMReX, if ImpactX initialized it."
         )
         .def("init_grids", &ImpactX::init_grids,
              "Initialize AMReX blocks/grids for domain decomposition & space charge mesh.\n\n"

@@ -351,6 +351,17 @@ Collective Effects & Overall Simulation Parameters
 
       This must come first, before particle beams and lattice elements are initialized.
 
+      This also initializes AMReX, if it is not initialized yet.
+      Note that ImpactX changes default parameters of the AMReX initialization.
+
+   .. py:method:: finalize()
+
+      Finalize the lattice elements, empty the lattice and release all data of this simulation.
+      This is also called when the simulation object is destroyed.
+
+      If ImpactX initialized AMReX, then this also finalizes AMReX.
+      If AMReX was initialized by the caller, e.g., with ``amrex.space3d.initialize()``, then it stays initialized and the caller finalizes it.
+
    .. py:method:: add_particles(charge_C, distr, npart, spinv=None)
 
       Particle tracking mode: Generate and add n particles to the particle container.

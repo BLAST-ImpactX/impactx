@@ -638,6 +638,8 @@ class ImpactX:
     def finalize(self) -> None:
         """
         Deallocate all contexts and data.
+
+        Also finalizes AMReX, if ImpactX initialized it.
         """
     def init_beam_distribution_from_inputs(self) -> None: ...
     def init_envelope(

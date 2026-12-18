@@ -21,6 +21,7 @@ def get_element_color_palette(palette="cern-lhc", plot_library="mpl"):
         and combined-function magnets green;
         or ``"fnal-iota"``: dipoles blue, quadrupoles green, sextupoles (multipoles) yellow,
         nonlinear lenses red and RF cavities tan.
+        In all, dipole edges (``DipEdge``) are a lighter color of the dipoles.
     plot_library : str
         ``"mpl"`` for matplotlib colors, else plain color names.
     """
@@ -29,6 +30,8 @@ def get_element_color_palette(palette="cern-lhc", plot_library="mpl"):
             "Quad": "tab:blue",
             "Multipole": "tab:orange",
             "Sbend": "tab:green",
+            # edge focusing of the dipoles: tab:green, 40% lighter
+            "DipEdge": "#80c680",
             "CFbend": "tab:olive",  # TODO: improve and plot as two on top of each other
             "ConstF": "tab:red",
             "ChrPlasmaLens": "tab:red",
@@ -49,6 +52,8 @@ def get_element_color_palette(palette="cern-lhc", plot_library="mpl"):
             # dipoles
             "Sbend": "tab:blue",
             "ThinDipole": "tab:blue",
+            # edge focusing of the dipoles: tab:blue, 40% lighter
+            "DipEdge": "#79add2",
             # quadrupoles
             "Quad": "tab:red",
             # sextupoles
@@ -70,6 +75,8 @@ def get_element_color_palette(palette="cern-lhc", plot_library="mpl"):
             # dipoles
             "Sbend": "tab:blue",
             "ThinDipole": "tab:blue",
+            # edge focusing of the dipoles: tab:blue, 40% lighter
+            "DipEdge": "#79add2",
             # quadrupoles
             "Quad": "tab:green",
             # sextupoles

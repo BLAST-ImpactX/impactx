@@ -26,6 +26,7 @@
 #include <AMReX_Extension.H>
 #include <AMReX_ParallelDescriptor.H>
 #include <AMReX_ParallelReduce.H>
+#include <AMReX_Print.H>
 #include <AMReX_Particle.H>
 #include <AMReX_REAL.H>
 #include <AMReX_Reduce.H>
@@ -34,6 +35,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iomanip>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -482,6 +484,14 @@ namespace impactx::elements
                 m_luminosity.push_back(compute_luminosity(pc));
                 m_luminosity_step.push_back(step);
                 m_luminosity_period.push_back(period);
+                if (!m_luminosity_print_name.empty()) {
+                    // as the other ImpactX messages: newline first, none at the end
+                    amrex::Print() << "\nBeamBeam3D " << m_luminosity_print_name
+                                   << ": luminosity per crossing = " << std::scientific
+                                   << std::setprecision(10) << m_luminosity.back()
+                                   << std::defaultfloat << " 1/m^2 (step " << step
+                                   << ", period " << period << ")";
+                }
             }
             mixin::BeamOptic<BeamBeam3DGPU>::operator()(pc, step, period);
         }
@@ -622,6 +632,9 @@ namespace impactx::elements
         std::vector<double> m_luminosity;  //! recorded luminosity per bunch crossing [1/m^2]
         std::vector<int> m_luminosity_step;  //! global step of every recorded luminosity
         std::vector<int> m_luminosity_period;  //! period (turn) of every recorded luminosity
+        //! if not empty, also print every recorded luminosity with this element name
+        //! (set for elements from an inputs file, which have no other access to it)
+        std::string m_luminosity_print_name;
 
       private:
         /** Boost the strong-beam slices and fill the flat slice table (host)

@@ -71,6 +71,14 @@ Space Charge
    examples/fodo_space_charge/README.rst
    examples/space_charge_gaussian_kick/README.rst
 
+Beam-Beam Interaction
+"""""""""""""""""""""
+
+.. toctree::
+   :maxdepth: 1
+
+   examples/beambeam/README.rst
+
 Short-Range Wakefields
 """"""""""""""""""""""
 

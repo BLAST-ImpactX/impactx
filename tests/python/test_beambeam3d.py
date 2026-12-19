@@ -16,6 +16,7 @@ The element is a port of BeamBeamBiGaussian3D from Xfields. Covered here:
 - particle-by-particle agreement with Xfields (if installed)
 - the internal slicing of a Gaussian strong bunch (port of the Xfields TempSlicer)
 - the luminosity per bunch crossing, against an exact sum and against Xfields
+- reading the element from an inputs file
 - (de)serialization, copies and input validation
 """
 
@@ -39,7 +40,9 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def track(species, kin_energy_MeV, bb, x, px, y, py, t, pt, charge_qe=None, mass_MeV=None):
+def track(
+    species, kin_energy_MeV, bb, x, px, y, py, t, pt, charge_qe=None, mass_MeV=None
+):
     """Track particles through a lattice with a single BeamBeam3D element.
 
     Returns the final (x, px, y, py, t, pt) as an (n, 6) array in input order and the
@@ -118,7 +121,9 @@ def test_round_beam_head_on_analytic():
     dpzeta = (Fx^2 + Fy^2) / 4.
     """
     sigma = 2.0e-6
-    bb = elements.BeamBeam3D(phi=0.0, other_beam_charge_qe=-1.0, **single_slice(sigma, sigma))
+    bb = elements.BeamBeam3D(
+        phi=0.0, other_beam_charge_qe=-1.0, **single_slice(sigma, sigma)
+    )
 
     x, y = transverse_grid(sigma, sigma)
     zero = np.zeros_like(x)
@@ -134,8 +139,12 @@ def test_round_beam_head_on_analytic():
 
     np.testing.assert_allclose(out[:, 0], x, rtol=0, atol=1e-20)
     np.testing.assert_allclose(out[:, 2], y, rtol=0, atol=1e-20)
-    np.testing.assert_allclose(out[:, 1], Fx, rtol=1e-12, atol=1e-12 * np.max(np.abs(Fx)))
-    np.testing.assert_allclose(out[:, 3], Fy, rtol=1e-12, atol=1e-12 * np.max(np.abs(Fy)))
+    np.testing.assert_allclose(
+        out[:, 1], Fx, rtol=1e-12, atol=1e-12 * np.max(np.abs(Fx))
+    )
+    np.testing.assert_allclose(
+        out[:, 3], Fy, rtol=1e-12, atol=1e-12 * np.max(np.abs(Fy))
+    )
     np.testing.assert_allclose(out[:, 4], 0.0, rtol=0, atol=1e-20)
     np.testing.assert_allclose(out[:, 5], pt_expected, rtol=1e-10, atol=1e-24)
 
@@ -178,8 +187,12 @@ def test_elliptic_beam_bassetti_erskine(flat):
     Ksl = kick_factor(refinfo, 1.0e11, 1.0, 1.0)
 
     # CERNLIB / Gautschi w(z): absolute accuracy < 0.5e-10
-    np.testing.assert_allclose(out[:, 1], Ksl * Ex, rtol=0, atol=1e-8 * np.max(np.abs(Ksl * Ex)))
-    np.testing.assert_allclose(out[:, 3], Ksl * Ey, rtol=0, atol=1e-8 * np.max(np.abs(Ksl * Ey)))
+    np.testing.assert_allclose(
+        out[:, 1], Ksl * Ex, rtol=0, atol=1e-8 * np.max(np.abs(Ksl * Ex))
+    )
+    np.testing.assert_allclose(
+        out[:, 3], Ksl * Ey, rtol=0, atol=1e-8 * np.max(np.abs(Ksl * Ey))
+    )
 
     # like charges repel
     assert np.all(out[:, 1] * x >= 0.0)
@@ -257,7 +270,9 @@ def test_rotation_invariance():
             slices_py=list(cen[:, 3]),
             **sigma_kwargs(Sig),
         )
-        out, _ = track("positron", 45.6e3, bb, u[:, 0], u[:, 1], u[:, 2], u[:, 3], t, pt)
+        out, _ = track(
+            "positron", 45.6e3, bb, u[:, 0], u[:, 1], u[:, 2], u[:, 3], t, pt
+        )
         return out
 
     out0 = run(0.0)
@@ -572,7 +587,9 @@ def test_sliced_bunch_equals_explicit_slices(mode):
 
     g = elements.BeamBeam3D.gaussian_slicing(11, mode, sigma_z=1.5e-2)
     np.testing.assert_allclose(bb.slice_z, g["z"], rtol=1e-15, atol=0)
-    np.testing.assert_allclose(bb.slice_num_particles, 2.0e11 * np.array(g["weights"]), rtol=1e-15)
+    np.testing.assert_allclose(
+        bb.slice_num_particles, 2.0e11 * np.array(g["weights"]), rtol=1e-15
+    )
 
     explicit = sliced_element(
         num_particles=None,
@@ -600,7 +617,9 @@ def test_sliced_bunch_to_dict_roundtrip():
     assert d["sigma_z"] == pytest.approx(1.5e-2)
     assert d["n_slices"] == 11
     assert d["slicing_mode"] == "shatilov"
-    assert d["slices_Sigma_11"] == pytest.approx([1e-10] * 11)  # one number -> all slices
+    assert d["slices_Sigma_11"] == pytest.approx(
+        [1e-10] * 11
+    )  # one number -> all slices
 
     cls = getattr(elements, d.pop("type"))
     del d["ds"]
@@ -611,7 +630,9 @@ def test_sliced_bunch_to_dict_roundtrip():
 
     # explicitly given slices serialize without slicing parameters
     d = make_element().to_dict()
-    assert all(d[k] is None for k in ("num_particles", "sigma_z", "n_slices", "slicing_mode"))
+    assert all(
+        d[k] is None for k in ("num_particles", "sigma_z", "n_slices", "slicing_mode")
+    )
 
 
 @pytest.mark.parametrize(
@@ -624,7 +645,14 @@ def test_sliced_bunch_to_dict_roundtrip():
         (dict(n_slices=0), "positive integer"),
         (dict(slices_Sigma_22=[1e-8] * 3), "same length"),
     ],
-    ids=["unknown_mode", "missing_n_slices", "both_given", "sigma_z", "n_slices", "length"],
+    ids=[
+        "unknown_mode",
+        "missing_n_slices",
+        "both_given",
+        "sigma_z",
+        "n_slices",
+        "length",
+    ],
 )
 def test_sliced_bunch_invalid_input(overrides, match):
     with pytest.raises(ValueError, match=match):
@@ -664,7 +692,9 @@ def test_compare_xsuite_sliced(mode):
         other_beam_q0=-1.0,
         slices_other_beam_num_particles=ts.bin_weights * N,
         slices_other_beam_zeta_center=ts.bin_centers,
-        **{f"slices_other_beam_Sigma_{k}": np.full(n_slices, v) for k, v in sig.items()},
+        **{
+            f"slices_other_beam_Sigma_{k}": np.full(n_slices, v) for k, v in sig.items()
+        },
     )
 
     rng = np.random.default_rng(11)
@@ -725,6 +755,7 @@ def test_compare_xsuite_sliced(mode):
 # Luminosity (flag_luminosity), as computed by the Xfields element
 # ----------------------------------------------------------------------
 
+
 def make_sim():
     sim = ImpactX()
     sim.space_charge = False
@@ -746,7 +777,14 @@ def add_particles(sim, species, kin_energy_MeV, x, px, y, py, t, pt, n_real):
 
 def phase_space(sim):
     df = sim.beam.to_df(local=True).reset_index(drop=True).sort_values("idcpu")
-    cols = ["position_x", "momentum_x", "position_y", "momentum_y", "position_t", "momentum_t"]
+    cols = [
+        "position_x",
+        "momentum_x",
+        "position_y",
+        "momentum_y",
+        "position_t",
+        "momentum_t",
+    ]
     return df[cols].to_numpy(), df["weighting"].to_numpy()
 
 
@@ -819,7 +857,11 @@ def test_luminosity_recording():
         assert len(bb.luminosity) == 2 and bb.luminosity_period == [3, 4]
 
         bb.clear_luminosity()
-        assert bb.luminosity == [] and bb.luminosity_step == [] and bb.luminosity_period == []
+        assert (
+            bb.luminosity == []
+            and bb.luminosity_step == []
+            and bb.luminosity_period == []
+        )
 
         # recorded during lattice tracking, on the element object in the lattice
         sim.lattice.append(bb)
@@ -858,6 +900,54 @@ def test_luminosity_skips_lost_particles():
         assert bb.luminosity == pytest.approx([expected], rel=1e-12)
     finally:
         sim.finalize()
+
+
+def lumi_ip(beam_1, beam_2):
+    """Analytic luminosity per bunch crossing [1/m^2] of two Gaussian bunches
+
+    Crossing at half angle phi in the horizontal plane, without hourglass effect and pinch.
+    Every beam has its own Piwinski angle and effective horizontal size; for symmetric
+    beams, pass the same parameters twice.
+
+    Each beam: dict with bunch_intensity, sigma_x, sigma_y, sigma_z [m] and phi [rad].
+    """
+
+    def sigma_x_eff(b):
+        piwi = b["sigma_z"] / b["sigma_x"] * np.tan(b["phi"])
+        return b["sigma_x"] * np.sqrt(1 + piwi**2)
+
+    return (
+        beam_1["bunch_intensity"]
+        * beam_2["bunch_intensity"]
+        / (
+            2
+            * np.pi
+            * np.hypot(sigma_x_eff(beam_1), sigma_x_eff(beam_2))
+            * np.hypot(beam_1["sigma_y"], beam_2["sigma_y"])
+        )
+    )
+
+
+def test_lumi_ip_formula():
+    """The analytic formula: symmetric limit, asymmetric beams, head-on limit"""
+    N, sx, sy, sz, phi = 2.0e11, 1.0e-5, 5.0e-8, 1.0e-2, 15e-3
+    beam = dict(bunch_intensity=N, sigma_x=sx, sigma_y=sy, sigma_z=sz, phi=phi)
+
+    # identical beams: N^2 / (4 pi sigma_x sigma_y sqrt(1 + piwi^2))
+    piwi = sz / sx * np.tan(phi)
+    expected = N**2 / (4 * np.pi * sx * sy * np.sqrt(1 + piwi**2))
+    assert lumi_ip(beam, beam) == pytest.approx(expected, rel=1e-14)
+
+    # head-on: N1 N2 / (2 pi Sigma_x Sigma_y)
+    b1 = dict(beam, phi=0.0)
+    b2 = dict(b1, bunch_intensity=1.5e11, sigma_x=2.0e-5, sigma_y=1.0e-7)
+    expected = N * 1.5e11 / (2 * np.pi * np.hypot(sx, 2.0e-5) * np.hypot(sy, 1.0e-7))
+    assert lumi_ip(b1, b2) == pytest.approx(expected, rel=1e-14)
+
+    # asymmetric beams: symmetric in the two beams, and both enter
+    b2 = dict(beam, bunch_intensity=1.5e11, sigma_x=2.0e-5, sigma_z=5e-3)
+    assert lumi_ip(beam, b2) == pytest.approx(lumi_ip(b2, beam), rel=1e-15)
+    assert lumi_ip(beam, b2) != pytest.approx(lumi_ip(beam, beam), rel=1e-3)
 
 
 @pytest.mark.parametrize("case", ["ttbar_xfields_test", "coupled_tilted"])
@@ -905,7 +995,9 @@ def test_luminosity_vs_xsuite(case):
         alpha=alpha,
         slices_other_beam_num_particles=slicer.bin_weights * N,
         slices_other_beam_zeta_center=slicer.bin_centers,
-        **{f"slices_other_beam_Sigma_{k}": np.full(n_slices, v) for k, v in sig.items()},
+        **{
+            f"slices_other_beam_Sigma_{k}": np.full(n_slices, v) for k, v in sig.items()
+        },
         flag_luminosity=1,
     )
     line = xt.Line(elements=[xs_el])
@@ -919,7 +1011,9 @@ def test_luminosity_vs_xsuite(case):
     lumi_xsuite = record.lumitable.luminosity[0]
 
     # ImpactX, same particles; strong bunch sliced by the element
-    ratio_constants = (1.602176634e-19 / 1.60217662e-19) * (8.854187817620e-12 / 8.8541878188e-12)
+    ratio_constants = (1.602176634e-19 / 1.60217662e-19) * (
+        8.854187817620e-12 / 8.8541878188e-12
+    )
     kin_energy_MeV = (np.sqrt(p0c**2 + mass0**2) - mass0) * 1e-6
     sim = make_sim()
     try:
@@ -933,7 +1027,10 @@ def test_luminosity_vs_xsuite(case):
         beam.add_n_particles(*[np.ascontiguousarray(v) for v in arr], qm_eev, N * Q_E)
 
         lumi = {}
-        for label, scale in [("as is", 1.0), ("constants matched", 1.0 / ratio_constants)]:
+        for label, scale in [
+            ("as is", 1.0),
+            ("constants matched", 1.0 / ratio_constants),
+        ]:
             bb = elements.BeamBeam3D(
                 phi=phi,
                 alpha=alpha,
@@ -953,7 +1050,257 @@ def test_luminosity_vs_xsuite(case):
     assert lumi["constants matched"] == pytest.approx(lumi_xsuite, rel=1e-11)
 
     if case == "ttbar_xfields_test":
-        # as in the Xfields test: within 15% of the head-on estimate with Piwinski angle
-        piwi = sz / np.sqrt(sig["11"]) * phi
-        lumi_ip = N**2 / (4 * np.pi * np.sqrt(sig["11"]) * np.sqrt(1 + piwi**2) * np.sqrt(sig["33"]))
-        assert lumi["as is"] == pytest.approx(lumi_ip, rel=0.15)
+        # as in the Xfields test: within 15% of the analytic estimate with Piwinski angle;
+        # symmetric beams: the same parameters for both
+        beam = dict(
+            bunch_intensity=N,
+            sigma_x=np.sqrt(sig["11"]),
+            sigma_y=np.sqrt(sig["33"]),
+            sigma_z=sz,
+            phi=phi,
+        )
+        assert lumi["as is"] == pytest.approx(lumi_ip(beam, beam), rel=0.15)
+
+
+# ----------------------------------------------------------------------
+# Inputs file (type = beam_beam_3d)
+# ----------------------------------------------------------------------
+
+
+def element_from_inputs(sim, tmp_path, name, lines):
+    """Build the lattice from an inputs file with one BeamBeam3D element"""
+    inputs = tmp_path / f"{name}.in"
+    inputs.write_text(
+        f"lattice.elements = {name}\n"
+        f"{name}.type = beam_beam_3d\n" + "".join(f"{name}.{line}\n" for line in lines)
+    )
+    sim.load_inputs_file(str(inputs))
+    sim.init_lattice_elements_from_inputs()
+    assert len(sim.lattice) == 1
+    return sim.lattice[0]
+
+
+def same_tracking(sim, bb_a, bb_b):
+    """Push the same particles through two elements, return both results"""
+    rng = np.random.default_rng(21)
+    n = 50
+    inp = [rng.normal(0, s, n) for s in (2e-5, 1e-4, 1e-7, 1e-4, 1e-2, 1e-3)]
+    out = []
+    for bb in (bb_a, bb_b):
+        sim.beam.clear_particles()
+        add_particles(sim, "positron", 45.6e3, *inp, 1.0e11)
+        bb.push(sim.beam)
+        out.append(phase_space(sim)[0])
+    return out
+
+
+def test_inputs_file_gaussian_slicing(tmp_path):
+    """Gaussian strong bunch with internal slicing, math expressions in the values"""
+    sim = make_sim()
+    try:
+        bb_in = element_from_inputs(
+            sim,
+            tmp_path,
+            "ip_gauss",
+            [
+                "phi = 15e-3",
+                "alpha = 0.2",
+                "other_beam_charge_qe = -1",
+                "num_particles = 2.0e11",
+                "sigma_z = 15.0e-3",
+                "n_slices = 11",
+                "slicing_mode = shatilov",
+                "slices_Sigma_11 = 0.72e-9 * 0.09",
+                "slices_Sigma_22 = 0.72e-9 / 0.09",
+                "slices_Sigma_33 = 2.0e-12 * 0.7e-3",
+                "slices_Sigma_44 = 2.0e-12 / 0.7e-3",
+                "slices_Sigma_13 = 1e-14",
+                "slices_y = 1e-9",
+                "shift = 1e-7 0 0 0 0 0",
+                "scale_strength = 0.5",
+                "flag_luminosity = 1",
+            ],
+        )
+        bb_py = elements.BeamBeam3D(
+            phi=15e-3,
+            alpha=0.2,
+            other_beam_charge_qe=-1.0,
+            num_particles=2.0e11,
+            sigma_z=15.0e-3,
+            n_slices=11,
+            slicing_mode="shatilov",
+            slices_Sigma_11=0.72e-9 * 0.09,
+            slices_Sigma_22=0.72e-9 / 0.09,
+            slices_Sigma_33=2.0e-12 * 0.7e-3,
+            slices_Sigma_44=2.0e-12 / 0.7e-3,
+            slices_Sigma_13=1e-14,
+            slices_y=1e-9,
+            shift=[1e-7, 0, 0, 0, 0, 0],
+            scale_strength=0.5,
+            flag_luminosity=True,
+            name="ip_gauss",
+        )
+        assert isinstance(bb_in, elements.BeamBeam3D)
+        assert bb_in.slicing_mode == "shatilov" and bb_in.n_slices == 11
+        d_in, d_py = bb_in.to_dict(), bb_py.to_dict()
+        assert d_in.keys() == d_py.keys()
+        for k in d_py:
+            if isinstance(d_py[k], float) or (isinstance(d_py[k], list) and d_py[k]):
+                assert d_in[k] == pytest.approx(d_py[k], rel=1e-15, abs=0), k
+            else:
+                assert d_in[k] == d_py[k], k
+
+        out_in, out_py = same_tracking(sim, bb_in, bb_py)
+        np.testing.assert_array_equal(out_in, out_py)
+    finally:
+        sim.finalize()
+
+
+def test_inputs_file_explicit_slices(tmp_path):
+    """Explicit slices: per-slice arrays and one value for all slices"""
+    sim = make_sim()
+    try:
+        bb_in = element_from_inputs(
+            sim,
+            tmp_path,
+            "ip_explicit",
+            [
+                "phi = 0.0",
+                "other_beam_charge_qe = 1",
+                "slices_num_particles = 1e10 3e10 1e10",
+                "slices_z = 2e-3 0 -2e-3",
+                "slices_x = 1e-7 0 -1e-7",
+                "slices_Sigma_11 = 1e-10",
+                "slices_Sigma_22 = 1e-8 1.1e-8 1.2e-8",
+                "slices_Sigma_33 = 1e-14",
+                # an expression with as many tokens as slices is still one expression
+                "slices_Sigma_44 = 1e-4 * 1e-4",
+            ],
+        )
+        assert bb_in.slicing_mode is None and bb_in.n_slices == 3
+        assert bb_in.to_dict()["slices_Sigma_44"] == pytest.approx([1e-8] * 3)
+        assert bb_in.slice_z == pytest.approx([2e-3, 0.0, -2e-3])
+        assert bb_in.slice_num_particles == pytest.approx([1e10, 3e10, 1e10])
+        assert bb_in.flag_luminosity is False
+
+        bb_py = elements.BeamBeam3D(
+            phi=0.0,
+            other_beam_charge_qe=1.0,
+            slices_num_particles=[1e10, 3e10, 1e10],
+            slices_z=[2e-3, 0.0, -2e-3],
+            slices_x=[1e-7, 0.0, -1e-7],
+            slices_Sigma_11=1e-10,
+            slices_Sigma_22=[1e-8, 1.1e-8, 1.2e-8],
+            slices_Sigma_33=1e-14,
+            slices_Sigma_44=1e-8,
+        )
+        out_in, out_py = same_tracking(sim, bb_in, bb_py)
+        np.testing.assert_array_equal(out_in, out_py)
+    finally:
+        sim.finalize()
+
+
+def test_inputs_file_luminosity_is_printed(tmp_path, capfd):
+    """An element from an inputs file prints its luminosity: no other access to it"""
+    sim = make_sim()
+    try:
+        bb = element_from_inputs(
+            sim,
+            tmp_path,
+            "ip_lumi",
+            [
+                "phi = 0.0",
+                "other_beam_charge_qe = 1",
+                "num_particles = 1e11",
+                "sigma_z = 1e-3",
+                "n_slices = 4",
+                "slices_Sigma_11 = 1e-10",
+                "slices_Sigma_22 = 1e-8",
+                "slices_Sigma_33 = 1e-12",
+                "slices_Sigma_44 = 1e-8",
+                "flag_luminosity = true",
+            ],
+        )
+        rng = np.random.default_rng(4)
+        inp = [rng.normal(0, s, 100) for s in (1e-5, 1e-4, 1e-6, 1e-4, 1e-3, 1e-3)]
+        add_particles(sim, "electron", 45.6e3, *inp, 1.0e11)
+        capfd.readouterr()
+        sim.track_particles()
+        printed = capfd.readouterr().out
+
+        assert len(bb.luminosity) == 1 and bb.luminosity[0] > 0
+        lines = [
+            ln for ln in printed.splitlines() if ln.startswith("BeamBeam3D ip_lumi:")
+        ]
+        assert len(lines) == 1, printed
+        assert float(lines[0].split("=")[1].split()[0]) == pytest.approx(
+            bb.luminosity[0], rel=1e-9
+        )
+
+        # Python-built elements do not print
+        bb_py = elements.BeamBeam3D(**_kwargs(bb))
+        bb_py.push(sim.beam)
+        assert "BeamBeam3D" not in capfd.readouterr().out
+        assert len(bb_py.luminosity) == 1
+    finally:
+        sim.finalize()
+
+
+def _kwargs(bb):
+    """Constructor keywords of an element from its dict"""
+    d = bb.to_dict()
+    del d["type"], d["ds"]
+    return d
+
+
+@pytest.mark.parametrize(
+    "lines, match",
+    [
+        (
+            ["num_particles = 1e11", "sigma_z = 1e-3", "n_slices = 3", "slices_z = 0"],
+            "either",
+        ),
+        (["slices_Sigma_33 = 1e-12"], "either"),
+        (
+            [
+                "num_particles = 1e11",
+                "sigma_z = 1e-3",
+                "n_slices = 3",
+                "slicing_mode = foo",
+            ],
+            "unknown slicing mode",
+        ),
+        (
+            ["num_particles = 1e11", "sigma_z = 1e-3", "n_slices = 3"],
+            "slices_Sigma_33 is required",
+        ),
+        (
+            [
+                "num_particles = 1e11",
+                "sigma_z = 1e-3",
+                "n_slices = 3",
+                "slices_x = 1e-8 2e-8",
+            ],
+            "one value or one value per slice",
+        ),
+    ],
+    ids=["both_given", "none_given", "unknown_mode", "missing_sigma", "wrong_length"],
+)
+def test_inputs_file_invalid(tmp_path, lines, match):
+    sim = make_sim()
+    try:
+        common = [
+            "phi = 0.0",
+            "other_beam_charge_qe = 1",
+            "slices_Sigma_11 = 1e-10",
+            "slices_Sigma_22 = 1e-8",
+            "slices_Sigma_44 = 1e-8",
+        ]
+        if "slices_Sigma_33 = 1e-12" not in lines and "is required" not in match:
+            common.append("slices_Sigma_33 = 1e-12")
+        with pytest.raises(RuntimeError, match=match):
+            element_from_inputs(
+                sim, tmp_path, f"ip_bad_{abs(hash(tuple(lines)))}", common + lines
+            )
+    finally:
+        sim.finalize()

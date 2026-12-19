@@ -101,6 +101,7 @@ Theory
    theory/coordinates_units
    theory/bending_elements
    theory/softedge_elements
+   theory/beambeam
    theory/beam_distribution
    theory/assumptions
 

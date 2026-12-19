@@ -402,6 +402,141 @@ This requires these additional parameters:
     Rotation error in the transverse plane.
 
 
+``beam_beam_3d``
+^^^^^^^^^^^^^^^^
+
+``beam_beam_3d`` for a thin 6D weak-strong beam-beam interaction with a Gaussian strong beam,
+e.g. for an element ``<bb_name>.type = beam_beam_3d``.
+The strong beam is cut into longitudinal slices, and every particle collides with the slices one
+after the other (Hirata's synchro-beam mapping), with the crossing angle taken into account by a
+Lorentz boost.
+The field of a slice is that of a 2D Gaussian (Bassetti-Erskine formula), at the collision point of
+the particle with the slice (hourglass effect) and in the frame where the slice is uncoupled.
+This is a port of the ``BeamBeamBiGaussian3D`` element of Xfields (Xsuite); see
+:ref:`theory-beambeam` for the model.
+
+The strong beam is given either as a Gaussian bunch that the element slices (as the Xfields
+``TempSlicer``), with ``num_particles``, ``sigma_z``, ``n_slices`` and ``slicing_mode``, or as explicit
+slices with ``slices_num_particles`` and ``slices_z``.
+The transverse slice parameters ``slices_x/px/y/py`` and ``slices_Sigma_ij`` take one value (or math
+expression) for all slices, or one value per slice, separated by spaces.
+
+.. pp:param:: <bb_name>.phi
+    :type: ``float``
+    :unit: rad
+
+    Half crossing angle.
+
+.. pp:param:: <bb_name>.alpha
+    :type: ``float``
+    :unit: rad
+    :default: ``0``
+
+    Crossing plane angle: ``0`` for a horizontal, ``pi/2`` for a vertical crossing.
+
+.. pp:param:: <bb_name>.other_beam_charge_qe
+    :type: ``float``
+    :unit: elementary charge
+
+    Charge of a strong-beam particle.
+
+.. pp:param:: <bb_name>.num_particles
+    :type: ``float``
+
+    Gaussian strong bunch: number of (real) particles of the bunch.
+
+.. pp:param:: <bb_name>.sigma_z
+    :type: ``float``
+    :unit: m
+
+    Gaussian strong bunch: rms bunch length.
+
+.. pp:param:: <bb_name>.n_slices
+    :type: ``integer``
+
+    Gaussian strong bunch: number of longitudinal slices.
+
+.. pp:param:: <bb_name>.slicing_mode
+    :type: ``string``
+    :default: ``unibin``
+
+    Gaussian strong bunch: slicing method, ``unibin`` (uniform slice spacing), ``unicharge`` (equal
+    charge per slice) or ``shatilov`` (in between).
+    The slices span :math:`\pm 5 \sigma_z`.
+
+.. pp:param:: <bb_name>.slices_num_particles
+    :type: list of ``float``
+
+    Explicit slices: number of (real) particles of each slice, from the head to the tail of the
+    strong bunch.
+
+.. pp:param:: <bb_name>.slices_z
+    :type: list of ``float``
+    :unit: m
+
+    Explicit slices: longitudinal position of each slice, positive at the head
+    (:math:`z = -\beta_0 t`), sorted from the head to the tail.
+
+.. pp:param:: <bb_name>.slices_x/px/y/py
+    :link_aliases: <bb_name>.slices_x <bb_name>.slices_px <bb_name>.slices_y <bb_name>.slices_py
+    :type: ``float`` or list of ``float``
+    :unit: m (x, y), dimensionless (px, py)
+    :default: ``0``
+
+    Transverse centroid of the slices, in the lab frame.
+
+.. pp:param:: <bb_name>.slices_Sigma_ij
+    :link_aliases: <bb_name>.slices_Sigma_11 <bb_name>.slices_Sigma_22 <bb_name>.slices_Sigma_33 <bb_name>.slices_Sigma_44
+    :type: ``float`` or list of ``float``
+
+    Second-order transverse moments of the slices in the lab frame, with ``i, j`` in
+    ``1``: x, ``2``: px, ``3``: y, ``4``: py and ``i <= j``, e.g. ``slices_Sigma_11`` for
+    :math:`\langle x^2 \rangle`.
+    ``slices_Sigma_11``, ``slices_Sigma_22``, ``slices_Sigma_33`` and ``slices_Sigma_44`` are
+    required, the correlations ``slices_Sigma_12/13/14/23/24/34`` default to ``0``.
+
+.. pp:param:: <bb_name>.shift
+    :type: list of 6 ``float``
+    :default: ``0 0 0 0 0 0``
+
+    Shift of the particle beam with respect to the strong beam: x, px, y, py, t, pt.
+
+.. pp:param:: <bb_name>.post_subtract
+    :type: list of 6 ``float``
+    :default: ``0 0 0 0 0 0``
+
+    Dipolar effect subtracted after the collision (x, px, y, py, t, pt), scaled with
+    ``scale_strength``.
+
+.. pp:param:: <bb_name>.scale_strength
+    :type: ``float``
+    :default: ``1``
+
+    Scaling factor of the beam-beam force.
+
+.. pp:param:: <bb_name>.min_sigma_diff
+    :type: ``float``
+    :unit: m
+    :default: ``1e-10``
+
+    The field of a round beam is used if :math:`|\sigma_x - \sigma_y|` is smaller than this.
+
+.. pp:param:: <bb_name>.threshold_singular
+    :type: ``float``
+    :default: ``1e-28``
+
+    Threshold for singular configurations of the second-order moments of a slice.
+
+.. pp:param:: <bb_name>.flag_luminosity
+    :type: ``boolean``
+    :default: ``false``
+
+    Compute the luminosity of every collision, as the Xfields element does: the integrated
+    luminosity per bunch crossing (1/m²) from the overlap of the particles with the strong slices.
+    The value is printed for every collision, e.g.
+    ``BeamBeam3D <bb_name>: luminosity per crossing = ... 1/m^2 (step ..., period ...)``.
+
+
 ``beam_monitor``
 ^^^^^^^^^^^^^^^^
 

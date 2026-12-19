@@ -11,6 +11,7 @@
 #define IMPACTX_ELEMENTS_ALL_H
 
 #include "Aperture.H"
+#include "BeamBeam3D.H"
 #include "Buncher.H"
 #include "CFbend.H"
 #include "ChrDrift.H"
@@ -57,6 +58,7 @@ namespace impactx::elements
     using KnownElements = std::variant<
         Empty, /* must be first, so KnownElements creates a default constructor */
         Aperture,
+        BeamBeam3D,
         Buncher,
         CFbend,
         ChrAcc,

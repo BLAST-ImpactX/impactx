@@ -150,6 +150,26 @@ def test_Aperture_periodic(benchmark, sim):
     benchmark.pedantic(el.push, setup=partial(pc_setup, sim), rounds=rounds)
 
 
+def test_BeamBeam3D(benchmark, sim):
+    # strong beam of 5 coupled slices, about the size of the ~3.2e-5 m rms beam of the
+    # sim fixture, with a crossing angle: exercises boost, uncoupling and Faddeeva calls
+    nslices_bb = 5
+    el = elements.BeamBeam3D(
+        name="ip",
+        phi=0.015,
+        alpha=0.3,
+        other_beam_charge_qe=1.0,
+        slices_num_particles=[2.0e10] * nslices_bb,
+        slices_z=[2.0e-3, 1.0e-3, 0.0, -1.0e-3, -2.0e-3],
+        slices_Sigma_11=[9.0e-10] * nslices_bb,
+        slices_Sigma_13=[3.0e-11] * nslices_bb,
+        slices_Sigma_22=[1.0e-9] * nslices_bb,
+        slices_Sigma_33=[1.0e-10] * nslices_bb,
+        slices_Sigma_44=[1.0e-9] * nslices_bb,
+    )
+    benchmark.pedantic(el.push, setup=partial(pc_setup, sim), rounds=rounds)
+
+
 @pytest.mark.parametrize("sim", [True, False], indirect=True, ids=["spin", "nospin"])
 def test_Buncher(benchmark, sim):
     el = elements.Buncher(name="shortrf1", V=0.01, k=15.0)

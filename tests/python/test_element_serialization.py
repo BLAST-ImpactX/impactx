@@ -146,6 +146,70 @@ def all_elements():
         )
     )
 
+    lattice.append(
+        elements.BeamBeam3D(
+            phi=0.015,
+            alpha=0.3,
+            other_beam_charge_qe=-1.0,
+            slices_num_particles=[1.0e10, 3.0e10],
+            slices_z=[1.0e-3, -1.0e-3],
+            slices_x=[1.0e-7, -1.0e-7],
+            slices_px=[1.0e-7, 2.0e-7],
+            slices_y=[-5.0e-9, 5.0e-9],
+            slices_py=[2.0e-8, -2.0e-8],
+            slices_Sigma_11=[1.0e-10, 1.1e-10],
+            slices_Sigma_12=[-1.0e-11, -1.1e-11],
+            slices_Sigma_13=[3.0e-14, 3.1e-14],
+            slices_Sigma_14=[1.0e-15, 1.1e-15],
+            slices_Sigma_22=[1.0e-8, 1.1e-8],
+            slices_Sigma_23=[-1.0e-16, -1.1e-16],
+            slices_Sigma_24=[5.0e-17, 5.1e-17],
+            slices_Sigma_33=[9.0e-16, 9.1e-16],
+            slices_Sigma_34=[6.0e-13, 6.1e-13],
+            slices_Sigma_44=[1.0e-8, 1.1e-8],
+            shift=[1.0e-7, 2.0e-7, 3.0e-9, 4.0e-9, 5.0e-6, 6.0e-6],
+            post_subtract=[1.0e-9, 2.0e-9, 3.0e-11, 4.0e-11, 5.0e-8, 6.0e-8],
+            scale_strength=0.5,
+            min_sigma_diff=1.0e-11,
+            threshold_singular=1.0e-30,
+            flag_luminosity=True,
+            name="test_beambeam3d",
+        )
+    )
+
+    # strong bunch given as a Gaussian, sliced by the element
+    lattice.append(
+        elements.BeamBeam3D(
+            phi=0.012,
+            alpha=0.2,
+            other_beam_charge_qe=1.0,
+            num_particles=2.0e11,
+            sigma_z=1.5e-2,
+            n_slices=7,
+            slicing_mode="shatilov",
+            slices_x=1.0e-7,
+            slices_px=2.0e-7,
+            slices_y=-5.0e-9,
+            slices_py=2.0e-8,
+            slices_Sigma_11=1.0e-10,
+            slices_Sigma_12=-1.0e-11,
+            slices_Sigma_13=3.0e-14,
+            slices_Sigma_14=1.0e-15,
+            slices_Sigma_22=1.0e-8,
+            slices_Sigma_23=-1.0e-16,
+            slices_Sigma_24=5.0e-17,
+            slices_Sigma_33=9.0e-16,
+            slices_Sigma_34=6.0e-13,
+            slices_Sigma_44=1.0e-8,
+            shift=[1.0e-7, 2.0e-7, 3.0e-9, 4.0e-9, 5.0e-6, 6.0e-6],
+            post_subtract=[1.0e-9, 2.0e-9, 3.0e-11, 4.0e-11, 5.0e-8, 6.0e-8],
+            scale_strength=0.5,
+            min_sigma_diff=1.0e-11,
+            threshold_singular=1.0e-30,
+            name="test_beambeam3d_sliced",
+        )
+    )
+
     monitor = elements.BeamMonitor(
         name="test_monitor",
         backend="h5",

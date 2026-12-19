@@ -842,6 +842,327 @@ void init_elements(py::module& m)
     register_reverse(py_Aperture);
     register_copy(py_Aperture);
 
+    py::class_<BeamBeam3D, elements::mixin::Named, elements::mixin::Thin, py::smart_holder> py_BeamBeam3D(me, "BeamBeam3D");
+    {
+        // per-slice transverse values: one number for all slices, or one value per slice
+        using SliceValues = std::variant<double, std::vector<double>>;
+        auto expand = [](std::optional<SliceValues> const & v, std::size_t n) {
+            if (!v) { return std::vector<double>(n, 0.0); }
+            if (std::holds_alternative<double>(*v)) {
+                return std::vector<double>(n, std::get<double>(*v));
+            }
+            return std::get<std::vector<double>>(*v);  // length checked by the element
+        };
+        auto parse_mode = [](std::string const & mode) {
+            try {
+                return amrex::getEnum<elements::SlicingMode>(mode);
+            } catch (std::runtime_error const &) {
+                throw py::value_error(
+                    "BeamBeam3D: unknown slicing_mode '" + mode +
+                    "', use 'unibin', 'unicharge' or 'shatilov'");
+            }
+        };
+        // the dict stores ParticleReal values, also in single-precision builds
+        auto pr = [](std::vector<double> const & v) -> ElementPropertyTypes {
+            return std::vector<amrex::ParticleReal>(v.begin(), v.end());
+        };
+        auto prs = [](double v) -> ElementPropertyTypes {
+            return static_cast<amrex::ParticleReal>(v);
+        };
+
+        py_BeamBeam3D
+        .def("__repr__",
+             [](BeamBeam3D const & bb) {
+                 return element_name(
+                    bb,
+                    std::make_pair("phi", bb.m_phi),
+                    std::make_pair("alpha", bb.m_alpha),
+                    std::make_pair("n_slices", bb.m_nslices)
+                );
+             }
+        )
+        .def("to_dict",
+            [pr, prs](BeamBeam3D const & bb) {
+                auto const & sl = bb.m_slices_lab;
+                auto const & g = bb.m_slicing;
+                ElementPropertyTypes const none = py::none();
+                return element_dict(
+                    bb,
+                    std::make_pair("phi", prs(bb.m_phi)),
+                    std::make_pair("alpha", prs(bb.m_alpha)),
+                    std::make_pair("other_beam_charge_qe", prs(bb.m_other_beam_q_qe)),
+                    // either explicit slices ...
+                    std::make_pair("slices_num_particles", g ? none : pr(sl.num_particles)),
+                    std::make_pair("slices_z", g ? none : pr(sl.z)),
+                    // ... or a Gaussian slicing
+                    std::make_pair("num_particles", g ? prs(g->num_particles) : none),
+                    std::make_pair("sigma_z", g ? prs(g->sigma_z) : none),
+                    std::make_pair("n_slices",
+                        g ? ElementPropertyTypes(g->n_slices) : none),
+                    std::make_pair("slicing_mode",
+                        g ? ElementPropertyTypes(amrex::getEnumNameString(g->mode)) : none),
+                    std::make_pair("slices_x", pr(sl.x)),
+                    std::make_pair("slices_px", pr(sl.px)),
+                    std::make_pair("slices_y", pr(sl.y)),
+                    std::make_pair("slices_py", pr(sl.py)),
+                    std::make_pair("slices_Sigma_11", pr(sl.Sigma_11)),
+                    std::make_pair("slices_Sigma_12", pr(sl.Sigma_12)),
+                    std::make_pair("slices_Sigma_13", pr(sl.Sigma_13)),
+                    std::make_pair("slices_Sigma_14", pr(sl.Sigma_14)),
+                    std::make_pair("slices_Sigma_22", pr(sl.Sigma_22)),
+                    std::make_pair("slices_Sigma_23", pr(sl.Sigma_23)),
+                    std::make_pair("slices_Sigma_24", pr(sl.Sigma_24)),
+                    std::make_pair("slices_Sigma_33", pr(sl.Sigma_33)),
+                    std::make_pair("slices_Sigma_34", pr(sl.Sigma_34)),
+                    std::make_pair("slices_Sigma_44", pr(sl.Sigma_44)),
+                    std::make_pair("shift", pr(bb.m_shift_in)),
+                    std::make_pair("post_subtract", pr(bb.m_post_subtract_in)),
+                    std::make_pair("scale_strength", prs(bb.m_scale_strength)),
+                    std::make_pair("min_sigma_diff", prs(bb.m_min_sigma_diff)),
+                    std::make_pair("threshold_singular", prs(bb.m_threshold_singular)),
+                    std::make_pair("flag_luminosity", ElementPropertyTypes(bb.m_flag_luminosity))
+                );
+            }
+        )
+        .def(py::init([expand, parse_mode](
+                 double phi,
+                 double alpha,
+                 double other_beam_charge_qe,
+                 std::optional<std::vector<double>> slices_num_particles,
+                 std::optional<std::vector<double>> slices_z,
+                 std::optional<double> num_particles,
+                 std::optional<double> sigma_z,
+                 std::optional<int> n_slices,
+                 std::optional<std::string> slicing_mode,
+                 std::optional<SliceValues> slices_x,
+                 std::optional<SliceValues> slices_px,
+                 std::optional<SliceValues> slices_y,
+                 std::optional<SliceValues> slices_py,
+                 SliceValues slices_Sigma_11,
+                 std::optional<SliceValues> slices_Sigma_12,
+                 std::optional<SliceValues> slices_Sigma_13,
+                 std::optional<SliceValues> slices_Sigma_14,
+                 SliceValues slices_Sigma_22,
+                 std::optional<SliceValues> slices_Sigma_23,
+                 std::optional<SliceValues> slices_Sigma_24,
+                 SliceValues slices_Sigma_33,
+                 std::optional<SliceValues> slices_Sigma_34,
+                 SliceValues slices_Sigma_44,
+                 std::vector<double> shift,
+                 std::vector<double> post_subtract,
+                 double scale_strength,
+                 double min_sigma_diff,
+                 double threshold_singular,
+                 bool flag_luminosity,
+                 std::optional<std::string> name
+             )
+             {
+                 bool const explicit_slices = slices_num_particles || slices_z;
+                 bool const gaussian = num_particles || sigma_z || n_slices || slicing_mode;
+                 if (explicit_slices == gaussian) {
+                     throw py::value_error(
+                         "BeamBeam3D: give either the strong-beam slices (slices_num_particles, "
+                         "slices_z) or a Gaussian strong bunch to slice (num_particles, sigma_z, "
+                         "n_slices, optionally slicing_mode)");
+                 }
+                 if (explicit_slices && !(slices_num_particles && slices_z)) {
+                     throw py::value_error(
+                         "BeamBeam3D: slices_num_particles and slices_z are needed together");
+                 }
+                 if (gaussian && !(num_particles && sigma_z && n_slices)) {
+                     throw py::value_error(
+                         "BeamBeam3D: num_particles, sigma_z and n_slices are needed to slice "
+                         "the strong bunch");
+                 }
+                 std::size_t const n = explicit_slices
+                     ? slices_num_particles->size()
+                     : static_cast<std::size_t>(std::max(*n_slices, 0));
+
+                 elements::StrongBeamSlices sl;
+                 sl.x = expand(slices_x, n);
+                 sl.px = expand(slices_px, n);
+                 sl.y = expand(slices_y, n);
+                 sl.py = expand(slices_py, n);
+                 sl.Sigma_11 = expand(slices_Sigma_11, n);
+                 sl.Sigma_12 = expand(slices_Sigma_12, n);
+                 sl.Sigma_13 = expand(slices_Sigma_13, n);
+                 sl.Sigma_14 = expand(slices_Sigma_14, n);
+                 sl.Sigma_22 = expand(slices_Sigma_22, n);
+                 sl.Sigma_23 = expand(slices_Sigma_23, n);
+                 sl.Sigma_24 = expand(slices_Sigma_24, n);
+                 sl.Sigma_33 = expand(slices_Sigma_33, n);
+                 sl.Sigma_34 = expand(slices_Sigma_34, n);
+                 sl.Sigma_44 = expand(slices_Sigma_44, n);
+
+                 if (explicit_slices) {
+                     sl.num_particles = std::move(*slices_num_particles);
+                     sl.z = std::move(*slices_z);
+                     return new BeamBeam3D(
+                         phi, alpha, other_beam_charge_qe, sl, shift, post_subtract,
+                         scale_strength, min_sigma_diff, threshold_singular, flag_luminosity,
+                         name
+                     );
+                 }
+
+                 elements::StrongBeamSlicing slicing;
+                 slicing.num_particles = *num_particles;
+                 slicing.sigma_z = *sigma_z;
+                 slicing.n_slices = *n_slices;
+                 slicing.mode = parse_mode(slicing_mode.value_or("unibin"));
+                 return new BeamBeam3D(
+                     phi, alpha, other_beam_charge_qe, slicing, sl, shift, post_subtract,
+                     scale_strength, min_sigma_diff, threshold_singular, flag_luminosity, name
+                 );
+             }),
+             py::kw_only(),
+             py::arg("phi"),
+             py::arg("alpha") = 0.0,
+             py::arg("other_beam_charge_qe"),
+             py::arg("slices_num_particles") = py::none(),
+             py::arg("slices_z") = py::none(),
+             py::arg("num_particles") = py::none(),
+             py::arg("sigma_z") = py::none(),
+             py::arg("n_slices") = py::none(),
+             py::arg("slicing_mode") = py::none(),
+             py::arg("slices_x") = py::none(),
+             py::arg("slices_px") = py::none(),
+             py::arg("slices_y") = py::none(),
+             py::arg("slices_py") = py::none(),
+             py::arg("slices_Sigma_11"),
+             py::arg("slices_Sigma_12") = py::none(),
+             py::arg("slices_Sigma_13") = py::none(),
+             py::arg("slices_Sigma_14") = py::none(),
+             py::arg("slices_Sigma_22"),
+             py::arg("slices_Sigma_23") = py::none(),
+             py::arg("slices_Sigma_24") = py::none(),
+             py::arg("slices_Sigma_33"),
+             py::arg("slices_Sigma_34") = py::none(),
+             py::arg("slices_Sigma_44"),
+             py::arg("shift") = std::vector<double>(6, 0.0),
+             py::arg("post_subtract") = std::vector<double>(6, 0.0),
+             py::arg("scale_strength") = 1.0,
+             py::arg("min_sigma_diff") = 1e-10,
+             py::arg("threshold_singular") = 1e-28,
+             py::arg("flag_luminosity") = false,
+             py::arg("name") = py::none(),
+             "A thin 6D weak-strong beam-beam interaction with a sliced Gaussian strong beam "
+             "(Hirata's synchro-beam mapping; crossing angle via a Lorentz boost).\n\n"
+             "The strong bunch is given either\n\n"
+             "- as a Gaussian bunch that is sliced internally, as by the Xfields TempSlicer: "
+             "``num_particles`` (bunch intensity), ``sigma_z`` [m] (rms length), ``n_slices`` "
+             "and ``slicing_mode`` (``\"unibin\"`` (default), ``\"unicharge\"`` or "
+             "``\"shatilov\"``), or\n"
+             "- as explicit slices: ``slices_num_particles`` and ``slices_z`` [m], sorted from "
+             "head to tail, z positive at the head (z = -beta0 * t).\n\n"
+             "``slices_x``, ``slices_px``, ``slices_y``, ``slices_py`` (slice centroids) and "
+             "``slices_Sigma_ij`` (transverse second-order moments, i,j in 1: x, 2: px, 3: y, "
+             "4: py) are given in the lab frame, as one number for all slices or one value per "
+             "slice. ``shift`` and ``post_subtract`` are given in ImpactX units "
+             "(x, px, y, py, t, pt).\n\n"
+             "With ``flag_luminosity=True``, every push records the luminosity per bunch "
+             "crossing [1/m^2] in ``luminosity`` (with ``luminosity_step`` and "
+             "``luminosity_period``), computed as in Xfields. Ported from the "
+             "BeamBeamBiGaussian3D element of Xfields."
+        )
+        .def_static("gaussian_slicing",
+            [parse_mode](int n_slices, std::string const & slicing_mode, double sigma_z) {
+                auto const g = elements::gaussian_slicing(n_slices, parse_mode(slicing_mode));
+                auto scaled = [sigma_z](std::vector<double> v) {
+                    for (double & x : v) { x *= sigma_z; }
+                    return v;
+                };
+                py::dict d;
+                d["z"] = scaled(g.centers);
+                d["weights"] = g.weights;
+                d["edges"] = scaled(g.edges);
+                return d;
+            },
+            py::arg("n_slices"), py::arg("slicing_mode") = "unibin", py::arg("sigma_z") = 1.0,
+            "Longitudinal slicing of a Gaussian bunch, as used by the element (port of the "
+            "Xfields TempSlicer). Returns a dict with the slice centers ``z``, the fraction of "
+            "the bunch intensity per slice ``weights`` and the ``n_slices + 1`` bin ``edges``, "
+            "ordered from head to tail; ``z`` and ``edges`` in units of ``sigma_z``."
+        )
+        .def_property_readonly("phi", [](BeamBeam3D const & bb) { return bb.m_phi; },
+            "half crossing angle in rad")
+        .def_property_readonly("alpha", [](BeamBeam3D const & bb) { return bb.m_alpha; },
+            "crossing plane angle in rad (0: horizontal, pi/2: vertical crossing)")
+        .def_property_readonly("other_beam_charge_qe",
+            [](BeamBeam3D const & bb) { return bb.m_other_beam_q_qe; },
+            "charge of a strong-beam particle in units of the elementary charge")
+        .def_property_readonly("n_slices", [](BeamBeam3D const & bb) { return bb.m_nslices; },
+            "number of strong-beam slices")
+        .def_property_readonly("slicing_mode",
+            [](BeamBeam3D const & bb) -> std::optional<std::string> {
+                if (!bb.m_slicing) { return std::nullopt; }
+                return amrex::getEnumNameString(bb.m_slicing->mode);
+            },
+            "slicing method of the Gaussian strong bunch, None for explicitly given slices")
+        .def_property_readonly("sigma_z",
+            [](BeamBeam3D const & bb) -> std::optional<double> {
+                if (!bb.m_slicing) { return std::nullopt; }
+                return bb.m_slicing->sigma_z;
+            },
+            "rms length of the Gaussian strong bunch in m, None for explicitly given slices")
+        .def_property_readonly("num_particles",
+            [](BeamBeam3D const & bb) {
+                if (bb.m_slicing) { return bb.m_slicing->num_particles; }
+                double sum = 0.0;
+                for (double const n : bb.m_slices_lab.num_particles) { sum += n; }
+                return sum;
+            },
+            "number of particles of the strong bunch")
+        .def_property_readonly("slice_z",
+            [](BeamBeam3D const & bb) { return bb.m_slices_lab.z; },
+            "longitudinal positions of the strong-beam slices in m (lab frame), head first")
+        .def_property_readonly("slice_num_particles",
+            [](BeamBeam3D const & bb) { return bb.m_slices_lab.num_particles; },
+            "number of particles in each strong-beam slice, head first")
+        .def_property_readonly("scale_strength",
+            [](BeamBeam3D const & bb) { return bb.m_scale_strength; },
+            "scaling factor of the beam-beam force")
+        .def_property_readonly("min_sigma_diff",
+            [](BeamBeam3D const & bb) { return bb.m_min_sigma_diff; },
+            "below this |sigma_x - sigma_y| in m, the round-beam field is used")
+        .def_property_readonly("threshold_singular",
+            [](BeamBeam3D const & bb) { return bb.m_threshold_singular; },
+            "threshold for singular configurations of the Sigma matrix")
+        .def_property_readonly("shift", [](BeamBeam3D const & bb) { return bb.m_shift_in; },
+            "weak-beam shift w.r.t. the strong beam (x, px, y, py, t, pt)")
+        .def_property("flag_luminosity",
+            [](BeamBeam3D const & bb) { return bb.m_flag_luminosity; },
+            [](BeamBeam3D & bb, bool flag) { bb.m_flag_luminosity = flag; },
+            "record the luminosity of every push")
+        .def_property_readonly("luminosity",
+            [](BeamBeam3D const & bb) { return bb.luminosity(); },
+            "luminosity per bunch crossing in 1/m^2 of every push with flag_luminosity, in "
+            "the order of the pushes; computed as by the Xfields BeamBeamBiGaussian3D element "
+            "(soft-Gaussian luminosity, from the particles entering the element)")
+        .def_property_readonly("luminosity_step",
+            [](BeamBeam3D const & bb) { return bb.luminosity_step(); },
+            "global step of every recorded luminosity")
+        .def_property_readonly("luminosity_period",
+            [](BeamBeam3D const & bb) { return bb.luminosity_period(); },
+            "period (turn) of every recorded luminosity")
+        .def("clear_luminosity", &BeamBeam3D::clear_luminosity,
+            "delete the recorded luminosity")
+        .def("compute_luminosity",
+            [](BeamBeam3D const & bb, ImpactXParticleContainer & pc) {
+                return bb.compute_luminosity(pc);
+            },
+            py::arg("pc"),
+            "Luminosity per bunch crossing in 1/m^2 of the particle beam ``pc`` colliding with "
+            "the strong beam, without pushing the particles and without recording it.")
+        .def_property_readonly("post_subtract",
+            [](BeamBeam3D const & bb) { return bb.m_post_subtract_in; },
+            "dipolar effect subtracted after the kick (x, px, y, py, t, pt), before scaling "
+            "with scale_strength")
+        ;
+    }
+    register_push(py_BeamBeam3D);
+    register_reverse(py_BeamBeam3D);
+    register_copy(py_BeamBeam3D);
+
     py::class_<ChrDrift, elements::mixin::Named, elements::mixin::Thick, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_ChrDrift(me, "ChrDrift");
     py_ChrDrift
         .def("__repr__",

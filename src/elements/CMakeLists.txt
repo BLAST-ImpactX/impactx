@@ -1,6 +1,7 @@
 target_sources(lib
   PRIVATE
     Aperture.cpp
+    BeamBeam3D.cpp
     Buncher.cpp
     CFbend.cpp
     ChrDrift.cpp

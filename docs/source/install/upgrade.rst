@@ -47,6 +47,26 @@ If your script still needs to initialize AMReX itself, e.g., for an option that 
    sim.finalize()
    amr.finalize()  # add this
 
+``2p5D`` space charge: corrected length scale of the longitudinal kick
+""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""
+
+The longitudinal kick of the ``2p5D`` space charge model depends on a length scale, which is now set by :py:attr:`~impactx.ImpactX.space_charge_gauss_long_scale`, as for ``Gauss2p5D``.
+It defaults to :math:`1.103 \cdot \gamma \cdot \sigma_z` of the current bunch, the typical value for a long bunch in open space.
+Previously, the length scale was fixed to 1 m for all beams, which gave a wrong longitudinal kick unless :math:`\gamma \sigma_z` was close to 1 m.
+The transverse kicks are unchanged.
+
+**What to check in your scripts:** look for ``sim.space_charge = "2p5D"``.
+
+- Rerun these simulations if you rely on the energy spread or the longitudinal phase space, unless the longitudinal kick is disabled.
+- For a long bunch in a conducting pipe, with :math:`\gamma \sigma_z` significantly larger than the pipe radius, set the length scale to the pipe radius:
+
+  .. code-block:: python
+
+     sim.space_charge = "2p5D"
+     sim.space_charge_gauss_long_scale = 25.0e-3  # add this: pipe radius in m
+
+- A value of ``space_charge_gauss_long_scale`` that is already set was ignored by ``2p5D`` and is now used.
+
 26.11
 -----
 

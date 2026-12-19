@@ -132,7 +132,7 @@ Collective Effects & Overall Simulation Parameters
 
    .. py:property:: space_charge_gauss_long_scale
 
-      Longitudinal space charge scale for the Gauss2p5D space charge model.
+      Longitudinal space charge scale for the Gauss2p5D and 2p5D space charge models.
       This is an approximation that only influences the longitudinal momentum (``pt``) kick.
       If not set, it defaults to :math:`1.103 \cdot \gamma \cdot \sigma_z`, estimated in-situ from the
       current reduced beam characteristics (with :math:`\sigma_z` the RMS bunch length), which is a

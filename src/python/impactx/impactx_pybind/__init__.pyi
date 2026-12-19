@@ -198,6 +198,11 @@ class RefPart:
         Get reference particle charge to mass ratio [C/kg]
         """
     @property
+    def radius_classical_m(self) -> float:
+        """
+        Get reference particle classical radius [m]
+        """
+    @property
     def rigidity_Tm(self) -> float:
         """
         Get reference particle magnetic rigidity Brho [T*m]
@@ -633,6 +638,8 @@ class ImpactX:
     def finalize(self) -> None:
         """
         Deallocate all contexts and data.
+
+        Also finalizes AMReX, if ImpactX initialized it.
         """
     def init_beam_distribution_from_inputs(self) -> None: ...
     def init_envelope(
@@ -1044,6 +1051,40 @@ class ImpactX:
         """
     @slice_step_diagnostics.setter
     def slice_step_diagnostics(self, arg1: bool) -> None: ...
+    @property
+    def sort_bin_size(self) -> list[int]:
+        """
+        Size of the sorting bins, in cells per direction, used if ``sort_particles_for_deposition`` is ``False`` (default: [1, 1, 1]).
+        """
+    @sort_bin_size.setter
+    def sort_bin_size(
+        self, arg1: collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex]
+    ) -> None: ...
+    @property
+    def sort_idx_type(self) -> list[int]:
+        """
+        Grid type per direction used to sort particles for deposition: 0 cell-centered, 1 nodal, 2 in between (default: [0, 0, 0]).
+        """
+    @sort_idx_type.setter
+    def sort_idx_type(
+        self, arg1: collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex]
+    ) -> None: ...
+    @property
+    def sort_intervals(self) -> int:
+        """
+        Sort particles before charge deposition every this many slice steps; do not sort if <= 0 (default: 4 for the CUDA and HIP backends, otherwise -1).
+        """
+    @sort_intervals.setter
+    def sort_intervals(
+        self, arg1: typing.SupportsInt | typing.SupportsIndex
+    ) -> None: ...
+    @property
+    def sort_particles_for_deposition(self) -> bool:
+        """
+        Sort particles by cell (x -> y -> z -> ppc) for deposition (``True``) or in bins of ``sort_bin_size`` cells (``False``). ``True`` is only available for CUDA and HIP, where it is the default; otherwise ``False``.
+        """
+    @sort_particles_for_deposition.setter
+    def sort_particles_for_deposition(self, arg1: bool) -> None: ...
     @property
     def space_charge(self) -> str:
         """

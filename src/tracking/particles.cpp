@@ -141,7 +141,12 @@ namespace impactx
             particles::wakefields::HandleISR(*pc, element_variant, slice_ds);
 
             // Space-charge calculation
-            particles::spacecharge::HandleSpacecharge(amr_data, [this](){ this->ResizeMesh(); }, slice_ds);
+            particles::spacecharge::HandleSpacecharge(
+                amr_data,
+                [this](){ this->ResizeMesh(); },
+                slice_ds,
+                m_tracking_state.m_step
+            );
         };
 
         // the external-field transport map ``M`` of one element slice
@@ -204,6 +209,9 @@ namespace impactx
             if (!early_params_checked) { early_params_checked = early_param_check(); }
         };
 
+        // particles may have been marked lost before tracking, e.g., from Python
+        pc->set_may_have_lost_particles(true);
+
         // traverse the lattice, applying the collective kick and the
         // element transport per element slice (\see track_lattice)
         track_lattice(
@@ -212,7 +220,11 @@ namespace impactx
             m_tracking_state,
             collective_effects,
             strang_split,
-            [this](std::string const & name) { call_hook(name); },
+            [this, &pc](std::string const & name)
+            {
+                // a user-defined function can mark particles lost
+                if (call_hook(name)) { pc->set_may_have_lost_particles(true); }
+            },
             collective_kicks,
             element_push,
             slice_diagnostics

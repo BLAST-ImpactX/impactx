@@ -339,6 +339,25 @@ namespace impactx
             return *this;
         }
 
+        /** Get reference particle classical radius in meters
+         *
+         * @returns classical particle radius in m
+         */
+        AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+        amrex::ParticleReal
+        radius_classical_m () const
+        {
+            using namespace amrex::literals;
+            using amrex::Math::powi;
+
+            amrex::ParticleReal const E_rest_SI = mass * powi<2>(ablastr::constant::SI::c);
+            constexpr amrex::ParticleReal inv_4pieps = 1.0_prt / (
+                4.0_prt * ablastr::constant::math::pi_v<amrex::ParticleReal> *
+                ablastr::constant::SI::epsilon_0_v<amrex::ParticleReal>);
+            amrex::ParticleReal const radius = inv_4pieps * powi<2>(charge) / E_rest_SI;
+            return radius;
+        }
+
     };
 
 } // namespace impactx

@@ -7,6 +7,46 @@ This guide covers the changes that need attention when moving an existing script
 build to a newer ImpactX version: changed behavior, replaced APIs, and raised
 requirements. Newest release first.
 
+26.12
+-----
+
+ISR for all particle species
+""""""""""""""""""""""""""""
+
+Incoherent synchrotron radiation (:py:attr:`sim.isr <impactx.ImpactX.isr>`) now supports particles that are not electrons or positrons.
+The energy loss and energy spread use the classical radius :math:`q^2 / (4 \pi \varepsilon_0 m c^2)` of the reference particle instead of the classical electron radius.
+
+**What to check in your scripts:** simulations with ISR of other species, e.g., protons, muons or ions, give different results.
+No change is needed for electrons and positrons.
+
+``finalize()`` only finalizes AMReX if ImpactX initialized it
+"""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""
+
+:py:meth:`~impactx.ImpactX.finalize` leaves AMReX initialized if the script initialized it, e.g., with ``amrex.space3d.initialize()``.
+Previously, it always finalized AMReX, also for the rest of the script.
+
+**What to check in your scripts:** look for calls to ``amrex.space3d.initialize()``.
+Often, you can remove the calls that initialize and finalize AMReX and let ImpactX manage it.
+Set AMReX options on the simulation instead, before :py:meth:`~impactx.ImpactX.init_grids`:
+
+.. code-block:: python
+
+   # before
+   amr.initialize(["amrex.omp_threads=4", "tiny_profiler.enabled=0"])
+   sim = ImpactX()
+
+   # now
+   sim = ImpactX()
+   sim.omp_threads = 4
+   sim.tiny_profiler = False
+
+If your script still needs to initialize AMReX itself, e.g., for an option that ImpactX does not expose, then it also has to finalize AMReX:
+
+.. code-block:: python
+
+   sim.finalize()
+   amr.finalize()  # add this
+
 26.11
 -----
 

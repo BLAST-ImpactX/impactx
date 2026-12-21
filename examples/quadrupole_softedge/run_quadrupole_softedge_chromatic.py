@@ -170,7 +170,8 @@ if io_rank:
     rtol = 2.0e-2
     is_double = beam_chr_f["position_x"].dtype == np.float64
     if not is_double:
-        rtol = 0.3
+        # rounding of the smallest difference, 2e-9 at scale 0.001, lowers the slope
+        rtol = 0.1
     print(f"  rtol={rtol}")
     assert np.allclose(
         [m],

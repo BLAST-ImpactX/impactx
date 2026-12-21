@@ -7,6 +7,18 @@ This guide covers the changes that need attention when moving an existing script
 build to a newer ImpactX version: changed behavior, replaced APIs, and raised
 requirements. Newest release first.
 
+26.12
+-----
+
+ISR for all particle species
+""""""""""""""""""""""""""""
+
+Incoherent synchrotron radiation (:py:attr:`sim.isr <impactx.ImpactX.isr>`) now supports particles that are not electrons or positrons.
+The energy loss and energy spread use the classical radius :math:`q^2 / (4 \pi \varepsilon_0 m c^2)` of the reference particle instead of the classical electron radius.
+
+**What to check in your scripts:** simulations with ISR of other species, e.g., protons, muons or ions, give different results.
+No change is needed for electrons and positrons.
+
 26.11
 -----
 

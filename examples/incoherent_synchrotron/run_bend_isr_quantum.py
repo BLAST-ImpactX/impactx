@@ -22,7 +22,7 @@ sim.init_grids()
 
 # load a 2 GeV electron beam with an initial
 # unnormalized rms emittance of 2 nm
-kin_energy_MeV = 919.287112291310016 # reference energy (corresponding gamma = 1800)
+kin_energy_MeV = 919.287112291310016  # reference energy (corresponding gamma = 1800)
 bunch_charge_C = 1.0e-12  # used with space charge
 npart = 10000  # number of macro particles
 
@@ -52,20 +52,32 @@ ns = 200  # number of slices per ds in the element
 
 # Case 1:  chi=1.0e-3
 bend1 = elements.ExactSbend(
-    name="sbend_exact1", ds=0.024544926215425, phi=1145.915590261646440, B=2.5e3, nslice=ns
+    name="sbend_exact1",
+    ds=0.024544926215425,
+    phi=1145.915590261646440,
+    B=2.5e3,
+    nslice=ns,
 )
 
 # Case 2:  chi=1.0e-2
 bend2 = elements.ExactSbend(
-    name="sbend_exact2", ds=0.002454492621542, phi=1145.915590261646418, B=25.0e3, nslice=ns
+    name="sbend_exact2",
+    ds=0.002454492621542,
+    phi=1145.915590261646418,
+    B=25.0e3,
+    nslice=ns,
 )
 
 # Case 3:  chi=0.1
 bend3 = elements.ExactSbend(
-    name="sbend_exact3", ds=6.1362315539e-5, phi=286.478897565411604, B=250.0e3, nslice=ns
+    name="sbend_exact3",
+    ds=6.1362315539e-5,
+    phi=286.478897565411604,
+    B=250.0e3,
+    nslice=ns,
 )
 
-# Case 4:  chi=1.0 
+# Case 4:  chi=1.0
 bend4 = elements.ExactSbend(
     name="sbend_exact4", ds=3.681738932e-6, phi=171.887338539246959, B=2.5e6, nslice=ns
 )

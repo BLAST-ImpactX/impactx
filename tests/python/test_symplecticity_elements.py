@@ -424,6 +424,43 @@ def test_Sol(sim):
 # =============================================================================
 
 
+@pytest.mark.parametrize("shape", ["round", "elliptic_coupled"])
+def test_BeamBeam3D(sim, shape):
+    # A strong beam of cm size, so that the particle of the Jacobian sits at about one
+    # sigma, where the beam-beam field is nonlinear; the intensity makes the Jacobian
+    # entries of order one for both references. The longitudinal offset of the
+    # particle moves the collision point away from the slice centers (S != 0), which
+    # switches on the drift of the Sigma matrix and the longitudinal kick. BeamBeam3D
+    # has no alignment errors (it shifts the weak beam with ``shift`` instead).
+    nslices_bb = 3
+    sig = dict(
+        slices_Sigma_11=[1.0e-4] * nslices_bb,
+        slices_Sigma_22=[1.0e-6] * nslices_bb,
+        slices_Sigma_33=[1.0e-4] * nslices_bb,
+        slices_Sigma_44=[1.0e-6] * nslices_bb,
+    )
+    if shape == "elliptic_coupled":
+        sig.update(
+            slices_Sigma_33=[2.5e-5] * nslices_bb,
+            slices_Sigma_12=[-2.0e-6] * nslices_bb,
+            slices_Sigma_13=[1.5e-5] * nslices_bb,
+            slices_Sigma_24=[1.0e-7] * nslices_bb,
+            slices_Sigma_34=[1.0e-6] * nslices_bb,
+        )
+    el = elements.BeamBeam3D(
+        phi=0.02,
+        alpha=0.4,
+        other_beam_charge_qe=-1.0,
+        slices_num_particles=[1.0e13, 2.0e13, 1.0e13],
+        slices_z=[0.05, 0.0, -0.05],
+        slices_x=[1.0e-3, 0.0, -1.0e-3],
+        slices_py=[0.0, 1.0e-4, 0.0],
+        **sig,
+    )
+    center = np.array([0.012, 1.0e-3, -0.008, 5.0e-4, 0.03, 1.0e-3])
+    check_symplectic(el, sim, center=center)
+
+
 def test_Buncher(sim):
     check_symplectic(elements.Buncher(V=0.01, k=15.0, **ALIGNMENT_KWARGS), sim)
 

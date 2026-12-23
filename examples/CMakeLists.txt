@@ -1225,6 +1225,15 @@ add_impactx_test(triplet.py
 label_impactx_test(triplet.py slow)
 
 
+# Weak-Strong Beam-Beam Collision at Several Colliders ########################
+#
+add_impactx_test(beambeam.py
+    examples/beambeam/run_beambeam.py
+    OFF  # ImpactX MPI-parallel
+    examples/beambeam/analysis_beambeam.py
+    examples/beambeam/plot_beambeam.py
+)
+
 # Initialize a Beam from Arrays ###############################################
 #
 add_impactx_test(initialize_from_array.py

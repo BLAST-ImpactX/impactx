@@ -2297,6 +2297,130 @@ The aperture is disabled entirely only if both planes are zero or less, which is
    :param aperture_y: vertical half-aperture (elliptical) in m
    :param name: an optional name for the element
 
+.. py:class:: impactx.elements.BeamBeam3D(*, phi, alpha=0.0, other_beam_charge_qe, slices_num_particles=None, slices_z=None, num_particles=None, sigma_z=None, n_slices=None, slicing_mode=None, slices_x=None, slices_px=None, slices_y=None, slices_py=None, slices_Sigma_11, slices_Sigma_12=None, slices_Sigma_13=None, slices_Sigma_14=None, slices_Sigma_22, slices_Sigma_23=None, slices_Sigma_24=None, slices_Sigma_33, slices_Sigma_34=None, slices_Sigma_44, shift=[0, 0, 0, 0, 0, 0], post_subtract=[0, 0, 0, 0, 0, 0], scale_strength=1.0, min_sigma_diff=1e-10, threshold_singular=1e-28, flag_luminosity=False, name=None)
+
+   A thin 6D weak-strong beam-beam interaction with a sliced Gaussian strong beam.
+
+   The particles collide with the slices of the strong beam one after the other (Hirata's
+   synchro-beam mapping), at a half crossing angle ``phi`` handled by a Lorentz boost.
+   This is a port of the ``BeamBeamBiGaussian3D`` element of Xfields (Xsuite); see
+   :ref:`theory-beambeam` for the model.
+
+   The strong beam is given either as a Gaussian bunch that the element slices (``num_particles``,
+   ``sigma_z``, ``n_slices``, ``slicing_mode``), or as explicit slices (``slices_num_particles``,
+   ``slices_z``).
+   The transverse slice parameters ``slices_x/px/y/py`` and ``slices_Sigma_ij`` are given in the lab
+   frame, as one number for all slices or a list with one value per slice.
+
+   Example, the strong beam of FCC-ee at the Z pole:
+
+   .. code-block:: python
+
+      bb = elements.BeamBeam3D(
+          phi=15e-3,
+          other_beam_charge_qe=1.0,
+          num_particles=2.79e11,
+          sigma_z=18.4e-3,
+          n_slices=512,
+          slicing_mode="shatilov",
+          slices_Sigma_11=0.72e-9 * 0.09,
+          slices_Sigma_22=0.72e-9 / 0.09,
+          slices_Sigma_33=2.38e-12 * 0.7e-3,
+          slices_Sigma_44=2.38e-12 / 0.7e-3,
+          flag_luminosity=True,
+          name="ip1",
+      )
+
+   :param phi: half crossing angle in rad
+   :param alpha: crossing plane angle in rad (``0``: horizontal, ``pi/2``: vertical crossing)
+   :param other_beam_charge_qe: charge of a strong-beam particle in units of the elementary charge
+   :param slices_num_particles: explicit slices: number of particles of each slice, from the head to the tail
+   :param slices_z: explicit slices: longitudinal position of each slice in m, positive at the head (:math:`z = -\beta_0 t`), sorted from the head to the tail
+   :param num_particles: Gaussian strong bunch: number of particles of the bunch
+   :param sigma_z: Gaussian strong bunch: rms bunch length in m
+   :param n_slices: Gaussian strong bunch: number of slices
+   :param slicing_mode: Gaussian strong bunch: slicing method, ``"unibin"`` (default, uniform spacing), ``"unicharge"`` (equal charge per slice) or ``"shatilov"``; the slices span :math:`\pm 5\sigma_z`
+   :param slices_x: horizontal centroid of the slices in m (default: 0)
+   :param slices_px: horizontal momentum centroid of the slices (default: 0)
+   :param slices_y: vertical centroid of the slices in m (default: 0)
+   :param slices_py: vertical momentum centroid of the slices (default: 0)
+   :param slices_Sigma_11: :math:`\langle x^2 \rangle` of the slices in m\ :sup:`2`
+   :param slices_Sigma_12: :math:`\langle x p_x \rangle` of the slices in m (default: 0)
+   :param slices_Sigma_13: :math:`\langle x y \rangle` of the slices in m\ :sup:`2` (default: 0)
+   :param slices_Sigma_14: :math:`\langle x p_y \rangle` of the slices in m (default: 0)
+   :param slices_Sigma_22: :math:`\langle p_x^2 \rangle` of the slices
+   :param slices_Sigma_23: :math:`\langle p_x y \rangle` of the slices in m (default: 0)
+   :param slices_Sigma_24: :math:`\langle p_x p_y \rangle` of the slices (default: 0)
+   :param slices_Sigma_33: :math:`\langle y^2 \rangle` of the slices in m\ :sup:`2`
+   :param slices_Sigma_34: :math:`\langle y p_y \rangle` of the slices in m (default: 0)
+   :param slices_Sigma_44: :math:`\langle p_y^2 \rangle` of the slices
+   :param shift: shift of the particle beam with respect to the strong beam: x, px, y, py, t, pt
+   :param post_subtract: dipolar effect subtracted after the collision: x, px, y, py, t, pt (scaled with ``scale_strength``)
+   :param scale_strength: scaling factor of the beam-beam force
+   :param min_sigma_diff: below this :math:`|\sigma_x - \sigma_y|` in m, the field of a round beam is used
+   :param threshold_singular: threshold for singular configurations of the second-order moments of a slice
+   :param flag_luminosity: record the luminosity per bunch crossing of every push, see :py:attr:`luminosity`
+   :param name: an optional name for the element
+
+   .. py:property:: n_slices
+
+      Number of strong-beam slices.
+
+   .. py:property:: slice_z
+
+      Longitudinal positions of the strong-beam slices in m (lab frame), from the head to the tail.
+
+   .. py:property:: slice_num_particles
+
+      Number of particles of each strong-beam slice, from the head to the tail.
+
+   .. py:property:: slicing_mode
+
+      Slicing method of the Gaussian strong bunch, ``None`` for explicitly given slices.
+
+   .. py:property:: sigma_z
+
+      Rms length of the Gaussian strong bunch in m, ``None`` for explicitly given slices.
+
+   .. py:property:: num_particles
+
+      Number of particles of the strong bunch.
+
+   .. py:property:: flag_luminosity
+
+      Record the luminosity of every push (settable).
+
+   .. py:property:: luminosity
+
+      Luminosity per bunch crossing in 1/m\ :sup:`2` of every push with ``flag_luminosity``, in the
+      order of the pushes. The particle weights enter: a macroparticle of weight :math:`w`
+      represents :math:`w` particles.
+
+   .. py:property:: luminosity_step
+
+      Global step of every recorded luminosity.
+
+   .. py:property:: luminosity_period
+
+      Period (turn) of every recorded luminosity. Several elements record separately: the
+      luminosity of a turn is the sum of the entries with the same period.
+
+   .. py:method:: compute_luminosity(pc)
+
+      Luminosity per bunch crossing in 1/m\ :sup:`2` of the particle beam ``pc`` colliding with the
+      strong beam, without pushing the particles and without recording it.
+
+   .. py:method:: clear_luminosity()
+
+      Delete the recorded luminosity.
+
+   .. py:staticmethod:: gaussian_slicing(n_slices, slicing_mode="unibin", sigma_z=1.0)
+
+      Longitudinal slicing of a Gaussian bunch, as used by the element (port of the Xfields
+      ``TempSlicer``). Returns a dict with the slice centers ``z``, the fraction of the bunch
+      intensity per slice ``weights``, and the ``n_slices + 1`` bin ``edges``, from the head to the
+      tail; ``z`` and ``edges`` in units of ``sigma_z``.
+
 .. py:class:: impactx.elements.BeamMonitor(name, *, backend="default", encoding="g", period_sample_intervals=1, particles=True, beam_moments=True)
 
    A beam monitor, writing all beam particles at fixed ``s`` to openPMD files.

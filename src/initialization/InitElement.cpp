@@ -21,8 +21,10 @@
 #include <AMReX_REAL.H>
 
 #include <algorithm>
+#include <cstddef>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -736,6 +738,136 @@ element_name) );
 
             m_lattice.emplace_back(PolygonAperture(vertices_x, vertices_y, min_radius2, repeat_x, repeat_y,
                 shift_odd_x, action, a["dx"], a["dy"], a["rotation_degree"], element_name) );
+
+        } else if (element_type == "beam_beam_3d")
+        {
+            // 6D weak-strong beam-beam interaction, keys as the Python constructor of BeamBeam3D
+            double phi = 0.0;
+            double alpha = 0.0;
+            double other_beam_charge_qe = 0.0;
+            pp_element.getWithParser("phi", phi);
+            pp_element.queryAddWithParser("alpha", alpha);
+            pp_element.getWithParser("other_beam_charge_qe", other_beam_charge_qe);
+
+            // array of any length, math expressions allowed; empty if not given
+            auto get_values = [&pp_element] (char const * key) {
+                std::vector<double> values(pp_element.countval(key));
+                if (!values.empty()) {
+                    pp_element.queryarrWithParser(
+                        key, static_cast<int>(values.size()), values.data());
+                }
+                return values;
+            };
+            // per-slice values: one value (or math expression) for all slices, or one value per
+            // slice. As for all ParmParse arrays, the values of a list are separated by spaces;
+            // a single expression may contain spaces, e.g. "0.72e-9 * 0.09".
+            auto get_slice_values = [&] (char const * key, std::size_t n, bool required) {
+                std::vector<std::string> tokens;
+                pp_element.queryarr(key, tokens);
+                if (tokens.empty()) {
+                    if (required) {
+                        throw std::runtime_error(element_name + "." + key + " is required");
+                    }
+                    return std::vector<double>(n, 0.0);
+                }
+                // a token that cannot be a value on its own: the line is one expression
+                auto const is_operator_part = [] (std::string const & t) {
+                    std::string const ops = "*/^+-(";
+                    return t.find_first_not_of("*/^+-()") == std::string::npos ||
+                           std::string("*/^)").find(t.front()) != std::string::npos ||
+                           ops.find(t.back()) != std::string::npos;
+                };
+                bool const expression = std::any_of(tokens.begin(), tokens.end(), is_operator_part);
+                if (tokens.size() > 1 && tokens.size() == n && !expression) {
+                    std::vector<double> values(n);
+                    pp_element.queryarrWithParser(key, static_cast<int>(n), values.data());
+                    return values;
+                }
+                if (tokens.size() > 1 && !expression) {
+                    throw std::runtime_error(
+                        element_name + "." + key + " needs one value or one value per slice (" +
+                        std::to_string(n) + "), not " + std::to_string(tokens.size()));
+                }
+                double value = 0.0;
+                pp_element.getWithParser(key, value);
+                return std::vector<double>(n, value);
+            };
+
+            // the strong bunch: explicit slices, or a Gaussian sliced by the element
+            bool const explicit_slices =
+                pp_element.contains("slices_num_particles") || pp_element.contains("slices_z");
+            bool const gaussian =
+                pp_element.contains("num_particles") || pp_element.contains("sigma_z") ||
+                pp_element.contains("n_slices") || pp_element.contains("slicing_mode");
+            if (explicit_slices == gaussian) {
+                throw std::runtime_error(
+                    element_name + ": give either the strong-beam slices (slices_num_particles, "
+                    "slices_z) or a Gaussian strong bunch to slice (num_particles, sigma_z, "
+                    "n_slices, optionally slicing_mode)");
+            }
+
+            StrongBeamSlices slices;
+            StrongBeamSlicing slicing;
+            std::size_t n = 0;
+            if (explicit_slices) {
+                slices.num_particles = get_values("slices_num_particles");
+                slices.z = get_values("slices_z");
+                n = slices.num_particles.size();
+            } else {
+                pp_element.getWithParser("num_particles", slicing.num_particles);
+                pp_element.getWithParser("sigma_z", slicing.sigma_z);
+                pp_element.getWithParser("n_slices", slicing.n_slices);
+                std::string slicing_mode = amrex::getEnumNameString(slicing.mode);
+                pp_element.queryAdd("slicing_mode", slicing_mode);
+                try {
+                    slicing.mode = amrex::getEnum<SlicingMode>(slicing_mode);
+                } catch (std::runtime_error const &) {
+                    throw std::runtime_error(
+                        element_name + ".slicing_mode: unknown slicing mode '" + slicing_mode +
+                        "', use unibin, unicharge or shatilov");
+                }
+                n = static_cast<std::size_t>(std::max(slicing.n_slices, 0));
+            }
+            slices.x = get_slice_values("slices_x", n, false);
+            slices.px = get_slice_values("slices_px", n, false);
+            slices.y = get_slice_values("slices_y", n, false);
+            slices.py = get_slice_values("slices_py", n, false);
+            slices.Sigma_11 = get_slice_values("slices_Sigma_11", n, true);
+            slices.Sigma_12 = get_slice_values("slices_Sigma_12", n, false);
+            slices.Sigma_13 = get_slice_values("slices_Sigma_13", n, false);
+            slices.Sigma_14 = get_slice_values("slices_Sigma_14", n, false);
+            slices.Sigma_22 = get_slice_values("slices_Sigma_22", n, true);
+            slices.Sigma_23 = get_slice_values("slices_Sigma_23", n, false);
+            slices.Sigma_24 = get_slice_values("slices_Sigma_24", n, false);
+            slices.Sigma_33 = get_slice_values("slices_Sigma_33", n, true);
+            slices.Sigma_34 = get_slice_values("slices_Sigma_34", n, false);
+            slices.Sigma_44 = get_slice_values("slices_Sigma_44", n, true);
+
+            // weak-beam shift and dipolar post-subtraction: x, px, y, py, t, pt
+            std::vector<double> shift = get_values("shift");
+            std::vector<double> post_subtract = get_values("post_subtract");
+            if (shift.empty()) { shift.assign(6, 0.0); }
+            if (post_subtract.empty()) { post_subtract.assign(6, 0.0); }
+
+            double scale_strength = 1.0;
+            double min_sigma_diff = 1e-10;
+            double threshold_singular = 1e-28;
+            bool flag_luminosity = false;
+            pp_element.queryAddWithParser("scale_strength", scale_strength);
+            pp_element.queryAddWithParser("min_sigma_diff", min_sigma_diff);
+            pp_element.queryAddWithParser("threshold_singular", threshold_singular);
+            pp_element.queryAdd("flag_luminosity", flag_luminosity);
+
+            BeamBeam3D bb = explicit_slices
+                ? BeamBeam3D(phi, alpha, other_beam_charge_qe, slices, shift, post_subtract,
+                             scale_strength, min_sigma_diff, threshold_singular, flag_luminosity,
+                             element_name)
+                : BeamBeam3D(phi, alpha, other_beam_charge_qe, slicing, slices, shift,
+                             post_subtract, scale_strength, min_sigma_diff, threshold_singular,
+                             flag_luminosity, element_name);
+            // no Python access to the recorded luminosity in an inputs-file run: print it
+            bb.m_luminosity_print_name = element_name;
+            m_lattice.emplace_back(std::move(bb));
 
         } else if (element_type == "spin_map")
         {

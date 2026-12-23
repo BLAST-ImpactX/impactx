@@ -153,7 +153,11 @@ namespace impactx::particles::wakefields
             }
 
             // The slopes and the wake live on the bin edges bin_min + k * bin_size, k = 0..num_bins.
+            // Exception: the SteadyState CSR wake lives on the bin centers, half a bin above them.
             int const num_edges = num_bins + 1;
+            bool const wake_at_bin_centers = apply_csr && csr == CSR_Algo::SteadyState;
+            amrex::Real const wake_min =
+                wake_at_bin_centers ? bin_min + 0.5_rt * bin_size : bin_min;
 
             // Pre-size on every rank to the (global) wake length.  On the IO
             // processor this is overwritten by the convolution result of the
@@ -215,9 +219,9 @@ namespace impactx::particles::wakefields
                     amrex::Real const charge_factor = particle_container.GetRefParticle().charge_qe()
                                  / ablastr::constant::SI::q_e;
 
-                    // Trapezoidal rule over each bin ahead of an edge: bin j lies between the
-                    // separations (k-j-1) * bin_size and (k-j) * bin_size from edge k. A bin at or
-                    // behind an edge does not act on it, so the first value stays zero.
+                    // Integral over each source bin: value i is the wake at the center of a bin
+                    // from the charge in the bin that is i bins closer to the tail, i.e., from the
+                    // separations (i-1/2) * bin_size to (i+1/2) * bin_size.
                     amrex::ParallelFor(num_edges, [=] AMREX_GPU_DEVICE(int i) {
                         amrex::Real const s_center = (static_cast<amrex::Real>(i)) * bin_size;
                         int const fft_index = (i == 0) ? 0 : 2 * num_edges - i;
@@ -282,7 +286,7 @@ namespace impactx::particles::wakefields
                 int count = 0;
                 amrex::Real zlocal = 0.0;
                 for (amrex::Real const val : h_wakefield) {
-                    zlocal = bin_min + count*bin_size;
+                    zlocal = wake_min + count*bin_size;
                     std::cout << zlocal << " " << val << " ";
                     outfile << zlocal << " " << val << "\n";
                     count = count + 1;
@@ -292,7 +296,7 @@ namespace impactx::particles::wakefields
             }
 
             // Call function to kick particles with wake
-            impactx::particles::wakefields::WakePush(particle_container, convolved_wakefield, slice_ds, bin_size, t_min);
+            impactx::particles::wakefields::WakePush(particle_container, convolved_wakefield, slice_ds, bin_size, wake_min);
         }
     }
 

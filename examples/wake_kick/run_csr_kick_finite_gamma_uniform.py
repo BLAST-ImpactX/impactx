@@ -21,8 +21,8 @@ sim.slice_step_diagnostics = True
 # domain decomposition
 sim.init_grids()
 
-# load a 5 GeV electron beam
-kin_energy_MeV = 5.0e3  # reference energy
+# load a 30 MeV electron beam: R / gamma^3 is about 10 bins and 1/14 of the bunch length
+kin_energy_MeV = 30.0  # reference energy
 bunch_charge_C = 1.0e-9  # used with CSR
 npart = 1000000  # number of macro particles
 

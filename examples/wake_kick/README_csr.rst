@@ -122,7 +122,9 @@ We run the following script to analyze correctness:
 Test of CSR kick Using Finite-Gamma Steady-State Model (Uniform)
 =================================================================
 
-This test is identical to :ref:`Test of CSR kick Using Finite-Gamma Steady-State Model (Gaussian) <examples-csr-kick-finite-gamma-gaussian>`, except that a bunch with a flat (uniform) longitudinal line density is used.
+This test is identical to :ref:`Test of CSR kick Using Finite-Gamma Steady-State Model (Gaussian) <examples-csr-kick-finite-gamma-gaussian>`, except that a bunch with a flat (uniform) longitudinal line density and a beam energy of 30 MeV are used.
+
+At this energy, the finite-gamma wake differs strongly from the ultrarelativistic one inside the bunch: its characteristic length, :math:`R/\gamma^3 \approx 49` µm, is 1/14 of the bunch length and is resolved by about 10 bins.
 
 A single slice is used, resulting in a single wakefield kick.  The bunch is initialized with zero momentum spread and zero transverse size, to avoid dynamical evolution during the half-step in the dipole field before the wakefield kick is applied.
 

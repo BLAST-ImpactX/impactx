@@ -14,7 +14,6 @@ series = io.Series("diags/openPMD/monitor.h5", io.Access.read_only)
 last_step = list(series.iterations)[-1]
 beam_initial = series.iterations[1].particles["beam"]
 initial_sort = beam_initial.to_df().set_index("id")
-is_double = initial_sort["position_x"].dtype == np.float64
 beam_final = series.iterations[last_step].particles["beam"]
 final_sort = beam_final.to_df().set_index("id")
 
@@ -28,7 +27,7 @@ r_e = 1.0 / (4.0 * np.pi * eps0) * qe**2 / (me * clite**2)
 
 # Basic beam parameters
 bunch_charge_C = 1.0e-9
-kin_energy_MeV = 5.0e3
+kin_energy_MeV = 30.0
 gamma = 1.0e6 * kin_energy_MeV / me_eV + 1.0
 beta_gamma_2 = gamma**2 - 1.0
 beta = np.sqrt(beta_gamma_2) / gamma
@@ -56,12 +55,13 @@ pti = initial_sort["momentum_t"]
 zi = -beta * ti
 zi_scaled = zi / sigmaz
 
-# Predicted momentum kick, from C. Mitchell, J. Qiang, and P. Emma, Phys. Rev. Accel. Beams 16, 060703 (2013), eqs. (C5-C7).
+# Predicted momentum kick, from E. L. Saldin et al., NIMA 398, 373 (1997), eq. (40): the integral of
+# eq. (32) from the tail of the bunch to the particle, where u is the root of zeta = u/2 + u^3/24, eq. (33).
 Lb = sigmaz * np.sqrt(12.0)
 zeta = (zi + Lb / 2) * gamma**3 / radius
 term1 = 3.0 * zeta + np.sqrt(4.0 + 9.0 * zeta**2)
 term1_rt = term1 ** (1.0 / 3.0)
-u = 2.0 * 2.0 ** (1.0 / 3.0) / term1_rt + 2.0 ** (2.0 / 3.0) * term1_rt
+u = 2.0 ** (2.0 / 3.0) * term1_rt - 2.0 * 2.0 ** (1.0 / 3.0) / term1_rt
 ICSR_dimensionless = -4.0 * u * (u**2 + 8.0) / ((u**2 + 4.0) * (u**2 + 12.0))
 ICSR = ICSR_dimensionless * gamma * r_e * me_eV / radius
 wake = Nb / Lb * ICSR
@@ -96,14 +96,8 @@ print()
 print("Difference between predicted and computed final momentum (rms), relative:")
 print("dpt_rms/pt_max", dpt_rms / pt_max)
 
-# Test maximum error:
-# Longitudinal kick is sensitive to noise (relax tolerance):
-atol = 0.02
-if not is_double:
-    # FIXME: the CSR wake is 9.2% too strong in single precision, from a float32
-    # underflow in the CSR constant: dpt_rms/pt_max is 0.063
-    # https://github.com/BLAST-ImpactX/impactx/issues/1713
-    atol = 0.15
+# Test rms error:
+atol = 0.01
 print(f"  tol={atol}")
 
 assert np.allclose(
@@ -118,13 +112,7 @@ print("Difference between predicted and computed final momentum (max), relative:
 print("dpt_max/pt_max", dpt_max / pt_max)
 
 # Test maximum error:
-# Longitudinal kick is sensitive to noise (relax tolerance):
-atol = 2.0
-if not is_double:
-    # FIXME: the CSR wake is 9.2% too strong in single precision, from a float32
-    # underflow in the CSR constant: dpt_max/pt_max is 0.114
-    # https://github.com/BLAST-ImpactX/impactx/issues/1713
-    atol = 2.0
+atol = 0.06
 print(f"  tol={atol}")
 
 assert np.allclose(

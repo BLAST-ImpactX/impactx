@@ -3,7 +3,7 @@
 ###############################################################################
 beam.npart = 1000000
 beam.units = static
-beam.kin_energy = 5.0e3
+beam.kin_energy = 30.0  # R / gamma^3 is about 10 bins and 1/14 of the bunch length
 beam.charge = 1.0e-9
 beam.particle = electron
 beam.distribution = kvdist

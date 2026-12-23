@@ -132,7 +132,7 @@ Collective Effects & Overall Simulation Parameters
 
    .. py:property:: space_charge_gauss_long_scale
 
-      Longitudinal space charge scale for the Gauss2p5D space charge model.
+      Longitudinal space charge scale for the Gauss2p5D and 2p5D space charge models.
       This is an approximation that only influences the longitudinal momentum (``pt``) kick.
       If not set, it defaults to :math:`1.103 \cdot \gamma \cdot \sigma_z`, estimated in-situ from the
       current reduced beam characteristics (with :math:`\sigma_z` the RMS bunch length), which is a
@@ -198,6 +198,35 @@ Collective Effects & Overall Simulation Parameters
       The verbosity used for MLMG solver for space-charge fields calculation.
       Currently MLMG solver looks for verbosity levels from 0-5.
       A higher number results in more verbose output.
+
+   .. py:property:: sort_intervals
+
+      Default: ``4`` for the CUDA and HIP backends, otherwise ``-1``
+
+      Sort the beam particles in each tile every this many slice steps, before charge deposition for space charge.
+      If ``<=0``, particles are not sorted.
+      See :pp:param:`algo.sort_intervals`.
+
+   .. py:property:: sort_particles_for_deposition
+
+      Default: ``True`` for the CUDA and HIP backends, otherwise ``False``
+
+      Sort particles by cell for deposition (``True``), on the grid type :py:attr:`sort_idx_type`, or in bins of :py:attr:`sort_bin_size` cells (``False``).
+      ``True`` is only available for the CUDA and HIP backends.
+      See :pp:param:`algo.sort_particles_for_deposition`.
+
+   .. py:property:: sort_idx_type
+
+      Default: ``[0, 0, 0]``
+
+      Grid type per direction that particles are sorted to if :py:attr:`sort_particles_for_deposition` is ``True``:
+      ``0`` cell-centered, ``1`` node-centered, ``2`` in between.
+
+   .. py:property:: sort_bin_size
+
+      Default: ``[1, 1, 1]``
+
+      Size of the sorting bins, in cells per direction, if :py:attr:`sort_particles_for_deposition` is ``False``.
 
    .. py:property:: csr
 
@@ -358,6 +387,17 @@ Collective Effects & Overall Simulation Parameters
       Initialize AMReX blocks/grids for domain decomposition & space charge mesh.
 
       This must come first, before particle beams and lattice elements are initialized.
+
+      This also initializes AMReX, if it is not initialized yet.
+      Note that ImpactX changes default parameters of the AMReX initialization.
+
+   .. py:method:: finalize()
+
+      Finalize the lattice elements, empty the lattice and release all data of this simulation.
+      This is also called when the simulation object is destroyed.
+
+      If ImpactX initialized AMReX, then this also finalizes AMReX.
+      If AMReX was initialized by the caller, e.g., with ``amrex.space3d.initialize()``, then it stays initialized and the caller finalizes it.
 
    .. py:method:: add_particles(charge_C, distr, npart, spinv=None)
 

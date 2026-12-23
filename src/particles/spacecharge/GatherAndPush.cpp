@@ -12,6 +12,7 @@
 #include "initialization/Algorithms.H"
 #include "particles/wakefields/InterpolateLinear1D.H"
 #include "particles/spacecharge/Deposit1D.H"
+#include "diagnostics/ReducedBeamCharacteristics.H"
 
 #include <ablastr/particles/NodalFieldGather.H>
 
@@ -51,6 +52,7 @@ namespace impactx::particles::spacecharge
         amrex::Real Qb = 0.0;
 
         bool apply_longitudinal_kick = true;
+        amrex::Real long_scale = 1_prt;
 
         // longitudinal extent of the 1D charge density (2.5D model only)
         amrex::Real bin_min = 0.0_rt;
@@ -69,6 +71,21 @@ namespace impactx::particles::spacecharge
             }
 
             pp_algo.queryAdd("apply_longitudinal_kick", apply_longitudinal_kick);
+            if (apply_longitudinal_kick && !pp_algo.contains("gauss_long_scale")) {
+                // set the default value of long_scale.
+                // note: the default value below is the optimal value minimizing the L2-norm
+                // of the error in the on-axis longitudinal field Ez for a 3D Gaussian bunch
+                std::unordered_map<std::string, amrex::ParticleReal> const rbc = diagnostics::reduced_beam_characteristics(pc);
+                amrex::ParticleReal const sigt = rbc.at("sig_t");
+                amrex::ParticleReal const beta_gamma = pc.GetRefParticle().beta_gamma();
+                long_scale = (rbc.at("charge_C") == 0.0_prt)? 1.0_rt : 1.103_rt * beta_gamma * sigt;
+            }
+
+            pp_algo.queryWithParser("gauss_long_scale", long_scale);
+            if (!(long_scale > 0.0_rt)) {
+                 throw std::runtime_error(
+                     "algo.space_charge.gauss_long_scale must be strictly positive");
+             }
 
             [[maybe_unused]] auto const [x_min, y_min, t_min, x_max, y_max, t_max] =
                 pc.MinAndMaxPositions();
@@ -224,7 +241,11 @@ namespace impactx::particles::spacecharge
                        // Force contributions: the line charge density and its slope, normalized
                        // to the bunch charge, since the 2D fields and potential carry the charge
                        amrex::ParticleReal const Fxy = (Qb==0.0) ? 0.0_prt : beam_profile_interp / Qb;
-                       amrex::ParticleReal const Fz = (Qb==0.0) ? 0.0_prt : beam_profile_slope_interp / Qb;
+                       amrex::ParticleReal const Fz = (!apply_longitudinal_kick || Qb==0.0) ? 0.0_prt : beam_profile_slope_interp / Qb;
+
+                       // Use long_scale to adjust the length scale for the 2D Green's function
+                       amrex::Real const log_coeff_factor = 2_rt * Qb / (4_rt * ablastr::constant::math::pi * ablastr::constant::SI::epsilon_0 * dr[2]);
+                       potential_interp += log_coeff_factor * std::log(long_scale);
 
                        // push momentum
                        px += field_interp[0] * Fxy * push_consts * dr[2] / beta;

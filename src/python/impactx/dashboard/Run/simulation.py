@@ -122,9 +122,9 @@ sim.mlmg_absolute_tolerance = {state.mlmg_absolute_tolerance}
 sim.mlmg_max_iters = {state.mlmg_max_iters}
 sim.mlmg_verbosity = {state.mlmg_verbosity}
 """
-    if state.csr:
+    if state.csr != "false":
         content += f"""# Coherent Synchrotron Radiation
-sim.csr = {state.csr}
+sim.csr = "{state.csr}"
 sim.csr_bins = {state.csr_bins}
 """
         if state.space_charge == "false":

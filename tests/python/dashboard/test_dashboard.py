@@ -29,7 +29,7 @@ def test_dashboard(dashboard):
     BEAM_PROPERTIES = {
         "tracking_mode": "Particle Tracking",
         "space_charge": "false",
-        "csr": False,
+        "csr": "false",
         "isr": False,
         "charge_qe": -1,
         "mass_MeV": 0.510998950,

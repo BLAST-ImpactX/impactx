@@ -100,6 +100,24 @@ def test_python_import(dashboard):
             )
 
 
+@pytest.mark.parametrize(
+    "example, model, total_elements",
+    [
+        # sim.csr = True is the deprecated name of "Ultrarelativistic"
+        ("chicane/run_chicane_csr.py", "Ultrarelativistic", 14),
+        ("wake_kick/run_csr_kick_finite_gamma_gaussian.py", "SteadyState", 3),
+        ("fodo/run_fodo.py", "false", 11),
+    ],
+)
+def test_python_import_csr_model(dashboard, example, model, total_elements):
+    """
+    Imports the CSR model of an example.
+    """
+    dashboard.load_example(example)
+    dashboard.assert_state("total_elements", total_elements)
+    dashboard.assert_state("csr", model)
+
+
 def test_python_import_envelope(dashboard):
     """
     Imports a proton envelope with Twiss parameters and a repeated lattice cell

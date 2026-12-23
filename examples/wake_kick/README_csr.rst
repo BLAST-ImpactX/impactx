@@ -101,7 +101,7 @@ For `MPI-parallel <https://www.mpi-forum.org>`__ runs, prefix these lines with `
 
    .. tab-item:: Executable: Input File
 
-       .. literalinclude:: input_csr_kick.in
+       .. literalinclude:: input_csr_kick_finite_gamma_gaussian.in
           :language: ini
           :caption: You can copy this file from ``examples/wake_csr_kick/input_csr_kick_finite_gamma_gaussian.in``.
 

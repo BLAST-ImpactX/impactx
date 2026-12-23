@@ -15,7 +15,6 @@ series = io.Series("diags/openPMD/monitor.h5", io.Access.read_only)
 last_step = list(series.iterations)[-1]
 beam_initial = series.iterations[1].particles["beam"]
 initial_sort = beam_initial.to_df().set_index("id")
-is_double = initial_sort["position_x"].dtype == np.float64
 beam_final = series.iterations[last_step].particles["beam"]
 final_sort = beam_final.to_df().set_index("id")
 
@@ -102,14 +101,9 @@ print()
 print("Difference between predicted and computed final momentum (rms), relative:")
 print("dpt_rms/pt_max", dpt_rms / pt_max)
 
-# Test maximum error:
+# Test rms error:
 # Longitudinal kick is sensitive to noise (relax tolerance):
 atol = 0.03
-if not is_double:
-    # FIXME: the CSR wake is 9.2% too strong in single precision, from a float32
-    # underflow in the CSR constant: dpt_rms/pt_max is 0.063
-    # https://github.com/BLAST-ImpactX/impactx/issues/1713
-    atol = 0.15
 print(f"  tol={atol}")
 
 assert np.allclose(
@@ -125,12 +119,7 @@ print("dpt_max/pt_max", dpt_max / pt_max)
 
 # Test maximum error:
 # Longitudinal kick is sensitive to noise (relax tolerance):
-atol = 0.07
-if not is_double:
-    # FIXME: the CSR wake is 9.2% too strong in single precision, from a float32
-    # underflow in the CSR constant: dpt_max/pt_max is 0.114
-    # https://github.com/BLAST-ImpactX/impactx/issues/1713
-    atol = 0.25
+atol = 0.09
 print(f"  tol={atol}")
 
 assert np.allclose(

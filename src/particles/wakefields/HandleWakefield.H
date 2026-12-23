@@ -205,13 +205,12 @@ namespace impactx::particles::wakefields
                     convolved_wakefield = impactx::particles::wakefields::convolve_fft(slopes, wake_function, bin_size);
                 }
                 if (apply_csr && csr == CSR_Algo::SteadyState){
-                    // Construct wake function on 2N support: it only acts on trailing particles,
-                    // so the upper half, for negative separations, stays zero
+                    // The wake function w_l_csr_caseB is the one between two elementary charges and
+                    // positive where it decelerates: the longitudinal force on a particle of
+                    // charge q is -(q/e)^2 times its convolution with the number density, i.e.,
+                    // -(q/e) / e times the one with the deposited line density q w.
 
-                    // The wake function is per unit source charge and positive where it
-                    // decelerates: the longitudinal force on a test particle of charge q is -q
-                    // times its convolution with the deposited line density q w.
-
+                    // Construct the wake function on 2N support
                     amrex::Gpu::DeviceVector<amrex::Real> wake_function(num_edges*2, 0.0);
                     amrex::Real *const dptr_wake_function = wake_function.data();
                     auto const dR = *rc;  // for NVCC capture; set, since CSR applies
@@ -219,9 +218,15 @@ namespace impactx::particles::wakefields
                     amrex::Real const charge_factor = particle_container.GetRefParticle().charge_qe()
                                  / ablastr::constant::SI::q_e;
 
-                    // Integral over each source bin: value i is the wake at the center of a bin
-                    // from the charge in the bin that is i bins closer to the tail, i.e., from the
-                    // separations (i-1/2) * bin_size to (i+1/2) * bin_size.
+                    // Integrated Green function: value i is the wake at the center of a bin from
+                    // the charge in the bin that is i bins closer to the tail, integrated over the
+                    // separations (i-1/2) * bin_size to (i+1/2) * bin_size. Value 0 is the
+                    // self-wake of a bin. The integral includes the bin size that convolve_fft
+                    // multiplies with, so we divide by it here.
+                    // CSR acts from tail to head, and the tail is at larger t: the source bin has
+                    // the larger index. These are the negative lags -i, at the indices
+                    // 2 * num_edges - i. The positive lags stay zero.
+                    // The separations assume beta = 1, since the bins are in t = c * dt.
                     amrex::ParallelFor(num_edges, [=] AMREX_GPU_DEVICE(int i) {
                         amrex::Real const s_center = (static_cast<amrex::Real>(i)) * bin_size;
                         int const fft_index = (i == 0) ? 0 : 2 * num_edges - i;

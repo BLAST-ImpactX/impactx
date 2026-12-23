@@ -149,11 +149,12 @@ namespace impactx::particles::wakefields
 
     /** CSR Wake Function (Steady-State, Ultrarelativistic Model)
      *
-     * The finite-gamma steady-state integrated CSR wake function from Eq. (15b) of:
+     * The wake between a source and a test particle of one elementary charge each.
      *
-     * C. Mitchell, J. Qiang, R. Ryne, "A fast method for computing 1-D wakefields due to coherent synchrotron radiation",
-     * NiMA Volume 715, Pages 119-125, 1 July (2013)
-     * https://doi.org/10.1016/j.nima.2013.03.013
+     * Eq. (19) in:
+     * E.L. Saldin et al., "On the coherent radiation of an electron bunch moving in an arc of a circle",
+     * NiMA Volume 398, Issues 2–3, Pages 373-394, 21 October (1997)
+     * https://doi.org/10.1016/S0168-9002(97)00822-X
      *
      * @param[in] s separation between source point and observation point [m]
      * @param[in] R bend radius [m]
@@ -179,18 +180,23 @@ namespace impactx::particles::wakefields
 
     /** CSR Wake Function (Steady-State, Model for Finite Gamma)
      *
-     * The wake between a source and a test particle of one elementary charge each.
+     * The wake between a source and a test particle of one elementary charge each, integrated over
+     * the separations s - bin_size/2 to s + bin_size/2. Zero for negative separations.
      *
-     * Eq. (28) in:
-     * E.L. Saldin et al., "On the coherent radiation of an electron bunch moving in an arc of a circle",
-     * NiMA Volume 398, Issues 2–3, Pages 373-394, 21 October (1997)
-     * https://doi.org/10.1016/S0168-9002(97)00822-X
+     * Unlike w_l_csr, this is not divided by bin_size, and it acts on the line density and not on
+     * its derivative.
+     *
+     * The finite-gamma steady-state integrated CSR wake function from Eq. (15b) of:
+     *
+     * C. Mitchell, J. Qiang, R. Ryne, "A fast method for computing 1-D wakefields due to coherent synchrotron radiation",
+     * NiMA Volume 715, Pages 119-125, 1 July (2013)
+     * https://doi.org/10.1016/j.nima.2013.03.013
      *
      * @param[in] s separation between source point and observation point [m]
      * @param[in] R bend radius [m]
      * @param[in] gamma design value of relativistic gamma
      * @param[in] bin_size longitudinal bin size [m]
-     * @return integrated single-particle wake function in [V*C]=[J]
+     * @return integrated single-particle wake function in [V*C]=[J], positive where it decelerates
      */
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
     amrex::Real
@@ -226,8 +232,9 @@ namespace impactx::particles::wakefields
      * @param[in] beam_profile_slope derivative of the line density along s that the wake function
      *                               acts on [1/m^2]: for the CSR wake function w_l_csr, between
      *                               two elementary charges, (q/e)^2 times the derivative of the
-     *                               number density of particles with the charge q; for a
-     *                               user-tabulated wake function, the line density itself
+     *                               number density of particles with the charge q; for
+     *                               w_l_csr_caseB and a user-tabulated wake function, the line
+     *                               density itself
      * @param[in] wake_func wake function along s [J] (before convolution) [N] (after convolution)
      * @param[in] delta_t size of a bin in wake_func [m]
      * @return FFT convolution of beam_profile_slope & wake_func (N = len(beam_profile_slope) = len(wake_func)/2)

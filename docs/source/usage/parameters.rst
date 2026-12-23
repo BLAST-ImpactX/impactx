@@ -2870,7 +2870,7 @@ The user may select between the ultrarelativistic steady-state wakefield model (
 Transient wakefield effects are not yet supported.
 
 .. pp:param:: algo.csr
-    :type: ``boolean``
+    :type: ``string``
     :optional:
     :default: ``false``
 

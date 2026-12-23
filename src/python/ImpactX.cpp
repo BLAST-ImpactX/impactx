@@ -272,8 +272,11 @@ void init_ImpactX (py::module& m)
             "second-order, time-symmetric Strang split (default: enabled) or to first order."
         )
         .def_property("csr",
-            [](ImpactX & /* ix */) -> std::string {
-                return detail::get_or_throw<std::string>("algo", "csr");
+            [](ImpactX & /* ix */) -> std::variant<bool, std::string> {
+                detail::get_or_throw<std::string>("algo", "csr");  // throws if not set yet
+                CSR_Algo const csr = get_csr_algo();
+                if (csr == CSR_Algo::False) { return false; }
+                return to_string(csr);
             },
             [](ImpactX & /* ix */, std::variant<bool, std::string> csr_v) {
                 if (std::holds_alternative<bool>(csr_v)) {
@@ -281,7 +284,7 @@ void init_ImpactX (py::module& m)
                     if (std::get<bool>(csr_v)) {
                         // TODO: boolean True is deprecated, remove some time after
                         py::warnings::warn(
-                            "sim.csr = True is deprecated, please use space_charge = \"Ultrarelativistic\"",
+                            "sim.csr = True is deprecated, please use sim.csr = \"Ultrarelativistic\"",
                             PyExc_DeprecationWarning,
                             2
                         );
@@ -294,14 +297,14 @@ void init_ImpactX (py::module& m)
                 else
                 {
                     std::string const csr = std::get<std::string>(csr_v);
-                    if (csr != "false" && csr != "Ultrarelativistic" && csr != "SteadyState") {
-                        throw std::runtime_error("CSR model must be false or ultrarelativistic or steady-state but is: " + csr);
+                    if (csr != "false" && csr != "off" && csr != "Ultrarelativistic" && csr != "SteadyState") {
+                        throw std::runtime_error("CSR model must be false, off, Ultrarelativistic, or SteadyState but is: " + csr);
                     }
                     amrex::ParmParse pp_algo("algo");
                     pp_algo.add("csr", csr);
                 }
             },
-            "The model to be used when calculating Coherent Synchrotron Radiation (CSR) effects. Either off, ultrarelativistic, or steady-state."
+            "The model to be used when calculating Coherent Synchrotron Radiation (CSR) effects. Either off, Ultrarelativistic, or SteadyState."
         )
         .def_property("csr_bins",
             [](ImpactX & /* ix */) {
@@ -393,8 +396,11 @@ void init_ImpactX (py::module& m)
             "Enable or disable eigenemittance diagnostic calculations (default: disabled)."
         )
         .def_property("space_charge",
-            [](ImpactX & /* ix */) -> std::string {
-                return detail::get_or_throw<std::string>("algo", "space_charge");
+            [](ImpactX & /* ix */) -> std::variant<bool, std::string> {
+                detail::get_or_throw<std::string>("algo", "space_charge");  // throws if not set yet
+                SpaceChargeAlgo const space_charge = get_space_charge_algo();
+                if (space_charge == SpaceChargeAlgo::False) { return false; }
+                return to_string(space_charge);
             },
             [](ImpactX & /* ix */, std::variant<bool, std::string> space_charge_v) {
                 if (std::holds_alternative<bool>(space_charge_v)) {

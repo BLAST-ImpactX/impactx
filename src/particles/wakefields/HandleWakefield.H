@@ -218,20 +218,25 @@ namespace impactx::particles::wakefields
                     amrex::Real const charge_factor = particle_container.GetRefParticle().charge_qe()
                                  / ablastr::constant::SI::q_e;
 
+                    // The wake depends on the separation z = beta * c * dt along the beam, while the
+                    // bins are in the coordinate t = c * dt.
+                    amrex::Real const bin_size_z =
+                        particle_container.GetRefParticle().beta() * bin_size;
+
                     // Integrated Green function: value i is the wake at the center of a bin from
                     // the charge in the bin that is i bins closer to the tail, integrated over the
-                    // separations (i-1/2) * bin_size to (i+1/2) * bin_size. Value 0 is the
-                    // self-wake of a bin. The integral includes the bin size that convolve_fft
-                    // multiplies with, so we divide by it here.
+                    // separations (i-1/2) * bin_size_z to (i+1/2) * bin_size_z. Value 0 is the
+                    // self-wake of a bin. The convolution with the line density in t, multiplied
+                    // with bin_size in convolve_fft, sums over the charge of the bins: we divide by
+                    // bin_size_z for the line density in z.
                     // CSR acts from tail to head, and the tail is at larger t: the source bin has
                     // the larger index. These are the negative lags -i, at the indices
                     // 2 * num_edges - i. The positive lags stay zero.
-                    // The separations assume beta = 1, since the bins are in t = c * dt.
                     amrex::ParallelFor(num_edges, [=] AMREX_GPU_DEVICE(int i) {
-                        amrex::Real const s_center = (static_cast<amrex::Real>(i)) * bin_size;
+                        amrex::Real const s_center = (static_cast<amrex::Real>(i)) * bin_size_z;
                         int const fft_index = (i == 0) ? 0 : 2 * num_edges - i;
-                        dptr_wake_function[fft_index] = -charge_factor / bin_size *
-                              w_l_csr_caseB(s_center, dR, gamma, bin_size);
+                        dptr_wake_function[fft_index] = -charge_factor / bin_size_z *
+                              w_l_csr_caseB(s_center, dR, gamma, bin_size_z);
                     });
                     // Call convolution function
                     convolved_wakefield = impactx::particles::wakefields::convolve_fft(charge_distribution, wake_function, bin_size);

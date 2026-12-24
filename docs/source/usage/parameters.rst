@@ -622,32 +622,32 @@ This element is defined via ``<cfbend_exact_name>.type = cfbend_exact`` and requ
 
     Array of skew multipole coefficients (in meters^(-m) OR in T/meters^(m-1) for :math:`m=1,2,3,...`).
 
-.. pp:param:: <cfbend_exact_name>.z_data
+.. pp:param:: <cfbend_exact_name>.wake_separation
     :type: ``array of float``
     :optional:
 
     Tabulated array of strictly increasing values of the separation z_source - z_observation at which the user-defined single-particle wakefield data is defined (units of m).
     The wakefield is interpolated linearly between these values and is zero below the first and beyond the last value.
 
-.. pp:param:: <cfbend_exact_name>.wake_x_data
+.. pp:param:: <cfbend_exact_name>.wake_x
     :type: ``array of float``
     :optional:
 
-    Tabulated array of user-defined values of the single-particle wakefield W_x, evaluated at the separation values specified by z_data (units of V/C/m).
+    Tabulated array of user-defined values of the single-particle wakefield W_x, evaluated at the separation values specified by ``wake_separation`` (units of V/C/m).
     Transverse wakefields are not yet implemented: setting this parameter raises an error.
 
-.. pp:param:: <cfbend_exact_name>.wake_y_data
+.. pp:param:: <cfbend_exact_name>.wake_y
     :type: ``array of float``
     :optional:
 
-    Tabulated array of user-defined values of the single-particle wakefield W_y, evaluated at the separation values specified by z_data (units of V/C/m).
+    Tabulated array of user-defined values of the single-particle wakefield W_y, evaluated at the separation values specified by ``wake_separation`` (units of V/C/m).
     Transverse wakefields are not yet implemented: setting this parameter raises an error.
 
-.. pp:param:: <cfbend_exact_name>.wake_z_data
+.. pp:param:: <cfbend_exact_name>.wake_z
     :type: ``array of float``
     :optional:
 
-    Tabulated array of user-defined values of the single-particle wakefield W_z, evaluated at the separation values specified by z_data (units of V/C/m).
+    Tabulated array of user-defined values of the single-particle wakefield W_z, evaluated at the separation values specified by ``wake_separation`` (units of V/C/m).
     Positive values decelerate a trailing particle.
 
 .. pp:param:: <cfbend_exact_name>.unit
@@ -1917,32 +1917,32 @@ This element is defined via ``<rfcavity_name>.type = rfcavity`` and requires the
     Sine coefficients in Fourier expansion of on-axis electric field Ez.
     Default is a 9-cell TESLA superconducting cavity model from `DOI:10.1103/PhysRevSTAB.3.092001 <https://doi.org/10.1103/PhysRevSTAB.3.092001>`__.
 
-.. pp:param:: <rfcavity_name>.z_data
+.. pp:param:: <rfcavity_name>.wake_separation
     :type: ``array of float``
     :optional:
 
     Tabulated array of strictly increasing values of the separation z_source - z_observation at which the user-defined single-particle wakefield data is defined (units of m).
     The wakefield is interpolated linearly between these values and is zero below the first and beyond the last value.
 
-.. pp:param:: <rfcavity_name>.wake_x_data
+.. pp:param:: <rfcavity_name>.wake_x
     :type: ``array of float``
     :optional:
 
-    Tabulated array of user-defined values of the single-particle wakefield W_x, evaluated at the separation values specified by z_data (units of V/C/m).
+    Tabulated array of user-defined values of the single-particle wakefield W_x, evaluated at the separation values specified by ``wake_separation`` (units of V/C/m).
     Transverse wakefields are not yet implemented: setting this parameter raises an error.
 
-.. pp:param:: <rfcavity_name>.wake_y_data
+.. pp:param:: <rfcavity_name>.wake_y
     :type: ``array of float``
     :optional:
 
-    Tabulated array of user-defined values of the single-particle wakefield W_y, evaluated at the separation values specified by z_data (units of V/C/m).
+    Tabulated array of user-defined values of the single-particle wakefield W_y, evaluated at the separation values specified by ``wake_separation`` (units of V/C/m).
     Transverse wakefields are not yet implemented: setting this parameter raises an error.
 
-.. pp:param:: <rfcavity_name>.wake_z_data
+.. pp:param:: <rfcavity_name>.wake_z
     :type: ``array of float``
     :optional:
 
-    Tabulated array of user-defined values of the single-particle wakefield W_z, evaluated at the separation values specified by z_data (units of V/C/m).
+    Tabulated array of user-defined values of the single-particle wakefield W_z, evaluated at the separation values specified by ``wake_separation`` (units of V/C/m).
     Positive values decelerate a trailing particle.
 
 .. pp:param:: <rfcavity_name>.dx/dy
@@ -3001,7 +3001,7 @@ Currently, the data used to specify the short-range wakefield is attached to the
 
    Short-range wakefield effects are currently only calculated for ``RFCavity`` and ``ExactCFbend`` elements.  Support for additional elements will be added.
 
-   Only the longitudinal wakefield is implemented.  Setting ``wake_x_data`` or ``wake_y_data`` raises an error.
+   Only the longitudinal wakefield is implemented.  Setting ``wake_x`` or ``wake_y`` raises an error.
 
    Short-range wakefield effects are only supported with particle tracking.  Requesting them for envelope or reference particle tracking raises an error.
 

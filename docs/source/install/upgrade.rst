@@ -58,6 +58,27 @@ Reading :py:attr:`sim.space_charge <impactx.ImpactX.space_charge>` now returns `
 
 **What to check in your scripts:** look for comparisons such as ``sim.space_charge != "false"``, and use ``if sim.space_charge:`` instead.
 
+Wake function parameters of ``RFCavity`` renamed
+""""""""""""""""""""""""""""""""""""""""""""""""
+
+The parameters for the tabulated wake function of :py:class:`~impactx.elements.RFCavity` have new names:
+
+* ``z_data`` is now ``wake_separation``, the separation between the source and the test particle.
+* ``wake_x_data``, ``wake_y_data`` and ``wake_z_data`` are now ``wake_x``, ``wake_y`` and ``wake_z``.
+
+**What to check in your scripts:** look for ``RFCavity`` elements with ``z_data`` and use the new names.
+The old names raise an error, also in inputs files:
+
+.. code-block:: python
+
+   # before
+   elements.RFCavity(..., z_data=z, wake_z_data=w)
+
+   # now
+   elements.RFCavity(..., wake_separation=z, wake_z=w)
+
+The keys of ``to_dict()`` change in the same way.
+
 ``finalize()`` only finalizes AMReX if ImpactX initialized it
 """""""""""""""""""""""""""""""""""""""""""""""""""""""""""""
 

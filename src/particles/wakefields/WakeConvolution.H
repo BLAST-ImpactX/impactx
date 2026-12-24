@@ -121,13 +121,14 @@ namespace impactx::particles::wakefields
 
     /** Interpolated User-Defined Wake Function
      *
-     * The values are tabulated at the separations z_data, @see elements::mixin::ShortRangeWake
+     * The values are tabulated at the separations wake_separation,
+     * @see elements::mixin::ShortRangeWake
      *
      * @param[in] s separation between source and test particle [m]
-     * @param[in] z_data strictly increasing separations of the tabulated values [m]
+     * @param[in] wake_separation strictly increasing separations of the tabulated values [m]
      * @param[in] wake_data tabulated single-particle wake function supplied by user [V/(C*m)],
      *                      positive where it decelerates a trailing particle
-     * @param[in] n_data number of tabulated values in z_data and wake_data, at least two
+     * @param[in] n_data number of tabulated values in wake_separation and wake_data, at least two
      * @return value wake function [V/(C*m)], interpolated linearly between the tabulated
      *         values and zero outside the tabulated range
      */
@@ -135,13 +136,13 @@ namespace impactx::particles::wakefields
     amrex::Real
     w_user (
         amrex::Real s,
-        amrex::Real const * z_data,
+        amrex::Real const * wake_separation,
         amrex::Real const * wake_data,
         int const n_data
     )
     {
         // outside the tabulated range the wake function is not defined: it is taken as zero
-        return InterpolateLinear1D<BoundaryCondition::ZeroValue>(s, z_data, wake_data, n_data);
+        return InterpolateLinear1D<BoundaryCondition::ZeroValue>(s, wake_separation, wake_data, n_data);
     }
 
     /** CSR Wake Function (Steady-State, Ultrarelativistic Model)

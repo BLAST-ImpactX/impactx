@@ -60,7 +60,7 @@ z_wake = data_in[:, 0]
 
 # conversion of units:
 Z0 = scipy.constants.physical_constants["characteristic impedance of vacuum"][0]
-wake_z_data = data_in[:, 4] * Z0
+wake_z = data_in[:, 4] * Z0
 
 #   Focusing combined-function dipole element
 cfb = elements.ExactCFbend(
@@ -68,8 +68,8 @@ cfb = elements.ExactCFbend(
     int_order=6,
     k_normal=[0.024481550532148122, 0.05410921561, 0.00546850017312],
     k_skew=[0.0, 0.0, 0.0],
-    z_data=z_wake,
-    wake_z_data=wake_z_data,
+    wake_separation=z_wake,
+    wake_z=wake_z,
     mapsteps=6,
     unit=0,
     nslice=1,

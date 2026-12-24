@@ -656,14 +656,14 @@ namespace impactx::elements
          * @param ds Segment length in m.
          * @param k_normal Array of normal multipole coefficients (units below)
          * @param k_skew   Array of skew multipole coefficients (units below)
-         * @param z_data Optional longitudinal positions of the single-particle wake function in m,
-         *               strictly increasing
-         * @param wake_x_data Optional horizontal single-particle wake function data: not yet
-         *                    implemented, has to be absent or empty
-         * @param wake_y_data Optional vertical single-particle wake function data: not yet
-         *                    implemented, has to be absent or empty
-         * @param wake_z_data Optional longitudinal single-particle wake function data in V/(C m),
-         *                    positive where it decelerates a trailing particle
+         * @param wake_separation Optional separations between the source and the test particle in m
+         *                        at which the wake function is tabulated, strictly increasing
+         * @param wake_x Optional horizontal single-particle wake function data: not yet
+         *               implemented, has to be absent or empty
+         * @param wake_y Optional vertical single-particle wake function data: not yet
+         *               implemented, has to be absent or empty
+         * @param wake_z Optional longitudinal single-particle wake function data in V/(C m),
+         *               positive where it decelerates a trailing particle
          * @param unit  Unit specification
          *           unit = 0 multipole strengths in units of 1/m^n (default)
          *           unit = 1 multipole strengths in units of T/m^(n-1)
@@ -681,10 +681,10 @@ namespace impactx::elements
             amrex::ParticleReal ds,
             std::vector<amrex::ParticleReal> k_normal,
             std::vector<amrex::ParticleReal> k_skew,
-            std::optional<std::vector<amrex::ParticleReal>> z_data,
-            std::optional<std::vector<amrex::ParticleReal>> wake_x_data,
-            std::optional<std::vector<amrex::ParticleReal>> wake_y_data,
-            std::optional<std::vector<amrex::ParticleReal>> wake_z_data,
+            std::optional<std::vector<amrex::ParticleReal>> wake_separation,
+            std::optional<std::vector<amrex::ParticleReal>> wake_x,
+            std::optional<std::vector<amrex::ParticleReal>> wake_y,
+            std::optional<std::vector<amrex::ParticleReal>> wake_z,
             int unit = DEFAULT_unit,
             amrex::ParticleReal dx = DEFAULT_dx,
             amrex::ParticleReal dy = DEFAULT_dy,
@@ -696,8 +696,8 @@ namespace impactx::elements
             int nslice = DEFAULT_nslice
         )
           : ExactCFbendPusher(ds, unit, dx, dy, rotation_degree, aperture_x, aperture_y, int_order, mapsteps, nslice),
-            ShortRangeWake(std::move(z_data), std::move(wake_x_data),
-                           std::move(wake_y_data), std::move(wake_z_data)),
+            ShortRangeWake(std::move(wake_separation), std::move(wake_x),
+                           std::move(wake_y), std::move(wake_z)),
             m_coefficients{std::move(k_normal), std::move(k_skew)}
         {
             require_array_pair(m_coefficients.k_normal, m_coefficients.k_skew,

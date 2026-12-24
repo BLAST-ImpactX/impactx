@@ -30,10 +30,10 @@ def register_RFCavity_extension(cls):
         z=None,
         field_on_axis=None,
         ncoef=None,
-        z_data=None,
-        wake_x_data=None,
-        wake_y_data=None,
-        wake_z_data=None,
+        wake_separation=None,
+        wake_x=None,
+        wake_y=None,
+        wake_z=None,
         dx=0,
         dy=0,
         rotation=0,
@@ -83,14 +83,14 @@ def register_RFCavity_extension(cls):
             kwargs["cos_coefficients"] = cos_coefficients
         if sin_coefficients is not None:
             kwargs["sin_coefficients"] = sin_coefficients
-        if z_data is not None:
-            kwargs["z_data"] = z_data
-        if wake_x_data is not None:
-            kwargs["wake_x_data"] = wake_x_data
-        if wake_y_data is not None:
-            kwargs["wake_y_data"] = wake_y_data
-        if wake_z_data is not None:
-            kwargs["wake_z_data"] = wake_z_data
+        if wake_separation is not None:
+            kwargs["wake_separation"] = wake_separation
+        if wake_x is not None:
+            kwargs["wake_x"] = wake_x
+        if wake_y is not None:
+            kwargs["wake_y"] = wake_y
+        if wake_z is not None:
+            kwargs["wake_z"] = wake_z
 
         _original_init(self, **kwargs)
 

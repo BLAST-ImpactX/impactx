@@ -248,8 +248,8 @@ namespace detail
             amrex::Real const s_near = static_cast<amrex::Real>(i) * bin_size;
             amrex::Real const s_far = static_cast<amrex::Real>(i + 1) * bin_size;
             dptr_wake_function[i + 1] = -charge * 0.5_rt * (
-                w_user(beta * s_near, wake.z, wake.wake_z, wake.n_data) +
-                w_user(beta * s_far, wake.z, wake.wake_z, wake.n_data));
+                w_user(beta * s_near, wake.separation, wake.wake_z, wake.n_data) +
+                w_user(beta * s_far, wake.separation, wake.wake_z, wake.n_data));
         });
 
         // Call convolution function

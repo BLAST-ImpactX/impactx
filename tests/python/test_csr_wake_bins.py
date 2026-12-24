@@ -28,8 +28,8 @@ ds = 1.0  # element length in m
 rc = 10.0  # radius of curvature of the bends in m
 
 # a short-range wake K0 exp(-sqrt(z / s0)) in V/(C m), tabulated from 0 to 1 cm
-z_data = np.linspace(0.0, 0.01, 501)
-wake_z_data = 4.30355e13 * np.exp(-np.sqrt(z_data / 1.75e-3))
+wake_separation = np.linspace(0.0, 0.01, 501)
+wake_z = 4.30355e13 * np.exp(-np.sqrt(wake_separation / 1.75e-3))
 
 # the CSR models: their wake values are at the bin edges and at the bin centers, respectively
 csr_models = pytest.mark.parametrize("csr", ["Ultrarelativistic", "SteadyState"])
@@ -157,7 +157,7 @@ def test_csr_bins_independent_of_wake_bins(csr):
 
 def test_wake_bins_independent_of_csr_bins():
     """The short-range wakefield bins the beam with wake_bins, whatever csr_bins is"""
-    straight = _exact_cfbend(0.0, z_data=z_data, wake_z_data=wake_z_data)
+    straight = _exact_cfbend(0.0, wake_separation=wake_separation, wake_z=wake_z)
 
     pt_coarse = _kicks(straight, short_range_wakefields=True, csr_bins=2, wake_bins=64)
     pt_fine = _kicks(straight, short_range_wakefields=True, csr_bins=300, wake_bins=64)
@@ -180,7 +180,7 @@ def test_exactcfbend_csr_and_wake(csr, csr_bins, wake_bins):
 
     Each effect bins the beam with its own number of bins.
     """
-    bend = _exact_cfbend(1.0 / rc, z_data=z_data, wake_z_data=wake_z_data)
+    bend = _exact_cfbend(1.0 / rc, wake_separation=wake_separation, wake_z=wake_z)
     bins = {"csr_bins": csr_bins, "wake_bins": wake_bins}
 
     pt_csr = _kicks(bend, csr=csr, **bins)

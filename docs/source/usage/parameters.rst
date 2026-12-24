@@ -622,28 +622,28 @@ This element is defined via ``<cfbend_exact_name>.type = cfbend_exact`` and requ
 
     Array of skew multipole coefficients (in meters^(-m) OR in T/meters^(m-1) for :math:`m=1,2,3,...`).
 
-.. pp:param:: <rfcavity_name>.z_data
+.. pp:param:: <cfbend_exact_name>.z_data
     :type: ``array of float``
     :optional:
 
     Tabulated array of strictly increasing values of the separation z_source - z_observation at which the user-defined single-particle wakefield data is defined (units of m).
     The wakefield is interpolated linearly between these values and is zero below the first and beyond the last value.
 
-.. pp:param:: <rfcavity_name>.wake_x_data
+.. pp:param:: <cfbend_exact_name>.wake_x_data
     :type: ``array of float``
     :optional:
 
     Tabulated array of user-defined values of the single-particle wakefield W_x, evaluated at the separation values specified by z_data (units of V/C/m).
     Transverse wakefields are not yet implemented: setting this parameter raises an error.
 
-.. pp:param:: <rfcavity_name>.wake_y_data
+.. pp:param:: <cfbend_exact_name>.wake_y_data
     :type: ``array of float``
     :optional:
 
     Tabulated array of user-defined values of the single-particle wakefield W_y, evaluated at the separation values specified by z_data (units of V/C/m).
     Transverse wakefields are not yet implemented: setting this parameter raises an error.
 
-.. pp:param:: <rfcavity_name>.wake_z_data
+.. pp:param:: <cfbend_exact_name>.wake_z_data
     :type: ``array of float``
     :optional:
 

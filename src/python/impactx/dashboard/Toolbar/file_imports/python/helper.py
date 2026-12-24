@@ -89,6 +89,9 @@ class DashboardParserHelper:
             r"set_{}\(([^)]+)\)",  # (set_param(value))
         ]
 
+        # the models that ImpactX selects for the deprecated value True, or a nonzero number
+        deprecated_model_names = {"space_charge": "3D", "csr": "Ultrarelativistic"}
+
         found = set()
         for parameter_name in reference_dictionary.keys():
             if parameter_name.endswith("_list"):
@@ -114,9 +117,15 @@ class DashboardParserHelper:
                         unresolved_intensities[parameter_name] = error
                         break
 
-                    if parameter_name == "space_charge" and isinstance(value, bool):
-                        # ImpactX takes True as the deprecated name of "3D"
-                        value = "3D" if value else "false"
+                    if parameter_name in deprecated_model_names:
+                        if value == "off":
+                            value = "false"
+                        elif isinstance(value, (bool, int, float)):
+                            value = (
+                                deprecated_model_names[parameter_name]
+                                if value
+                                else "false"
+                            )
 
                     reference_dictionary[parameter_name] = value
                     found.add(parameter_name)

@@ -39,8 +39,9 @@ def test_python_export(dashboard):
     The exported script sets what CSR and envelope tracking need.
     """
     # CSR without space charge needs the particle shape
-    dashboard.set_input("csr", True)
-    assert_exported(dashboard, ["sim.csr = True", "sim.particle_shape = 2"])
+    for model in ["Ultrarelativistic", "SteadyState"]:
+        dashboard.set_input("csr", model)
+        assert_exported(dashboard, [f'sim.csr = "{model}"', "sim.particle_shape = 2"])
 
     # envelope tracking needs the beam intensity
     dashboard.set_input("tracking_mode", "Envelope Tracking")

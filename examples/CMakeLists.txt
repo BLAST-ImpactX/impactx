@@ -2303,6 +2303,38 @@ if(ImpactX_FFT)
     label_impactx_test(rfcavity-wake-sc.MPI.py slow)
 endif()
 
+# Test of CSR kick Using Finite-Gamma Steady-State Model (Gaussian) ###########
+if(ImpactX_FFT)
+    add_impactx_test(csr-kick-finite-gamma-gaussian
+        examples/wake_kick/input_csr_kick_finite_gamma_gaussian.in
+        OFF    # ImpactX MPI-parallel
+        examples/wake_kick/analysis_csr_kick_finite_gamma_gaussian.py
+        OFF  # no plot script yet
+    )
+    add_impactx_test(csr-kick-finite-gamma-gaussian.py
+        examples/wake_kick/run_csr_kick_finite_gamma_gaussian.py
+        ON    # ImpactX MPI-parallel
+        examples/wake_kick/analysis_csr_kick_finite_gamma_gaussian.py
+        OFF  # no plot script yet
+    )
+endif()
+
+# Test of CSR kick Using Finite-Gamma Steady-State Model (Uniform) ###########
+if(ImpactX_FFT)
+    add_impactx_test(csr-kick-finite-gamma-uniform
+        examples/wake_kick/input_csr_kick_finite_gamma_uniform.in
+        OFF    # ImpactX MPI-parallel
+        examples/wake_kick/analysis_csr_kick_finite_gamma_uniform.py
+        OFF  # no plot script yet
+    )
+    add_impactx_test(csr-kick-finite-gamma-uniform.py
+        examples/wake_kick/run_csr_kick_finite_gamma_uniform.py
+        ON    # ImpactX MPI-parallel
+        examples/wake_kick/analysis_csr_kick_finite_gamma_uniform.py
+        OFF  # no plot script yet
+    )
+endif()
+
 # A Single Bend with ISR, Charge and Mass Scaling ###########
 add_impactx_test(bend-isr-scaling.py
     examples/incoherent_synchrotron/run_bend_isr_scaling.py

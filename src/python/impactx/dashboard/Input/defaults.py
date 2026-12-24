@@ -20,13 +20,13 @@ LATTICE_MODULE_NAME = elements
 TRACKING_MODE_PROPERTIES: dict[str, dict[str, Any]] = {
     "Reference Tracking": {
         "space_charge": False,
-        "csr": False,
+        "csr": "false",
         "disable_space_charge": True,
         "disable_csr": True,
         "space_charge_list": ["false"],
     },
     "Envelope Tracking": {
-        "csr": False,
+        "csr": "false",
         "disable_space_charge": False,
         "disable_csr": True,
         "space_charge_list": ["false", "2D", "3D"],
@@ -82,7 +82,7 @@ class DashboardDefaults:
 
     SIMULATION_PARAMETERS = {
         "space_charge": "false",
-        "csr": False,
+        "csr": "false",
         "isr": False,
         "tracking_mode": "Particle Tracking",
         "charge_qe": -1,
@@ -146,6 +146,7 @@ class DashboardDefaults:
         "lattice_list": InputDefaultsHelper.select_classes(LATTICE_MODULE_NAME),
         "kin_energy_unit_list": ["eV", "keV", "MeV", "GeV", "TeV"],
         "distribution_type_list": ["Twiss", "Quadratic"],
+        "csr_list": ["false", "Ultrarelativistic", "SteadyState"],
         "poisson_solver_list": ["fft", "multigrid"],
         "particle_shape_list": [1, 2, 3],
         "max_level_list": [0, 1, 2, 3, 4],

@@ -69,21 +69,20 @@ class SimulationParameters(CardBase):
                             label="Tracking Mode",
                         )
                 with vuetify.VRow(**self.ROW_STYLE):
-                    with vuetify.VCol(md=6, sm=12):
+                    with vuetify.VCol(cols=12):
                         InputComponents.select(
                             label="Space Charge",
                             items=("space_charge_list",),
                             disabled=("disable_space_charge",),
                         )
-                    with vuetify.VCol(
-                        cols=3, classes="py-0 d-flex justify-center align-center"
-                    ):
-                        InputComponents.checkbox(
+                with vuetify.VRow(**self.ROW_STYLE):
+                    with vuetify.VCol(cols=8):
+                        InputComponents.select(
                             label="CSR",
                             disabled=("disable_csr",),
                         )
                     with vuetify.VCol(
-                        cols=3, classes="py-0 d-flex justify-center align-center"
+                        cols=4, classes="py-0 d-flex justify-center align-center"
                     ):
                         InputComponents.checkbox(
                             label="ISR",

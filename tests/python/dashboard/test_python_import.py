@@ -11,6 +11,9 @@ import time
 import pytest
 
 from impactx import RefPart
+from impactx.dashboard.Toolbar.file_imports.python.helper import (
+    DashboardParserHelper,
+)
 
 from .utils import APPROX_TOL, TIMEOUT
 
@@ -98,6 +101,40 @@ def test_python_import(dashboard):
             assert actual_value == pytest.approx(expected_value, **APPROX_TOL), (
                 f"{element_id}: expected {expected_value}, got {actual_value}"
             )
+
+
+@pytest.mark.parametrize(
+    "example, model, total_elements",
+    [
+        ("chicane/run_chicane_csr.py", "Ultrarelativistic", 14),
+        ("wake_kick/run_csr_kick_finite_gamma_gaussian.py", "SteadyState", 3),
+        ("fodo/run_fodo.py", "false", 11),
+    ],
+)
+def test_python_import_csr_model(dashboard, example, model, total_elements):
+    """
+    Imports the CSR model of an example.
+    """
+    dashboard.load_example(example)
+    dashboard.assert_state("total_elements", total_elements)
+    dashboard.assert_state("csr", model)
+
+
+@pytest.mark.parametrize(
+    "option, model", [("csr", "Ultrarelativistic"), ("space_charge", "3D")]
+)
+def test_python_import_boolean_model(option, model):
+    """
+    Imports booleans and numbers as the model that ImpactX selects for them.
+    """
+    for value, expected in (
+        ("True", model),
+        ("1", model),
+        ("False", "false"),
+        ("0", "false"),
+    ):
+        inputs = DashboardParserHelper.parse_single_inputs(f"sim.{option} = {value}\n")
+        assert inputs[option] == expected, value
 
 
 def test_python_import_envelope(dashboard):

@@ -59,7 +59,7 @@ class ErrorsTracker:
             error_details.append(f"Periods: {state.periods_error_message}")
 
         # Check for errors in CSR parameters
-        if state.csr and state.csr_bins_error_message:
+        if state.csr != "false" and state.csr_bins_error_message:
             error_details.append(f"CSR Bins: {state.csr_bins_error_message}")
 
         # Check for errors in Space Charge parameters

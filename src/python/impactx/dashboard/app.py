@@ -58,7 +58,8 @@ with RouterViewLayout(server, "/Input"):
                     with vuetify.VCol(**{**card_breakpoints, **card_column_padding}):
                         distribution.card()
                     with vuetify.VCol(
-                        **{**card_breakpoints, **card_column_padding}, v_show="csr"
+                        **{**card_breakpoints, **card_column_padding},
+                        v_show="csr !== 'false'",
                     ):
                         csr.card()
                     with vuetify.VCol(

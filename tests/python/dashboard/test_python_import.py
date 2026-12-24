@@ -11,6 +11,9 @@ import time
 import pytest
 
 from impactx import RefPart
+from impactx.dashboard.Toolbar.file_imports.python.helper import (
+    DashboardParserHelper,
+)
 
 from .utils import APPROX_TOL, TIMEOUT
 
@@ -103,7 +106,6 @@ def test_python_import(dashboard):
 @pytest.mark.parametrize(
     "example, model, total_elements",
     [
-        # sim.csr = True is the deprecated name of "Ultrarelativistic"
         ("chicane/run_chicane_csr.py", "Ultrarelativistic", 14),
         ("wake_kick/run_csr_kick_finite_gamma_gaussian.py", "SteadyState", 3),
         ("fodo/run_fodo.py", "false", 11),
@@ -116,6 +118,14 @@ def test_python_import_csr_model(dashboard, example, model, total_elements):
     dashboard.load_example(example)
     dashboard.assert_state("total_elements", total_elements)
     dashboard.assert_state("csr", model)
+
+
+def test_python_import_deprecated_csr():
+    """
+    Imports the deprecated value True as the model that ImpactX selects for it.
+    """
+    inputs = DashboardParserHelper.parse_single_inputs("sim.csr = True\n")
+    assert inputs["csr"] == "Ultrarelativistic"
 
 
 def test_python_import_envelope(dashboard):

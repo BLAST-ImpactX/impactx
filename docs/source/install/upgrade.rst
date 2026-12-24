@@ -38,7 +38,18 @@ The results do not change:
    sim.csr = "Ultrarelativistic"
 
 Also look for comparisons such as ``sim.csr is True`` or ``sim.csr == True``, which are no longer true, and use ``if sim.csr:`` instead.
-Inputs files with :pp:param:`algo.csr` ``= true`` need no change.
+
+In inputs files, look for :pp:param:`algo.csr` ``= true`` or ``1``, which are deprecated as well and emit a warning, and select the model by name, too:
+
+.. code-block:: text
+
+   # before
+   algo.csr = true
+
+   # now
+   algo.csr = "Ultrarelativistic"
+
+To turn CSR off, use ``algo.csr = false`` instead of ``0``, which is also deprecated.
 
 ``finalize()`` only finalizes AMReX if ImpactX initialized it
 """""""""""""""""""""""""""""""""""""""""""""""""""""""""""""

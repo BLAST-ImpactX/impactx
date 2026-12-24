@@ -352,14 +352,14 @@ void init_ImpactX (py::module& m)
                 else
                 {
                     std::string const csr = std::get<std::string>(csr_v);
-                    if (csr != "false" && csr != "off" && csr != "Ultrarelativistic" && csr != "SteadyState") {
-                        throw std::runtime_error("CSR model must be false, off, Ultrarelativistic, or SteadyState but is: " + csr);
+                    if (csr != "false" && csr != "Ultrarelativistic" && csr != "SteadyState") {
+                        throw std::runtime_error("CSR model must be false, Ultrarelativistic, or SteadyState but is: " + csr);
                     }
                     amrex::ParmParse pp_algo("algo");
                     pp_algo.add("csr", csr);
                 }
             },
-            "The model to be used when calculating Coherent Synchrotron Radiation (CSR) effects. Either off, Ultrarelativistic, or SteadyState."
+            "The model to be used when calculating Coherent Synchrotron Radiation (CSR) effects. Either False, Ultrarelativistic, or SteadyState."
         )
         .def_property("csr_bins",
             [](ImpactX & /* ix */) {

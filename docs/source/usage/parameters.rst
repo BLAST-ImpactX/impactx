@@ -1205,7 +1205,7 @@ The coefficients must appear in the following sequence:
 
 dipole, quadrupole, sextupole, octupole, etc...
 
-(Note: Dipole coefficients are currently ignored, and will be supported in a separate combined-function dipole element.)
+(Note: A nonzero dipole normal or skew coefficient results in a kick to the beam particles, but the reference particle is not deflected.)
 
 Particle tracking is performed using symplectic integration based on the Hamiltonian splitting :math:`H = H_1 + H_2`.
 Here :math:`H_1` is the nonlinear Hamiltonian for a drift (including the kinematic square root),
@@ -1729,6 +1729,91 @@ This element is defined via ``<quadrupole_softedge_name>.type = quadrupole_softe
     :default: ``1``
 
     Number of slices used for the application of space charge.
+
+
+``quadrupole_softedge_chromatic``
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+``quadrupole_softedge_chromatic`` for a paraxial nonlinear model of a soft-edge quadrupole.  See :ref:`Models of Soft-Edge Elements <theory-softedge-elements>`.
+
+The vector potential components A_x, A_y, and A_z are expanded in (x,y) through terms of degree 4, as reconstructed based on the user-supplied Fourier coefficients of the on-axis quadrupole gradient. Like other chromatic elements, a paraxial expansion of the Hamiltonian is made (to second degree in the transverse mechanical momenta). Tracking is performed using symplectic integration via a 3-term splitting of the Hamiltonian.
+
+The units used for the on-axis quadrupole gradient are the same as those used for the quadrupole strength ``k`` in the element Quad.  For example, if the values used to
+describe the on-axis profile (as specified in ``cos_coefficients``, ``sin_coefficients``) attain a peak on-axis value of 1, then the parameter
+``gscale``, which multiplies this profile, specifies the peak value of the quadrupole field gradient on-axis, divided by the magnetic rigidity.  In this case, ``gscale``
+has units of inverse meters squared.
+
+Spin tracking in this element currently uses a model that is identical to the model used in ``quadrupole_softedge``.  A refinement of this model will be added.
+
+This element is defined via ``<quadrupole_softedge_chromatic_name>.type = quadrupole_softedge_chromatic`` and requires these additional parameters:
+
+.. pp:param:: <quadrupole_softedge_chromatic_name>.ds
+    :type: ``float``
+    :unit: m
+
+    The segment length.
+
+.. pp:param:: <quadrupole_softedge_chromatic_name>.gscale
+    :type: ``float``
+    :unit: 1/m^2
+
+    Scaling factor for on-axis magnetic field gradient
+    = (magnetic field gradient in T/m) / (magnetic rigidity in T-m) - if ``unit = 0``,
+
+    OR = magnetic field gradient in T/m - if ``unit = 1``.
+
+.. pp:param:: <quadrupole_softedge_chromatic_name>.cos_coefficients
+    :type: ``array of float``
+    :optional:
+
+    Cos coefficients in Fourier expansion of the on-axis field gradient.
+    Default is a tanh fringe field model from `MaryLie 3.0 <http://www.physics.umd.edu/dsat/docs/MaryLieMan.pdf>`__.
+
+.. pp:param:: <quadrupole_softedge_chromatic_name>.sin_coefficients
+    :type: ``array of float``
+    :optional:
+
+    Sin coefficients in Fourier expansion of the on-axis field gradient.
+    Default is a tanh fringe field model from `MaryLie 3.0 <http://www.physics.umd.edu/dsat/docs/MaryLieMan.pdf>`__.
+
+.. pp:param:: <quadrupole_softedge_chromatic_name>.dx/dy
+    :link_aliases: <quadrupole_softedge_chromatic_name>.dx <quadrupole_softedge_chromatic_name>.dy
+    :type: ``float``
+    :unit: m
+
+    Horizontal / vertical translation error.
+
+.. pp:param:: <quadrupole_softedge_chromatic_name>.rotation
+    :type: ``float``
+    :unit: degree
+
+    Rotation error in the transverse plane.
+
+.. pp:param:: <quadrupole_softedge_chromatic_name>.aperture_x/y
+    :link_aliases: <quadrupole_softedge_chromatic_name>.aperture_x <quadrupole_softedge_chromatic_name>.aperture_y
+    :type: ``float``
+    :unit: m
+
+    Horizontal / vertical half-aperture (elliptical).
+
+.. pp:param:: <quadrupole_softedge_chromatic_name>.mapsteps
+    :type: ``integer``
+    :default: ``10``
+
+    Number of integration steps per slice used for map and reference particle push in applied fields.
+
+.. pp:param:: <quadrupole_softedge_chromatic_name>.units
+    :type: ``integer``
+    :default: ``0``
+
+    Units of the parameter gscale.
+
+.. pp:param:: <quadrupole_softedge_chromatic_name>.nslice
+    :type: ``integer``
+    :default: ``1``
+
+    Number of slices used for the application of space charge.
+
 
 ``quadedge``
 ^^^^^^^^^^^^
@@ -2521,6 +2606,20 @@ See there ``nslice`` option on lattice elements for slicing.
 
           Enable or disable the longitudinal space charge kick.
 
+      .. pp:param:: algo.space_charge.gauss_long_scale
+          :type: ``float``
+          :default: in-situ :math:`1.103 \cdot \gamma \cdot \sigma_z`
+
+          Longitudinal space charge scale for the 2.5D PIC space charge model.
+          This is an approximation that only influences the longitudinal momentum (``pt``) kick.
+          If not set, it defaults to :math:`1.103 \cdot \gamma \cdot \sigma_z`, estimated in-situ from the
+          current reduced beam characteristics (with :math:`\sigma_z` the RMS bunch length), which is a
+          typical value when comparing to a 3D model.  This value minimizes the L2-norm of the error in
+          the on-axis field Ez in the case of a long 3D Gaussian bunch.
+          In a perfectly conducting pipe with a long bunch, where the bunch length in
+          the rest frame is significantly larger than the pipe radius, it is recommended
+          to set the longitudinal scale length to the pipe radius in the input file.
+
     * ``3D``: Space charge forces are computed in three dimensions, assuming the beam is bunched.
 
       When running in envelope mode (when :pp:param:`algo.track = envelope`), this model currently assumes that ``<xy> = <yt> = <tx> = 0``.
@@ -2747,6 +2846,43 @@ Multigrid-specific numerical options:
     Currently MLMG solver looks for verbosity levels from 0-5.
     A higher number results in more verbose output.
 
+Particle sorting options, for the memory locality of charge deposition on the space charge mesh (``3D``, ``2D`` and ``2.5D`` space charge):
+
+.. pp:param:: algo.sort_intervals
+    :type: ``integer``
+    :optional:
+    :default: ``4`` for the CUDA and HIP backends, otherwise ``-1``
+
+    Sort the beam particles in each tile every this many slice steps, after they are redistributed onto the space charge mesh and before their charge is deposited.
+    If ``<=0``, particles are not sorted.
+    Sorting does not change the physics, but can speed up charge deposition, especially on GPUs and with many particles per cell.
+
+.. pp:param:: algo.sort_particles_for_deposition
+    :type: ``boolean``
+    :optional:
+    :default: ``true`` for the CUDA and HIP backends, otherwise ``false``
+
+    The type of sorting used if particle sorting is turned on, i.e., if :pp:param:`algo.sort_intervals` is ``>0``.
+    If ``true``, particles are sorted by cell to optimize deposition with many particles per cell, in the order x -> y -> z -> ppc, on the grid type set by :pp:param:`algo.sort_idx_type`.
+    If ``false``, particles are sorted in bins of :pp:param:`algo.sort_bin_size` cells, in the order ppc -> x -> y -> z.
+    ``true`` is recommended for best performance on NVIDIA and AMD GPUs, especially if there are many particles per cell.
+    ``true`` is only available for the CUDA and HIP backends.
+
+.. pp:param:: algo.sort_idx_type
+    :type: list of 3 ``integer``
+    :optional:
+    :default: ``0 0 0``
+
+    The type of grid, per direction x, y, z, that particles are sorted to if :pp:param:`algo.sort_particles_for_deposition` is ``true``:
+    ``0`` sorts to a cell-centered grid, ``1`` to a node-centered grid and ``2`` to a compromise between the two.
+
+.. pp:param:: algo.sort_bin_size
+    :type: list of 3 ``integer``
+    :optional:
+    :default: ``1 1 1``
+
+    The size of the sorting bins, in cells per direction x, y, z, if :pp:param:`algo.sort_particles_for_deposition` is ``false``.
+
 
 .. _running-cpp-parameters-collective-csr:
 
@@ -2755,16 +2891,26 @@ Coherent Synchrotron Radiation (CSR)
 
 CSR effects are included in the simulation for bend lattice elements such as ``Sbend`` and ``CFbend``.
 These effects are critical in accurately modeling the wakefields generated due to the interaction of particles with the synchrotron radiation field generated by the beam during bending.
-Currently, this is the 1D ultrarelativistic steady-state wakefield model (eq. 19 of
-`E. L. Saldin et al., NIMA 398, p. 373-394 (1997), DOI:10.1016/S0168-9002(97)00822-X <https://doi.org/10.1016/S0168-9002(97)00822-X>`__).
+Currently, the CSR implementation is based on the 1D wakefield models presented in:
+`E. L. Saldin et al., NIMA 398, p. 373-394 (1997), DOI:10.1016/S0168-9002(97)00822-X <https://doi.org/10.1016/S0168-9002(97)00822-X>`__.
+The user may select between the ultrarelativistic steady-state wakefield model (eq. 19) or the finite-gamma steady-state wakefield model (eq. 32).
+Transient wakefield effects are not yet supported.
 
 .. pp:param:: algo.csr
-    :type: ``boolean``
+    :type: ``string``
     :optional:
     :default: ``false``
 
     Whether to calculate CSR effects.
     CSR calculations involve several steps, including charge deposition, wakefield generation, and convolution, all of which are handled within the CSR bending process.
+
+    Options:
+
+    * ``False`` (default): CSR effects are not calculated.
+
+    * ``Ultrarelativistic``: CSR effects are calculated using the ultrarelativistic steady-state 1D wakefield model.
+
+    * ``SteadyState``: CSR effects are calculated using the finite-gamma steady-state 1D wakefield model.
 
 .. pp:param:: algo.csr_bins
     :type: ``integer``

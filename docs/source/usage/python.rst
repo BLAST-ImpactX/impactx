@@ -132,7 +132,7 @@ Collective Effects & Overall Simulation Parameters
 
    .. py:property:: space_charge_gauss_long_scale
 
-      Longitudinal space charge scale for the Gauss2p5D space charge model.
+      Longitudinal space charge scale for the Gauss2p5D and 2p5D space charge models.
       This is an approximation that only influences the longitudinal momentum (``pt``) kick.
       If not set, it defaults to :math:`1.103 \cdot \gamma \cdot \sigma_z`, estimated in-situ from the
       current reduced beam characteristics (with :math:`\sigma_z` the RMS bunch length), which is a
@@ -199,14 +199,51 @@ Collective Effects & Overall Simulation Parameters
       Currently MLMG solver looks for verbosity levels from 0-5.
       A higher number results in more verbose output.
 
+   .. py:property:: sort_intervals
+
+      Default: ``4`` for the CUDA and HIP backends, otherwise ``-1``
+
+      Sort the beam particles in each tile every this many slice steps, before charge deposition for space charge.
+      If ``<=0``, particles are not sorted.
+      See :pp:param:`algo.sort_intervals`.
+
+   .. py:property:: sort_particles_for_deposition
+
+      Default: ``True`` for the CUDA and HIP backends, otherwise ``False``
+
+      Sort particles by cell for deposition (``True``), on the grid type :py:attr:`sort_idx_type`, or in bins of :py:attr:`sort_bin_size` cells (``False``).
+      ``True`` is only available for the CUDA and HIP backends.
+      See :pp:param:`algo.sort_particles_for_deposition`.
+
+   .. py:property:: sort_idx_type
+
+      Default: ``[0, 0, 0]``
+
+      Grid type per direction that particles are sorted to if :py:attr:`sort_particles_for_deposition` is ``True``:
+      ``0`` cell-centered, ``1`` node-centered, ``2`` in between.
+
+   .. py:property:: sort_bin_size
+
+      Default: ``[1, 1, 1]``
+
+      Size of the sorting bins, in cells per direction, if :py:attr:`sort_particles_for_deposition` is ``False``.
+
    .. py:property:: csr
 
-      Enable (``True``) or disable (``False``) Coherent Synchrotron Radiation (CSR) calculations (default: ``False``).
+      The physical model of Coherent Synchrotron Radiation (CSR) used.
 
-      Whether to calculate Coherent Synchrotron Radiation (CSR) effects (default: disabled).
+      Currently, the CSR implementation is based on the 1D wakefield models presented in:
+      `E. L. Saldin et al, NIMA 398, p. 373-394 (1997), DOI:10.1016/S0168-9002(97)00822-X <https://doi.org/10.1016/S0168-9002(97)00822-X>`__.
+      The user may select between the ultrarelativistic steady-state wakefield model (eq. 19) or the finite-gamma steady-state wakefield model (eq. 32).
+      Transient wakefield effects are not yet supported.
 
-      Currently, this is the 1D ultrarelativistic steady-state wakefield model (eq. 19 of
-      `E. L. Saldin et al, NIMA 398, p. 373-394 (1997), DOI:10.1016/S0168-9002(97)00822-X <https://doi.org/10.1016/S0168-9002(97)00822-X>`__).
+      Options:
+
+      * ``False`` (default): CSR effects are not calculated.
+
+      * ``"Ultrarelativistic"``: CSR effects are calculated using the ultrarelativistic steady-state 1D wakefield model.
+
+      * ``"SteadyState"``: CSR effects are calculated using the finite-gamma steady-state 1D wakefield model.
 
       .. note::
 
@@ -350,6 +387,17 @@ Collective Effects & Overall Simulation Parameters
       Initialize AMReX blocks/grids for domain decomposition & space charge mesh.
 
       This must come first, before particle beams and lattice elements are initialized.
+
+      This also initializes AMReX, if it is not initialized yet.
+      Note that ImpactX changes default parameters of the AMReX initialization.
+
+   .. py:method:: finalize()
+
+      Finalize the lattice elements, empty the lattice and release all data of this simulation.
+      This is also called when the simulation object is destroyed.
+
+      If ImpactX initialized AMReX, then this also finalizes AMReX.
+      If AMReX was initialized by the caller, e.g., with ``amrex.space3d.initialize()``, then it stays initialized and the caller finalizes it.
 
    .. py:method:: add_particles(charge_C, distr, npart, spinv=None)
 
@@ -893,6 +941,10 @@ For step-by-step recipes on how to access particle data live during a simulation
    .. py:property:: qm_ratio_SI
 
       Read-only: Get reference particle charge to mass ratio (C/kg)
+
+   .. py:property:: radius_classical_m
+
+      Read-only: Get reference particle classical radius (m), :math:`r_c = q^2 / (4 \pi \varepsilon_0 m c^2)`
 
    .. py:method:: reset(keep_mass=False, keep_charge=False)
 
@@ -1833,7 +1885,9 @@ migrating existing Synergia workflows.
    <https://github.com/BLAST-ImpactX/impactx/issues/1584>`__.  Use the primary
    :py:meth:`impactx.elements.KnownElementsList.load_file` importer for new and
    general-purpose MAD-X workflows, and validate converted lattices carefully
-   when using synmadx for migration.
+   when using synmadx for migration. The synmadx reader may interpret
+   undocumented syntax and non-conforming inputs differently than
+   either MAD-X or the primary lattice importer.
 
 .. note::
 
@@ -2201,7 +2255,7 @@ The aperture is disabled entirely only if both planes are zero or less, which is
 
    dipole, quadrupole, sextupole, octupole, etc...
 
-   (Note: Dipole coefficients are currently ignored, and will be supported in a separate combined-function dipole element.)
+   (Note: A nonzero dipole normal or skew coefficient results in a kick to the beam particles, but the reference particle is not deflected.)
 
    Particle tracking is performed using symplectic integration based on the Hamiltonian splitting H = H_1 + H_2.
    Here H_1 is the nonlinear Hamiltonian for a drift (including the kinematic square root),
@@ -2859,6 +2913,44 @@ The aperture is disabled entirely only if both planes are zero or less, which is
    :param rotation: rotation error in the transverse plane [degrees]
    :param aperture_x: horizontal half-aperture (elliptical) in m
    :param aperture_y: vertical half-aperture (elliptical) in m
+   :param mapsteps: number of integration steps per slice used for map and reference particle push in applied fields
+   :param nslice: number of slices used for the application of space charge
+   :param name: an optional name for the element
+
+.. py:class:: impactx.elements.ChrSoftQuadrupole(ds, gscale, cos_coefficients, sin_coefficients, dx=0, dy=0, rotation=0, aperture_x=0, aperture_y=0, unit=0, mapsteps=10, nslice=1, name=None)
+
+   A chromatic (paraxial) model of a soft-edge quadrupole.  See :ref:`Models of Soft-Edge Elements <theory-softedge-elements>`.
+
+   The vector potential components :math:`A_x`, :math:`A_y`, and :math:`A_z` are expanded in :math:`(x,y)` through terms of degree 4, as reconstructed based on the user-supplied Fourier coefficients of the on-axis quadrupole gradient. Like other chromatic elements, a paraxial expansion of the Hamiltonian is made (to second degree in the transverse mechanical momenta). Tracking is performed using symplectic integration via a 3-term splitting of the Hamiltonian.
+
+   Provide **either** pre-computed Fourier coefficients (``cos_coefficients``, ``sin_coefficients``)
+   **or** raw on-axis field/gradient data (``z``, ``gradient_on_axis``, ``ncoef``), not both.
+   When the latter is given, Fourier coefficients are computed automatically
+   using :func:`impactx.fourier_coefficients`.
+
+   Spin tracking in this element currently uses a model that is identical to the model used in ``SoftQuadrupole``.  A refinement of this model will be added.
+
+   The units used for the on-axis quadrupole gradient are the same as those used for the quadrupole strength ``k`` in the element Quad.  For example, if the values used to
+   describe the on-axis profile (as specified in ``cos_coefficients``, ``sin_coefficients``, or ``gradient_on_axis``) attain a peak on-axis value of 1, then the parameter
+   ``gscale``, which multiplies this profile, specifies the peak value of the quadrupole field gradient on-axis, divided by the magnetic rigidity.
+
+   In this case, ``gscale`` has units of inverse meters squared.
+
+   :param ds: Segment length in m.
+   :param gscale: Scaling factor for on-axis field gradient in inverse meters squared OR in Tesla per meter
+   :param cos_coefficients: array of ``float`` cosine coefficients in Fourier expansion of on-axis field gradient dBy/dx
+            (optional); default is a tanh fringe field model based on `<http://www.physics.umd.edu/dsat/docs/MaryLieMan.pdf>`__
+   :param sin_coefficients: array of ``float`` sine coefficients in Fourier expansion of on-axis field gradient dBy/dx
+            (optional); default is a tanh fringe field model based on `<http://www.physics.umd.edu/dsat/docs/MaryLieMan.pdf>`__
+   :param z: array of longitudinal positions in m, covering the element from entry (``min(z)``) to exit (``max(z)``); the range is scaled to ``ds`` (alternative to Fourier coefficients)
+   :param gradient_on_axis: array of on-axis field gradient dBy/dx values, typically normalized to a peak absolute value of 1; multiplied by ``gscale`` (alternative to Fourier coefficients)
+   :param ncoef: number of Fourier coefficients to compute (alternative to Fourier coefficients)
+   :param dx: horizontal translation error in m
+   :param dy: vertical translation error in m
+   :param rotation: rotation error in the transverse plane [degrees]
+   :param aperture_x: horizontal half-aperture (elliptical) in m
+   :param aperture_y: vertical half-aperture (elliptical) in m
+   :param unit: specification of units for the quadrupole gradient parameter gscale (by default, this is normalized by magnetic rigidity)
    :param mapsteps: number of integration steps per slice used for map and reference particle push in applied fields
    :param nslice: number of slices used for the application of space charge
    :param name: an optional name for the element

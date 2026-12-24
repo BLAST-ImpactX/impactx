@@ -2290,6 +2290,19 @@ file(COPY ${ImpactX_SOURCE_DIR}/examples/wake_kick/onaxis_data.in
     )
 endif()
 
+# Momentum Kick from a Tabulated Wake in a Combined-Function Dipole ###########
+if(ImpactX_FFT)
+    # copy tabulated wake function data
+    file(COPY ${ImpactX_SOURCE_DIR}/examples/wake_kick/Fwake.dat
+         DESTINATION ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/dipole-wake-kick.py)
+    add_impactx_test(dipole-wake-kick.py
+        examples/wake_kick/run_dipole_wake_kick.py
+        ON    # ImpactX MPI-parallel
+        examples/wake_kick/analysis_dipole_wake_kick.py
+        examples/wake_kick/plot_dipole_wake_kick.py
+    )
+endif()
+
 # Acceleration by RF Cavities with Space Charge and Wakefields ###########
 if(ImpactX_FFT)
     file(COPY ${ImpactX_SOURCE_DIR}/examples/rfcavity/onaxis_data.in

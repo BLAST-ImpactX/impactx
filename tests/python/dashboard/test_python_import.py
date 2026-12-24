@@ -120,12 +120,21 @@ def test_python_import_csr_model(dashboard, example, model, total_elements):
     dashboard.assert_state("csr", model)
 
 
-def test_python_import_deprecated_csr():
+@pytest.mark.parametrize(
+    "option, model", [("csr", "Ultrarelativistic"), ("space_charge", "3D")]
+)
+def test_python_import_boolean_model(option, model):
     """
-    Imports the deprecated value True as the model that ImpactX selects for it.
+    Imports booleans and numbers as the model that ImpactX selects for them.
     """
-    inputs = DashboardParserHelper.parse_single_inputs("sim.csr = True\n")
-    assert inputs["csr"] == "Ultrarelativistic"
+    for value, expected in (
+        ("True", model),
+        ("1", model),
+        ("False", "false"),
+        ("0", "false"),
+    ):
+        inputs = DashboardParserHelper.parse_single_inputs(f"sim.{option} = {value}\n")
+        assert inputs[option] == expected, value
 
 
 def test_python_import_envelope(dashboard):

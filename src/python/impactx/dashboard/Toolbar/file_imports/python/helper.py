@@ -89,7 +89,7 @@ class DashboardParserHelper:
             r"set_{}\(([^)]+)\)",  # (set_param(value))
         ]
 
-        # the models that ImpactX selects for the deprecated value True
+        # the models that ImpactX selects for the deprecated value True, or a nonzero number
         deprecated_model_names = {"space_charge": "3D", "csr": "Ultrarelativistic"}
 
         found = set()
@@ -118,10 +118,14 @@ class DashboardParserHelper:
                         break
 
                     if parameter_name in deprecated_model_names:
-                        if value is True:
-                            value = deprecated_model_names[parameter_name]
-                        elif value is False or value == "off":
+                        if value == "off":
                             value = "false"
+                        elif isinstance(value, (bool, int, float)):
+                            value = (
+                                deprecated_model_names[parameter_name]
+                                if value
+                                else "false"
+                            )
 
                     reference_dictionary[parameter_name] = value
                     found.add(parameter_name)

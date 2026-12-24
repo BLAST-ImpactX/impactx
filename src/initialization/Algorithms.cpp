@@ -15,6 +15,9 @@
 #include <AMReX_ParmParse.H>
 
 #include <algorithm>  // for std::transform
+#include <cctype>
+#include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 
@@ -23,6 +26,37 @@ namespace impactx
 {
 namespace
 {
+    /** Convert a string to lower case */
+    std::string
+    to_lower (std::string str)
+    {
+        std::transform(str.begin(), str.end(), str.begin(),
+               [](unsigned char c){ return std::tolower(c); });
+        return str;
+    }
+
+    /** Parse the value of a boolean input option
+     *
+     * Accepts the same values as a boolean amrex::ParmParse query, true/t, false/f and
+     * numbers, and additionally on/off. Letter case is ignored.
+     *
+     * @param value value of the input option
+     * @returns nothing if the value is not a boolean
+     */
+    std::optional<bool>
+    parse_bool (std::string const & value)
+    {
+        std::string const lower = to_lower(value);
+        if (lower == "true" || lower == "t" || lower == "on") { return true; }
+        if (lower == "false" || lower == "f" || lower == "off") { return false; }
+
+        std::istringstream stream(value);
+        double number = 0.0;
+        if ((stream >> number) && stream.eof()) { return number != 0.0; }
+
+        return std::nullopt;
+    }
+
     /** Warn about a deprecated value of an input option
      *
      * Recording a warning needs AMReX, but options can be read from Python before AMReX is
@@ -62,9 +96,7 @@ namespace
         if (!has_space_charge) { return SpaceChargeAlgo::False; }
 
         // TODO: at some point, remove backwards compatibility to pre 25.03
-        std::string space_charge_lower = space_charge;
-        std::transform(space_charge.begin(), space_charge.end(), space_charge_lower.begin(),
-               [](unsigned char c){ return std::tolower(c); });
+        std::string const space_charge_lower = to_lower(space_charge);
         if (space_charge == "1" || space_charge_lower == "true" || space_charge_lower == "on")
         {
             warn_deprecated_value("algo.space_charge", space_charge, "3D", ablastr::warn_manager::WarnPriority::high);
@@ -125,43 +157,27 @@ namespace
     CSR_Algo
     get_csr_algo ()
     {
-        amrex::ParmParse const pp_algo("algo");
-        std::string csr;
-        bool has_csr = pp_algo.query("csr", csr);
+        amrex::ParmParse pp_algo("algo");
+        std::string csr = "false";
+        pp_algo.queryAdd("csr", csr);
 
-        if (!has_csr) { return CSR_Algo::False; }
+        if (csr == "Ultrarelativistic") { return CSR_Algo::Ultrarelativistic; }
+        if (csr == "SteadyState") { return CSR_Algo::SteadyState; }
+        if (to_lower(csr) == "false") { return CSR_Algo::False; }
 
-        // TODO: at some point, remove backwards compatibility
-        std::string csr_lower = csr;
-        std::transform(csr.begin(), csr.end(), csr_lower.begin(),
-               [](unsigned char c){ return std::tolower(c); });
-        if (csr == "1" || csr_lower == "true" || csr_lower == "on")
-        {
-            warn_deprecated_value("algo.csr", csr, "Ultrarelativistic", ablastr::warn_manager::WarnPriority::medium);
-            return CSR_Algo::Ultrarelativistic;
-        }
-        if (csr == "0" || csr_lower == "off")
-        {
-            warn_deprecated_value("algo.csr", csr, "false", ablastr::warn_manager::WarnPriority::medium);
-            return CSR_Algo::False;
-        }
-
-        if (csr_lower == "false")
-        {
-            return CSR_Algo::False;
-        }
-        else if (csr == "SteadyState")
-        {
-            return CSR_Algo::SteadyState;
-        }
-        else if (csr == "Ultrarelativistic")
-        {
-            return CSR_Algo::Ultrarelativistic;
-        }
-        else
+        // TODO: at some point, remove backwards compatibility to boolean values
+        std::optional<bool> const enabled = parse_bool(csr);
+        if (!enabled.has_value())
         {
             throw std::runtime_error("algo.csr = " + csr + " is not a valid option");
         }
+
+        CSR_Algo const algo = *enabled ? CSR_Algo::Ultrarelativistic : CSR_Algo::False;
+        warn_deprecated_value(
+            "algo.csr", csr, *enabled ? to_string(algo) : "false",
+            ablastr::warn_manager::WarnPriority::medium
+        );
+        return algo;
     }
 
     std::string

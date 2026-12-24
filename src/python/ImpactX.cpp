@@ -341,7 +341,7 @@ void init_ImpactX (py::module& m)
                         py::warnings::warn(
                             "sim.csr = True is deprecated, please use sim.csr = \"Ultrarelativistic\"",
                             PyExc_DeprecationWarning,
-                            2
+                            1  // the line that sets the property: a C++ setter has no Python frame
                         );
                         pp_algo.add("csr", std::string("Ultrarelativistic"));
                     } else {
@@ -465,7 +465,7 @@ void init_ImpactX (py::module& m)
                         py::warnings::warn(
                             "sim.space_charge = True is deprecated, please use space_charge = \"3D\"",
                             PyExc_DeprecationWarning,
-                            2
+                            1  // the line that sets the property: a C++ setter has no Python frame
                         );
                         pp_algo.add("space_charge", std::string("3D"));
                     } else {

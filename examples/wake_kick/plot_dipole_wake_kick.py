@@ -11,10 +11,11 @@ import matplotlib.pyplot as plt
 import numpy as np
 import openpmd_api as io
 import scipy.constants as sc
+from scipy.integrate import cumulative_trapezoid
 
 # options to run this script
 parser = argparse.ArgumentParser(
-    description="Plot the wake-induced energy kick for a bunch propagating in an RF cavity."
+    description="Plot the wake-induced energy kick for a bunch propagating in a combined-function dipole."
 )
 parser.add_argument(
     "--save-png", action="store_true", help="non-interactive run: save to PNGs"
@@ -27,82 +28,54 @@ last_step = list(series.iterations)[-1]
 beam_initial = series.iterations[1].particles["beam"]
 initial_sort = beam_initial.to_df().set_index("id")
 beam_final = series.iterations[last_step].particles["beam"]
-final_sort = beam_final.to_df().set_index("id")
-
-# Physical constants
-qe = sc.elementary_charge
-mp = sc.proton_mass
-clite = sc.speed_of_light
-mp_eV = mp * clite**2 / qe
+# same particle order as in the initial beam
+final_sort = beam_final.to_df().set_index("id").loc[initial_sort.index]
 
 # Basic beam parameters
-bunch_charge_C = 1.3252572e-8
+bunch_charge_C = sc.e * 6.7e12 / 81
 kin_energy_MeV = 800.0
+mp_eV = sc.m_p * sc.c**2 / sc.e
 gamma = 1.0e6 * kin_energy_MeV / mp_eV + 1.0
-beta_gamma_2 = gamma**2 - 1.0
-beta = np.sqrt(beta_gamma_2) / gamma
+beta = np.sqrt(1.0 - 1.0 / gamma**2)
 p0_eVc = mp_eV * beta * gamma
 
-# Beam distribution parameters
+# Beam distribution parameters: uniform (KVdist) along z, with half length a
 sigmact = 1.0e-3
-sigmaz = beta * sigmact
+a = np.sqrt(3.0) * beta * sigmact
 
 # Simulation slice length
 L = 2.889612
 
-# Short-range wake intensity parameter
-K0 = 4.30355e13  # first fitted parameter
-s0 = 0.00175  # second fitted parameter (in meters)
-Kscale_eV_per_m = K0 * bunch_charge_C
+# Tabulated wake function in V/(C m) at the separations z in m
+Z0 = sc.physical_constants["characteristic impedance of vacuum"][0]
+data_in = np.loadtxt("Fwake.dat")
+z_wake = data_in[:, 0]
+wake_z = data_in[:, 4] * Z0
 
-# Initial particle data
+# Predicted energy loss: integral of the wake over the charge ahead of each particle
+separation = np.linspace(0.0, 2.0 * a, 10001)
+wake_integral = cumulative_trapezoid(
+    np.interp(separation, z_wake, wake_z), separation, initial=0.0
+)
 
-ti = initial_sort["position_t"]
-zi = -beta * ti
-zi_scaled = zi / sigmaz
-
-# Predicted wake for a uniform longitudinal distribution (KVdist):
-a = sigmaz * np.sqrt(3.0)
-radical = np.sqrt((a - zi) / s0)
-exp_plus = np.exp(radical)
-exp_minus = np.exp(-radical)
-wake = -Kscale_eV_per_m * exp_minus * (s0 - exp_plus * s0 + radical * s0) / a
+ti = initial_sort["position_t"].to_numpy(dtype=np.float64)
+distance_to_head = beta * ti + a
+dE_eV = (
+    bunch_charge_C
+    / (2.0 * a)
+    * L
+    * np.interp(distance_to_head, separation, wake_integral)
+)
 
 # Predicted particle kick: the wake decelerates
-dE_predicted = -wake * L / p0_eVc
-pt_predicted = -dE_predicted
-
-# Maximum momentum kick
-pt_max = pt_predicted.abs().max()
-
-# Final particle data
-
-ptf = final_sort["momentum_t"]
-dEf = -ptf
-
-# Difference between value and prediction
-
-
-dpt_max = (ptf - pt_predicted).abs().max()
-dpt_rms = np.sqrt(np.mean(np.square(ptf - pt_predicted)))
-
-print()
-print("Difference between predicted and computed final momentum, absolute rms:")
-print("dpt_rms", dpt_rms)
-
-print()
-print("Difference between predicted and computed final momentum, absolute max:")
-print("dpt_max", dpt_max)
-
-print()
-print("Difference between predicted and computed final momentum (rms), relative:")
-print("dpt_rms/pt_max", dpt_rms / pt_max)
-
-print()
-print("Difference between predicted and computed final momentum (max), relative:")
-print("dpt_max/pt_max", dpt_max / pt_max)
+pt_predicted = dE_eV / p0_eVc
 
 # Plotting
+sigmaz = beta * sigmact
+zi_scaled = -beta * ti / sigmaz
+order = np.argsort(zi_scaled)
+ptf = final_sort["momentum_t"].to_numpy(dtype=np.float64)
+
 plt.figure(figsize=(10, 6))
 plt.xlabel(r"initial $z/\sigma_z$", fontsize=25)
 plt.ylabel(r"$\Delta E/cp_0$", fontsize=25)
@@ -110,12 +83,12 @@ plt.xticks(fontsize=20)
 plt.yticks(fontsize=20)
 plt.grid(True)
 
-# Plot the data
-plt.plot(zi_scaled, dEf, "bo", label="computed")
-plt.plot(zi_scaled, dE_predicted, "ro", markersize=5, label="predicted")
+# Plot the data: every 1000th particle
+plt.plot(zi_scaled[::1000], -ptf[::1000], "bo", label="computed")
+plt.plot(zi_scaled[order], -pt_predicted[order], "r-", label="predicted")
 plt.legend(fontsize=20)
 plt.tight_layout()
 if args.save_png:
-    plt.savefig("User_wake_longitudinal_kick.png")
+    plt.savefig("Dipole_wake_longitudinal_kick.png")
 else:
     plt.show()

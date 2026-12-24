@@ -2918,6 +2918,7 @@ Transient wakefield effects are not yet supported.
     :default: ``150``
 
     The number of bins used for the CSR calculations along the longitudinal direction, at least ``2``. Increasing the number of bins can lead to more accurate wakefield resolution at the cost of higher computational expense.
+    CSR and short-range wakefields bin the beam separately: in an element with both, the short-range wakefield uses :pp:param:`algo.wake_bins` bins.
 
 .. note::
 
@@ -2994,6 +2995,7 @@ Currently, the data used to specify the short-range wakefield is attached to the
     The number of longitudinal bins used for the short-range wakefield calculation, at least ``2``.
     The wakefield is sampled on the bin edges only, so a bin has to be short against the shortest length scale of the wakefield, which is not checked.
     Coarser bins overestimate the kick of a wakefield that decays with the separation.
+    CSR and short-range wakefields bin the beam separately: in an element with both, CSR uses :pp:param:`algo.csr_bins` bins.
 
 .. note::
 

@@ -255,6 +255,8 @@ Collective Effects & Overall Simulation Parameters
 
       The number of bins along the longitudinal direction used for the CSR calculations, at least ``2`` (default: ``150``).
 
+      CSR and short-range wakefields bin the beam separately: in an element with both, the short-range wakefield uses :py:attr:`~wake_bins` bins.
+
    .. py:property:: short_range_wakefields
 
       Enable (``True``) or disable (``False``) Short-range wakefield calculations (default: ``False``).
@@ -275,6 +277,8 @@ Collective Effects & Overall Simulation Parameters
 
       The wakefield is sampled on the bin edges only, so a bin has to be short against the shortest length scale of the wakefield, which is not checked.
       Coarser bins overestimate the kick of a wakefield that decays with the separation.
+
+      CSR and short-range wakefields bin the beam separately: in an element with both, CSR uses :py:attr:`~csr_bins` bins.
 
    .. py:property:: isr
 

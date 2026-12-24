@@ -22,7 +22,8 @@
 #include <AMReX_GpuDevice.H>
 #include <AMReX_GpuParallelReduce.H>
 
-#include <cmath>
+#include <fstream>
+#include <iostream>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -30,15 +31,304 @@
 
 namespace impactx::particles::wakefields
 {
+namespace detail
+{
+    /** Equidistant bins along t that cover the beam, with one empty bin above it */
+    struct BeamBins
+    {
+        /** Define the bins from the extent of the beam
+         *
+         * @param[in] num number of bins, at least two
+         * @param[in] t_min lowest particle position
+         * @param[in] t_max highest particle position
+         */
+        BeamBins (int num, amrex::Real t_min, amrex::Real t_max)
+          : num_bins(num), bin_min(t_min), bin_size((t_max - t_min) / (num - 1))
+        {}
+
+        /** Number of the bin edges bin_min + k * bin_size, k = 0..num_bins */
+        [[nodiscard]] int num_edges () const { return num_bins + 1; }
+
+        int num_bins;  //!< number of bins over the extent of the beam
+        amrex::Real bin_min;  //!< lower edge of the first bin
+        amrex::Real bin_size;  //!< width of a bin
+    };
+
+    /** Deposit the charge of the beam, summed over all MPI ranks
+     *
+     * Collective: all MPI ranks call it.
+     *
+     * @param[in] particle_container the particle species container
+     * @param[in] bins the bins to deposit on
+     * @return charge per bin_size of the num_bins bins and one empty bin above them, only valid on
+     *         the IO processor
+     */
+    inline amrex::Gpu::DeviceVector<amrex::Real>
+    DepositBeamCharge (
+        impactx::ImpactXParticleContainer & particle_container,
+        BeamBins const & bins
+    )
+    {
+        bool const is_unity_particle_weight = false; // Only true if w = 1
+
+        amrex::Gpu::DeviceVector<amrex::Real> charge_distribution(bins.num_bins + 1, 0.0);
+
+        // Call charge deposition function
+        impactx::particles::wakefields::DepositCharge1D(
+            particle_container, charge_distribution, bins.bin_min, bins.bin_size, is_unity_particle_weight);
+
+        // Sum up all partial charge histograms to one MPI process to calculate the global wakefield.
+        // Once calculated, we will distribute the wakefield back to every MPI process.
+        amrex::ParallelReduce::Sum(
+            charge_distribution,
+            amrex::ParallelDescriptor::IOProcessorNumber(),
+            amrex::ParallelDescriptor::Communicator()
+        );
+
+        return charge_distribution;
+    }
+
+    /** Position of the first value of the CSR wake
+     *
+     * Value k of the wake belongs to this position plus k * bin_size.
+     *
+     * @param[in] csr the CSR model
+     * @param[in] bins the bins of the beam
+     * @return the center of the first bin for the SteadyState model, otherwise its lower edge
+     */
+    inline amrex::Real
+    CSRWakeMin (CSR_Algo csr, BeamBins const & bins)
+    {
+        using namespace amrex::literals;
+
+        return csr == CSR_Algo::SteadyState ? bins.bin_min + 0.5_rt * bins.bin_size : bins.bin_min;
+    }
+
+    /** Calculate the CSR wake of the beam
+     *
+     * @param[in] ref_part the reference particle
+     * @param[in] charge_distribution the charge of the beam, @see DepositBeamCharge
+     * @param[in] bins the bins of charge_distribution
+     * @param[in] csr the CSR model, not CSR_Algo::False
+     * @param[in] rc bend radius [m]
+     * @return longitudinal force on a particle [N], as many values as charge_distribution,
+     *         @see CSRWakeMin for their positions
+     */
+    inline amrex::Gpu::DeviceVector<amrex::Real>
+    ConvolveCSR (
+        RefPart const & ref_part,
+        amrex::Gpu::DeviceVector<amrex::Real> const & charge_distribution,
+        BeamBins const & bins,
+        CSR_Algo csr,
+        amrex::Real rc
+    )
+    {
+        using namespace amrex::literals;
+
+        amrex::Real const bin_size = bins.bin_size;
+        int const num_edges = bins.num_edges();
+
+        if (csr == CSR_Algo::Ultrarelativistic)
+        {
+            // Slopes of the charge density at the bin edges, with zero charge density below
+            // bin_min: edge k lies between bin k-1 and bin k, edge 0 is the rising edge of bin 0
+            // The CSR wake function is the one between two elementary charges: the force
+            // between particles of charge q is (q/e)^2 times its convolution with the
+            // slopes of the number density, i.e., (q/e) / e times the slopes of the
+            // deposited charge q w.
+            // The sign here is due to the fact that deposition occurs along t, while we need the
+            // derivative of the line density along z.
+            amrex::Real const charge_qe = ref_part.charge_qe();
+            amrex::Real const slope_factor =
+                -charge_qe / (bin_size * ablastr::constant::SI::q_e);
+            amrex::Gpu::DeviceVector<amrex::Real> slopes(num_edges, 0.0);
+            amrex::Real const * const dptr_charge = charge_distribution.data();
+            amrex::Real * const dptr_slopes = slopes.data();
+            amrex::ParallelFor(num_edges, [=] AMREX_GPU_DEVICE(int k) {
+                amrex::Real const charge_below = (k > 0) ? dptr_charge[k - 1] : 0_rt;
+                dptr_slopes[k] = (dptr_charge[k] - charge_below) * slope_factor;
+            });
+
+            // Construct CSR wake function on 2N support
+            amrex::Gpu::DeviceVector<amrex::Real> wake_function(num_edges*2, 0.0);
+            amrex::Real *const dptr_wake_function = wake_function.data();
+            amrex::ParallelFor(num_edges*2, [=] AMREX_GPU_DEVICE(int i) {
+                if (i < num_edges) {
+                    amrex::Real const s = static_cast<amrex::Real>(i) * bin_size;
+                    // The sign on the argument of s is due to the fact that CSR acts from tail-to-head, so that s_source - s_observation < 0.
+                    dptr_wake_function[i] = impactx::particles::wakefields::w_l_csr(-s, rc, bin_size);
+                }
+                else if (i > num_edges) {
+                    amrex::Real const s = static_cast<amrex::Real>(i - 2*num_edges) * bin_size;
+                    // The sign on the argument of s is due to the fact that CSR acts from tail-to-head, so that s_source - s_observation < 0.
+                    dptr_wake_function[i] = impactx::particles::wakefields::w_l_csr(-s, rc, bin_size);
+                }
+            });
+
+            // Call convolution function
+            return impactx::particles::wakefields::convolve_fft(slopes, wake_function, bin_size);
+        }
+        else  // CSR_Algo::SteadyState
+        {
+            // The wake function w_l_csr_caseB is the one between two elementary charges and
+            // positive where it decelerates: the longitudinal force on a particle of
+            // charge q is -(q/e)^2 times its convolution with the number density, i.e.,
+            // -(q/e) / e times the one with the deposited line density q w.
+
+            // Construct the wake function on 2N support
+            amrex::Gpu::DeviceVector<amrex::Real> wake_function(num_edges*2, 0.0);
+            amrex::Real *const dptr_wake_function = wake_function.data();
+            amrex::Real const gamma = ref_part.gamma();
+            amrex::Real const charge_factor = ref_part.charge_qe() / ablastr::constant::SI::q_e;
+
+            // The wake depends on the separation z = beta * c * dt along the beam, while the
+            // bins are in the coordinate t = c * dt.
+            amrex::Real const bin_size_z = ref_part.beta() * bin_size;
+
+            // Integrated Green function: value i is the wake at the center of a bin from
+            // the charge in the bin that is i bins closer to the tail, integrated over the
+            // separations (i-1/2) * bin_size_z to (i+1/2) * bin_size_z. Value 0 is the
+            // self-wake of a bin. The convolution with the line density in t, multiplied
+            // with bin_size in convolve_fft, sums over the charge of the bins: we divide by
+            // bin_size_z for the line density in z.
+            // CSR acts from tail to head, and the tail is at larger t: the source bin has
+            // the larger index. These are the negative lags -i, at the indices
+            // 2 * num_edges - i. The positive lags stay zero.
+            amrex::ParallelFor(num_edges, [=] AMREX_GPU_DEVICE(int i) {
+                amrex::Real const s_center = (static_cast<amrex::Real>(i)) * bin_size_z;
+                int const fft_index = (i == 0) ? 0 : 2 * num_edges - i;
+                dptr_wake_function[fft_index] = -charge_factor / bin_size_z *
+                      w_l_csr_caseB(s_center, rc, gamma, bin_size_z);
+            });
+
+            // Call convolution function
+            return impactx::particles::wakefields::convolve_fft(charge_distribution, wake_function, bin_size);
+        }
+    }
+
+    /** Calculate the short-range structure wake of the beam
+     *
+     * @param[in] ref_part the reference particle
+     * @param[in] charge_distribution the charge of the beam, @see DepositBeamCharge
+     * @param[in] bins the bins of charge_distribution
+     * @param[in] wake the tabulated single-particle wake function
+     * @return longitudinal force on a particle [N] at the bin edges
+     */
+    inline amrex::Gpu::DeviceVector<amrex::Real>
+    ConvolveShortRangeWake (
+        RefPart const & ref_part,
+        amrex::Gpu::DeviceVector<amrex::Real> const & charge_distribution,
+        BeamBins const & bins,
+        elements::mixin::ShortRangeWakeView const wake
+    )
+    {
+        using namespace amrex::literals;
+
+        amrex::Real const bin_size = bins.bin_size;
+        int const num_edges = bins.num_edges();
+
+        // Construct wake function on 2N support: it only acts on trailing particles,
+        // so the upper half, for negative separations, stays zero.
+        // The wake function is tabulated in the separation z = beta * c * dt along the
+        // beam, while the bins are in the coordinate t = c * dt.
+        amrex::Real const beta = ref_part.beta();
+
+        // The wake function is per unit source charge and positive where it
+        // decelerates: the longitudinal force on a test particle of charge q is -q
+        // times its convolution with the deposited line density q w.
+        amrex::Real const charge = ref_part.charge;
+
+        amrex::Gpu::DeviceVector<amrex::Real> wake_function(num_edges*2, 0.0);
+        amrex::Real *const dptr_wake_function = wake_function.data();
+
+        // Trapezoidal rule over each bin ahead of an edge: bin j lies between the
+        // separations (k-j-1) * bin_size and (k-j) * bin_size from edge k. A bin at or
+        // behind an edge does not act on it, so the first value stays zero.
+        amrex::ParallelFor(num_edges - 1, [=] AMREX_GPU_DEVICE(int i) {
+            amrex::Real const s_near = static_cast<amrex::Real>(i) * bin_size;
+            amrex::Real const s_far = static_cast<amrex::Real>(i + 1) * bin_size;
+            dptr_wake_function[i + 1] = -charge * 0.5_rt * (
+                w_user(beta * s_near, wake.z, wake.wake_z, wake.n_data) +
+                w_user(beta * s_far, wake.z, wake.wake_z, wake.n_data));
+        });
+
+        // Call convolution function
+        return impactx::particles::wakefields::convolve_fft(charge_distribution, wake_function, bin_size);
+    }
+
+    /** Distribute a wake from the IO processor to all MPI ranks and kick the beam with it
+     *
+     * Collective: all MPI ranks call it.
+     *
+     * @param[inout] particle_container the particle species container
+     * @param[inout] convolved_wakefield longitudinal force on a particle [N], the same size on all
+     *                                   MPI ranks and its values only needed on the IO processor
+     * @param[in] slice_ds slice spacing along s
+     * @param[in] bins the bins of the beam
+     * @param[in] wake_min position of the first wake value, @see WakePush
+     * @param[in] print_wakefield for debugging: print the wakefield to file_name
+     * @param[in] file_name output file of print_wakefield
+     */
+    inline void
+    BroadcastAndPush (
+        impactx::ImpactXParticleContainer & particle_container,
+        amrex::Gpu::DeviceVector<amrex::Real> & convolved_wakefield,
+        amrex::Real slice_ds,
+        BeamBins const & bins,
+        amrex::Real wake_min,
+        bool print_wakefield,
+        std::string const & file_name
+    )
+    {
+        // Broadcast the global wakefield from the IO processor (which alone
+        // computed it) to every MPI rank.
+        amrex::ParallelDescriptor::Bcast(
+            convolved_wakefield,
+            amrex::ParallelDescriptor::IOProcessorNumber(),
+            amrex::ParallelDescriptor::Communicator()
+        );
+
+        // Check convolution output
+        if (print_wakefield && amrex::ParallelDescriptor::IOProcessor())
+        {
+            // convolved_wakefield is in (non-managed) device memory. Copy it
+            // to the host before iterating it on the host for printing.
+            amrex::Gpu::HostVector<amrex::Real> h_wakefield(convolved_wakefield.size());
+            amrex::Gpu::dtoh_memcpy(h_wakefield.data(), convolved_wakefield.data(),
+                                    convolved_wakefield.size() * sizeof(amrex::Real));
+            std::cout << "Convolved wakefield: ";
+            std::ofstream outfile(file_name);
+            int count = 0;
+            amrex::Real zlocal = 0.0;
+            for (amrex::Real const val : h_wakefield) {
+                zlocal = wake_min + count*bins.bin_size;
+                std::cout << zlocal << " " << val << " ";
+                outfile << zlocal << " " << val << "\n";
+                count = count + 1;
+            }
+            std::cout << "\n";
+            outfile.close();
+        }
+
+        // Call function to kick particles with wake
+        impactx::particles::wakefields::WakePush(
+            particle_container, convolved_wakefield, slice_ds, bins.bin_size, wake_min);
+    }
+} // namespace detail
+
     /** Function to handle wakefield calculations, including charge deposition,
      * wakefield generation, and convolution.
+     *
+     * CSR and the short-range wakefield of an element are two separate kicks. Each one bins the
+     * beam with its own number of bins, algo.csr_bins and algo.wake_bins.
      *
      * Returns immediately if slice_ds is zero.
      *
      * @param[in] particle_container the particle species container
      * @param[in] element_variant variant type of the lattice element
      * @param[in] slice_ds slice spacing along s
-     * @param[in] print_wakefield for debugging: print the wakefield to convolved_wakefield.txt
+     * @param[in] print_wakefield for debugging: print the wakefields to convolved_wakefield_csr.txt
+     *                            and convolved_wakefield_short_range.txt
      */
     template <typename T_Element>
     void HandleWakefield (
@@ -51,8 +341,6 @@ namespace impactx::particles::wakefields
         if (slice_ds == 0.0) { return; }
 
         BL_PROFILE("impactx::particles::wakefields::HandleWakefield")
-
-        using namespace amrex::literals;
 
         auto csr = get_csr_algo();
 
@@ -88,8 +376,7 @@ namespace impactx::particles::wakefields
                 throw std::runtime_error("algo.csr_bins must be at least 2");
             }
 
-            // By default, set this equal to the number of CSR bins.
-            int wake_bins = csr_bins;
+            int wake_bins = 150;
             pp_algo.queryAddWithParser("wake_bins", wake_bins);
             if (apply_short_range_wake && wake_bins < 2) {
                 throw std::runtime_error("algo.wake_bins must be at least 2");
@@ -119,204 +406,57 @@ namespace impactx::particles::wakefields
                 );
             }
 
-            // Set parameters for charge deposition
-            bool const is_unity_particle_weight = false; // Only true if w = 1
+            // Each effect has its own number of bins and its own positions of the wake values.
+            // A kick only changes pt: the kicks add up, and the charge deposited on the same bins
+            // is the same for both effects.
+            amrex::Gpu::DeviceVector<amrex::Real> charge_distribution;
 
-            int const num_bins = wake_bins;  // Set resolution
-            amrex::Real const bin_min = t_min;
-            amrex::Real const bin_max = t_max;
-            amrex::Real const bin_size = (bin_max - bin_min) / (num_bins - 1);  // number of evaluation points
-
-            // Allocate memory for the charge profile: num_bins bins and one empty bin above bin_max
-            amrex::Gpu::DeviceVector<amrex::Real> charge_distribution(num_bins + 1, 0.0);
-
-            // Call charge deposition function
-            impactx::particles::wakefields::DepositCharge1D(particle_container, charge_distribution, bin_min, bin_size, is_unity_particle_weight);
-
-            // Sum up all partial charge histograms to one MPI process to calculate the global wakefield.
-            // Once calculated, we will distribute convolved_wakefield back to every MPI process.
-            amrex::ParallelReduce::Sum(
-                charge_distribution,
-                amrex::ParallelDescriptor::IOProcessorNumber(),
-                amrex::ParallelDescriptor::Communicator()
-            );
-
-            // Mean transverse positions per bin, needed for transverse wakes (not implemented
-            // yet). Off until then: an extra pass over all particles and an MPI reduction for an
-            // unused result. Collective: all MPI ranks call it and get the means of all particles.
-            constexpr bool compute_mean_transverse_position = false;
-            if constexpr (compute_mean_transverse_position) {
-                amrex::Gpu::DeviceVector<amrex::Real> mean_x(num_bins, 0.0);
-                amrex::Gpu::DeviceVector<amrex::Real> mean_y(num_bins, 0.0);
-                impactx::particles::wakefields::MeanTransversePosition(
-                    particle_container, mean_x, mean_y, bin_min, bin_size,
-                    is_unity_particle_weight);
-            }
-
-            // The slopes and the wake live on the bin edges bin_min + k * bin_size, k = 0..num_bins.
-            // Exception: the SteadyState CSR wake lives on the bin centers, half a bin above them.
-            int const num_edges = num_bins + 1;
-            bool const wake_at_bin_centers = apply_csr && csr == CSR_Algo::SteadyState;
-            amrex::Real const wake_min =
-                wake_at_bin_centers ? bin_min + 0.5_rt * bin_size : bin_min;
-
-            // Pre-size on every rank to the (global) wake length.  On the IO
-            // processor this is overwritten by the convolution result of the
-            // same length.
-            amrex::Gpu::DeviceVector<amrex::Real> convolved_csr_wakefield(num_edges, 0.0);
-            amrex::Gpu::DeviceVector<amrex::Real> convolved_sr_wakefield(num_edges, 0.0);
-            amrex::Gpu::DeviceVector<amrex::Real> convolved_wakefield(num_edges, 0.0);
-            if (amrex::ParallelDescriptor::IOProcessor()) {
-                if (apply_csr && csr == CSR_Algo::Ultrarelativistic){
-                    // Slopes of the charge density at the bin edges, with zero charge density below
-                    // bin_min: edge k lies between bin k-1 and bin k, edge 0 is the rising edge of bin 0
-                    // The CSR wake function is the one between two elementary charges: the force
-                    // between particles of charge q is (q/e)^2 times its convolution with the
-                    // slopes of the number density, i.e., (q/e) / e times the slopes of the
-                    // deposited charge q w.
-                    // The sign here is due to the fact that deposition occurs along t, while we need the
-                    // derivative of the line density along z.
-                    amrex::Real const charge_qe = particle_container.GetRefParticle().charge_qe();
-                    amrex::Real const slope_factor =
-                        -charge_qe / (bin_size * ablastr::constant::SI::q_e);
-                    amrex::Gpu::DeviceVector<amrex::Real> slopes(num_edges, 0.0);
-                    amrex::Real const * const dptr_charge = charge_distribution.data();
-                    amrex::Real * const dptr_slopes = slopes.data();
-                    amrex::ParallelFor(num_edges, [=] AMREX_GPU_DEVICE(int k) {
-                        amrex::Real const charge_below = (k > 0) ? dptr_charge[k - 1] : 0_rt;
-                        dptr_slopes[k] = (dptr_charge[k] - charge_below) * slope_factor;
-                    });
-
-                    // Construct CSR wake function on 2N support
-                    amrex::Gpu::DeviceVector<amrex::Real> wake_function(num_edges*2, 0.0);
-                    amrex::Real *const dptr_wake_function = wake_function.data();
-                    auto const dR = *rc;  // for NVCC capture; set, since CSR applies
-                    amrex::ParallelFor(num_edges*2, [=] AMREX_GPU_DEVICE(int i) {
-                        if (i < num_edges) {
-                            amrex::Real const s = static_cast<amrex::Real>(i) * bin_size;
-                            // The sign on the argument of s is due to the fact that CSR acts from tail-to-head, so that s_source - s_observation < 0.
-                            dptr_wake_function[i] = impactx::particles::wakefields::w_l_csr(-s, dR, bin_size);
-                        }
-                        else if (i > num_edges) {
-                            amrex::Real const s = static_cast<amrex::Real>(i - 2*num_edges) * bin_size;
-                            // The sign on the argument of s is due to the fact that CSR acts from tail-to-head, so that s_source - s_observation < 0.
-                            dptr_wake_function[i] = impactx::particles::wakefields::w_l_csr(-s, dR, bin_size);
-                        }
-                    });
-
-                    // Call convolution function
-                    convolved_csr_wakefield = impactx::particles::wakefields::convolve_fft(slopes, wake_function, bin_size);
-                }
-                if (apply_csr && csr == CSR_Algo::SteadyState){
-                    // The wake function w_l_csr_caseB is the one between two elementary charges and
-                    // positive where it decelerates: the longitudinal force on a particle of
-                    // charge q is -(q/e)^2 times its convolution with the number density, i.e.,
-                    // -(q/e) / e times the one with the deposited line density q w.
-
-                    // Construct the wake function on 2N support
-                    amrex::Gpu::DeviceVector<amrex::Real> wake_function(num_edges*2, 0.0);
-                    amrex::Real *const dptr_wake_function = wake_function.data();
-                    auto const dR = *rc;  // for NVCC capture; set, since CSR applies
-                    amrex::Real const gamma = particle_container.GetRefParticle().gamma();
-                    amrex::Real const charge_factor = particle_container.GetRefParticle().charge_qe()
-                                 / ablastr::constant::SI::q_e;
-
-                    // The wake depends on the separation z = beta * c * dt along the beam, while the
-                    // bins are in the coordinate t = c * dt.
-                    amrex::Real const bin_size_z =
-                        particle_container.GetRefParticle().beta() * bin_size;
-
-                    // Integrated Green function: value i is the wake at the center of a bin from
-                    // the charge in the bin that is i bins closer to the tail, integrated over the
-                    // separations (i-1/2) * bin_size_z to (i+1/2) * bin_size_z. Value 0 is the
-                    // self-wake of a bin. The convolution with the line density in t, multiplied
-                    // with bin_size in convolve_fft, sums over the charge of the bins: we divide by
-                    // bin_size_z for the line density in z.
-                    // CSR acts from tail to head, and the tail is at larger t: the source bin has
-                    // the larger index. These are the negative lags -i, at the indices
-                    // 2 * num_edges - i. The positive lags stay zero.
-                    amrex::ParallelFor(num_edges, [=] AMREX_GPU_DEVICE(int i) {
-                        amrex::Real const s_center = (static_cast<amrex::Real>(i)) * bin_size_z;
-                        int const fft_index = (i == 0) ? 0 : 2 * num_edges - i;
-                        dptr_wake_function[fft_index] = -charge_factor / bin_size_z *
-                              w_l_csr_caseB(s_center, dR, gamma, bin_size_z);
-                    });
-                    // Call convolution function
-                    convolved_wakefield = impactx::particles::wakefields::convolve_fft(charge_distribution, wake_function, bin_size);
-                }
-                if (apply_short_range_wake){
-                    // Construct wake function on 2N support: it only acts on trailing particles,
-                    // so the upper half, for negative separations, stays zero
-                    auto const wake = *short_range_wake;  // trivially copyable view, captured by value
-                    // The wake function is tabulated in the separation z = beta * c * dt along the
-                    // beam, while the bins are in the coordinate t = c * dt.
-                    amrex::Real const beta = particle_container.GetRefParticle().beta();
-
-                    // The wake function is per unit source charge and positive where it
-                    // decelerates: the longitudinal force on a test particle of charge q is -q
-                    // times its convolution with the deposited line density q w.
-                    amrex::Real const charge = particle_container.GetRefParticle().charge;
-
-                    amrex::Gpu::DeviceVector<amrex::Real> wake_function(num_edges*2, 0.0);
-                    amrex::Real *const dptr_wake_function = wake_function.data();
-
-                    // Trapezoidal rule over each bin ahead of an edge: bin j lies between the
-                    // separations (k-j-1) * bin_size and (k-j) * bin_size from edge k. A bin at or
-                    // behind an edge does not act on it, so the first value stays zero.
-                    amrex::ParallelFor(num_edges - 1, [=] AMREX_GPU_DEVICE(int i) {
-                        amrex::Real const s_near = static_cast<amrex::Real>(i) * bin_size;
-                        amrex::Real const s_far = static_cast<amrex::Real>(i + 1) * bin_size;
-                        dptr_wake_function[i + 1] = -charge * 0.5_rt * (
-                            w_user(beta * s_near, wake.z, wake.wake_z, wake.n_data) +
-                            w_user(beta * s_far, wake.z, wake.wake_z, wake.n_data));
-                    });
-
-                    // Call convolution function
-                    convolved_sr_wakefield = impactx::particles::wakefields::convolve_fft(charge_distribution, wake_function, bin_size);
-                }
-
-                // Combine CSR and short-range wakefield contributions.
-                amrex::Real *const dptr_csr_wakefield = convolved_csr_wakefield.data();
-                amrex::Real *const dptr_sr_wakefield = convolved_sr_wakefield.data();
-                amrex::Real *const dptr_wakefield = convolved_wakefield.data();
-                amrex::ParallelFor(num_edges, [=] AMREX_GPU_DEVICE(int i) noexcept {
-                    // Total wakefield, including CSR and short-range wake contributions:
-                    dptr_wakefield[i] = dptr_csr_wakefield[i] + dptr_sr_wakefield[i];
-                });
-            }
-
-            // Broadcast the global wakefield from the IO processor (which alone
-            // computed it) to every MPI rank. Receivers are pre-sized above.
-            amrex::ParallelDescriptor::Bcast(
-                convolved_wakefield,
-                amrex::ParallelDescriptor::IOProcessorNumber(),
-                amrex::ParallelDescriptor::Communicator()
-            );
-
-            // Check convolution output
-            if (print_wakefield && amrex::ParallelDescriptor::IOProcessor())
+            if (apply_csr)
             {
-                // convolved_wakefield is in (non-managed) device memory. Copy it
-                // to the host before iterating it on the host for printing.
-                amrex::Gpu::HostVector<amrex::Real> h_wakefield(convolved_wakefield.size());
-                amrex::Gpu::dtoh_memcpy(h_wakefield.data(), convolved_wakefield.data(),
-                                        convolved_wakefield.size() * sizeof(amrex::Real));
-                std::cout << "Convolved wakefield: ";
-                std::ofstream outfile("convolved_wakefield.txt");
-                int count = 0;
-                amrex::Real zlocal = 0.0;
-                for (amrex::Real const val : h_wakefield) {
-                    zlocal = wake_min + count*bin_size;
-                    std::cout << zlocal << " " << val << " ";
-                    outfile << zlocal << " " << val << "\n";
-                    count = count + 1;
+                detail::BeamBins const bins(csr_bins, t_min, t_max);
+                charge_distribution = detail::DepositBeamCharge(particle_container, bins);
+
+                // Pre-size on every rank to the (global) wake length.
+                amrex::Gpu::DeviceVector<amrex::Real> csr_wakefield(bins.num_edges(), 0.0);
+                if (amrex::ParallelDescriptor::IOProcessor()) {
+                    csr_wakefield = detail::ConvolveCSR(
+                        particle_container.GetRefParticle(), charge_distribution, bins, csr, *rc);
                 }
-                std::cout << "\n";
-                outfile.close();
+
+                detail::BroadcastAndPush(
+                    particle_container, csr_wakefield, slice_ds, bins, detail::CSRWakeMin(csr, bins),
+                    print_wakefield, "convolved_wakefield_csr.txt");
             }
 
-            // Call function to kick particles with wake
-            impactx::particles::wakefields::WakePush(particle_container, convolved_wakefield, slice_ds, bin_size, wake_min);
+            if (apply_short_range_wake)
+            {
+                detail::BeamBins const bins(wake_bins, t_min, t_max);
+                if (!(apply_csr && csr_bins == wake_bins)) {
+                    charge_distribution = detail::DepositBeamCharge(particle_container, bins);
+                }
+
+                // Mean transverse positions per bin, needed for transverse wakes (not implemented
+                // yet). Off until then: an extra pass over all particles and an MPI reduction for an
+                // unused result. Collective: all MPI ranks call it and get the means of all particles.
+                constexpr bool compute_mean_transverse_position = false;
+                if constexpr (compute_mean_transverse_position) {
+                    amrex::Gpu::DeviceVector<amrex::Real> mean_x(bins.num_bins, 0.0);
+                    amrex::Gpu::DeviceVector<amrex::Real> mean_y(bins.num_bins, 0.0);
+                    impactx::particles::wakefields::MeanTransversePosition(
+                        particle_container, mean_x, mean_y, bins.bin_min, bins.bin_size);
+                }
+
+                // Pre-size on every rank to the (global) wake length.
+                amrex::Gpu::DeviceVector<amrex::Real> short_range_wakefield(bins.num_edges(), 0.0);
+                if (amrex::ParallelDescriptor::IOProcessor()) {
+                    short_range_wakefield = detail::ConvolveShortRangeWake(
+                        particle_container.GetRefParticle(), charge_distribution, bins, *short_range_wake);
+                }
+
+                detail::BroadcastAndPush(
+                    particle_container, short_range_wakefield, slice_ds, bins, bins.bin_min,
+                    print_wakefield, "convolved_wakefield_short_range.txt");
+            }
         }
     }
 

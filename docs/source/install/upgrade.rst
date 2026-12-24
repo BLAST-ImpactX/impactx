@@ -51,6 +51,13 @@ In inputs files, look for :pp:param:`algo.csr` ``= true`` or ``1``, which are de
 
 To turn CSR off, use ``algo.csr = false`` instead of ``0``, which is also deprecated.
 
+``sim.space_charge`` reads back as ``False`` if off
+"""""""""""""""""""""""""""""""""""""""""""""""""""
+
+Reading :py:attr:`sim.space_charge <impactx.ImpactX.space_charge>` now returns ``False`` if space charge is off, instead of the string ``"false"``.
+
+**What to check in your scripts:** look for comparisons such as ``sim.space_charge != "false"``, and use ``if sim.space_charge:`` instead.
+
 ``finalize()`` only finalizes AMReX if ImpactX initialized it
 """""""""""""""""""""""""""""""""""""""""""""""""""""""""""""
 

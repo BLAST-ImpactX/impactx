@@ -771,12 +771,12 @@ class ImpactX:
         self, arg1: collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex]
     ) -> None: ...
     @property
-    def csr(self) -> bool:
+    def csr(self) -> bool | str:
         """
-        Enable or disable Coherent Synchrotron Radiation (CSR) calculations (default: disabled).
+        The model to be used when calculating Coherent Synchrotron Radiation (CSR) effects. Either False, Ultrarelativistic, or SteadyState.
         """
     @csr.setter
-    def csr(self, arg1: bool) -> None: ...
+    def csr(self, arg1: bool | str) -> None: ...
     @property
     def csr_bins(self) -> int:
         """
@@ -1086,7 +1086,7 @@ class ImpactX:
     @sort_particles_for_deposition.setter
     def sort_particles_for_deposition(self, arg1: bool) -> None: ...
     @property
-    def space_charge(self) -> str:
+    def space_charge(self) -> bool | str:
         """
         The model to be used when calculating space charge effects. Either off, 2D, 3D, Gauss3D, Gauss2p5D, or 2p5D.
         """

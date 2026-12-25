@@ -2741,6 +2741,7 @@ The aperture is disabled entirely only if both planes are zero or less, which is
 .. py:class:: impactx.elements.ShortRF(*, V, freq, phase=-90.0, dx=0, dy=0, rotation=0, aperture_x=0, aperture_y=0, name=None)
 
    A short RF cavity element (MAD-X model).
+   Particles that are decelerated to rest are lost.
 
    :param V: Normalized RF voltage V = maximum energy gain/(m*c^2)
    :param freq: RF frequency in Hz

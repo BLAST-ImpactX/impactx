@@ -27,12 +27,12 @@ monitor.type = beam_monitor
 monitor.backend = h5
 
 shortrf1.type = shortrf
-shortrf1.V = 1000.0
+shortrf1.V = 100.0
 shortrf1.freq = 1.3e9
-shortrf1.phase = -89.5
+shortrf1.phase = -85.0
 
 drift1.type = drift
-drift1.ds = 1.7
+drift1.ds = 17.0
 
 
 ###############################################################################

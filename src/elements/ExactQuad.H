@@ -177,7 +177,10 @@ namespace impactx::elements
                 auto const kin = kinematic_terms(
                     particle(2), particle(4), particle(6), m_elem.m_ibeta);
                 auto const outside = kin.pz2 <= 0_prt;
-                amrex::ParticleIDWrapper<T_IdCpu>{m_idcpu}.make_invalid(outside);
+                // losses are rare, thus only touch idcpu if needed
+                if (amrex::simd::stdx::any_of(outside)) {
+                    amrex::ParticleIDWrapper<T_IdCpu>{m_idcpu}.make_invalid(outside);
+                }
 
                 m_elem.map2(tau, particle, zeval, refpart);
             }

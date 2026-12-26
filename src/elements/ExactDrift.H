@@ -144,7 +144,10 @@ namespace impactx::elements
             // of the otherwise unguarded sqrt(<0) = NaN poisoning the whole-beam moments. The
             // mask is a comparison, so it survives -ffast-math.
             auto const outside = kin.pz2 <= 0_prt;
-            amrex::ParticleIDWrapper<T_IdCpu>{idcpu}.make_invalid(outside);
+            // losses are rare, thus only touch idcpu if needed
+            if (amrex::simd::stdx::any_of(outside)) {
+                amrex::ParticleIDWrapper<T_IdCpu>{idcpu}.make_invalid(outside);
+            }
 
             // advance position and momentum (exact drift)
             x = xout + m_slice_ds * px * kin.inv_pz;

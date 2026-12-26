@@ -23,7 +23,7 @@ sim.init_grids()
 # three phase planes
 kin_energy_MeV = 20.0  # reference energy
 bunch_charge_C = 1.0e-9  # used with space charge
-npart = 10000  # number of macro particles
+npart = 40000  # number of macro particles
 
 #   reference particle
 ref = sim.beam.ref
@@ -46,9 +46,9 @@ monitor = elements.BeamMonitor("monitor", backend="h5")
 # design the accelerator lattice
 sim.lattice.append(monitor)
 #   Short RF cavity element
-shortrf1 = elements.ShortRF(name="shortrf1", V=1000.0, freq=1.3e9, phase=-89.5)
+shortrf1 = elements.ShortRF(name="shortrf1", V=100.0, freq=1.3e9, phase=-85.0)
 #   Drift element
-drift1 = elements.Drift(name="drift1", ds=1.7)
+drift1 = elements.Drift(name="drift1", ds=17.0)
 
 sim.lattice.extend([shortrf1, drift1])
 

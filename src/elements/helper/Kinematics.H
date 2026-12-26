@@ -74,6 +74,34 @@ namespace impactx::elements
         };
     }
 
+    /** Does a particle move forward?
+     *
+     * Not if it is decelerated to rest, i.e., if its energy does not exceed the one of its
+     * mass and its transverse momentum: its longitudinal momentum is not a real number,
+     * @see kinematic_terms.
+     *
+     * @param px particle momentum in x
+     * @param py particle momentum in y
+     * @param pt particle momentum in t
+     * @param ibeta 1/beta of the reference particle
+     * @return true (a mask for SIMD types) if the longitudinal momentum is positive
+     */
+    template<typename T_Real>
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    auto
+    moves_forward (
+        T_Real const & px,
+        T_Real const & py,
+        T_Real const & pt,
+        amrex::ParticleReal ibeta
+    )
+    {
+        using namespace amrex::literals; // for _rt and _prt
+
+        T_Real const eps = 2_prt * ibeta * pt - pt * pt + px * px + py * py;
+        return eps < 1_prt && pt < ibeta;
+    }
+
 } // namespace impactx::elements
 
 #endif // IMPACTX_ELEMENTS_HELPER_KINEMATICS_H

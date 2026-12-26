@@ -109,6 +109,7 @@ namespace impactx::elements
             amrex::ParticleReal const pti_ref = ptf_ref + m_V_cos_phi;
             m_bgf = std::sqrt(powi<2>(ptf_ref) - 1.0_prt);
             m_bgi = std::sqrt(powi<2>(pti_ref) - 1.0_prt);
+            m_ibgf = 1.0_prt / m_bgf;
             m_ibetaf = -ptf_ref / m_bgf;
         }
 
@@ -175,9 +176,9 @@ namespace impactx::elements
             pt = ptout;
 
             // final conversion from dynamic to static units:
-            px = px / m_bgf;
-            py = py / m_bgf;
-            pt = pt / m_bgf;
+            px = px * m_ibgf;
+            py = py * m_ibgf;
+            pt = pt * m_ibgf;
 
             // particles that are decelerated to rest are lost
             auto const stopped = !moves_forward(px, py, pt, m_ibetaf);
@@ -388,7 +389,7 @@ namespace impactx::elements
       private:
         // constants that are independent of the individually tracked particle,
         // see: compute_constants() to refresh
-        amrex::ParticleReal m_k, m_phi, m_V_cos_phi, m_bgi, m_bgf, m_ibetaf;
+        amrex::ParticleReal m_k, m_phi, m_V_cos_phi, m_bgi, m_bgf, m_ibgf, m_ibetaf;
     };
 
     /** ShortRF: GPU state plus common host-only metadata */

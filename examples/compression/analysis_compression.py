@@ -7,6 +7,7 @@
 
 import numpy as np
 import openpmd_api as io
+from scipy.constants import c
 from scipy.stats import moment
 
 
@@ -36,6 +37,36 @@ def get_moments(beam):
     return (sigx, sigy, sigt, emittance_x, emittance_y, emittance_t)
 
 
+def push(beam, gamma_ref):
+    """Push particles analytically through the RF cavity and the drift of this example
+
+    Returns
+    -------
+    particles and gamma of the reference particle behind the drift
+    """
+    V = 100.0  # maximum energy gain / (m c^2)
+    k = 2.0 * np.pi * 1.3e9 / c  # RF wavenumber in 1/m
+    phase = np.radians(-85.0)
+    ds = 17.0  # length of the drift in m
+
+    beam = beam.select_dtypes(np.floating).astype(np.float64)
+    gamma_final = gamma_ref + V * np.cos(phase)
+    bg, bg_final = np.sqrt(np.array([gamma_ref, gamma_final]) ** 2 - 1.0)
+
+    # RF cavity: energy gain relative to the reference particle
+    dgamma = V * (np.cos(k * beam["position_t"] + phase) - np.cos(phase))
+    beam["momentum_t"] = (beam["momentum_t"] * bg - dgamma) / bg_final
+    beam["momentum_x"] *= bg / bg_final
+    beam["momentum_y"] *= bg / bg_final
+
+    # drift
+    beam["position_x"] += ds * beam["momentum_x"]
+    beam["position_y"] += ds * beam["momentum_y"]
+    beam["position_t"] += ds / bg_final**2 * beam["momentum_t"]
+
+    return beam, gamma_final
+
+
 # openPMD data series at the beam monitors
 series = io.Series("diags/openPMD/monitor.h5", io.Access.read_only)
 
@@ -54,7 +85,7 @@ final = final_it.particles["beam"].to_df()
 final_gamma_ref = final_it.particles["beam"].get_attribute("gamma_ref")
 
 # compare number of particles
-num_particles = 10000
+num_particles = 40000
 assert num_particles == len(initial)
 assert num_particles == len(final)
 
@@ -67,7 +98,8 @@ print(
 print(f"  gamma={initial_gamma_ref:e}")
 
 atol = 0.0  # ignored
-rtol = 1.9 * num_particles**-0.5  # from random sampling of a smooth distribution
+# from random sampling of a smooth distribution: almost 5 standard deviations
+rtol = 3.8 * num_particles**-0.5
 print(f"  rtol={rtol} (ignored: atol~={atol})")
 
 assert np.allclose(
@@ -76,9 +108,9 @@ assert np.allclose(
         5.0e-04,
         5.0e-04,
         5.0e-03,
-        4.952764e-09,
-        5.028325e-09,
-        1.997821e-08,
+        5.0e-09,
+        5.0e-09,
+        2.0e-08,
         40.1389432485322889,
     ],
     rtol=rtol,
@@ -96,22 +128,16 @@ print(
 print(f"  gamma={final_gamma_ref:e}")
 
 
+# the initial particles, pushed analytically: independent of the random sampling
+expected, expected_gamma_ref = push(initial, initial_gamma_ref)
+
 atol = 0.0  # ignored
-# from random sampling of a smooth distribution
-rtol = 1.9 * num_particles**-0.5 if is_double else 5.0e-2
+rtol = 1.0e-8 if is_double else 1.0e-3
 print(f"  rtol={rtol} (ignored: atol~={atol})")
 
 assert np.allclose(
     [sigx, sigy, sigt, emittance_x, emittance_y, emittance_t, final_gamma_ref],
-    [
-        5.189819e-04,
-        5.191768e-04,
-        3.034505e-03,
-        4.106700e-09,
-        4.107227e-09,
-        1.164504e-05,
-        48.8546,
-    ],
+    [*get_moments(expected), expected_gamma_ref],
     rtol=rtol,
     atol=atol,
 )

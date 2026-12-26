@@ -23,7 +23,7 @@ sim.init_grids()
 # three phase planes
 kin_energy_MeV = 20.0  # reference energy
 bunch_charge_C = 1.0e-9  # used with space charge
-npart = 10000  # number of macro particles
+npart = 40000  # number of macro particles
 
 #   reference particle
 ref = sim.beam.ref

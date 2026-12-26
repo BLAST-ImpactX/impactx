@@ -11,9 +11,14 @@
 #define IMPACTX_ELEMENTS_MIXIN_TRAITS_H
 
 #include "alignment.H"
+#include "includescollectiveeffects.H"
 #include "named.H"
+#include "noparticleloss.H"
 #include "pipeaperture.H"
+#include "repeatedmask.H"
+#include "shortrangewake.H"
 #include "spintransport.H"
+#include "synchrotronradiation.H"
 #include "thick.H"
 #include "thin.H"
 
@@ -59,9 +64,40 @@ namespace impactx::elements::mixin
     template<typename T_Element>
     inline constexpr bool has_pipe_aperture_v = std::is_base_of_v<PipeAperture, std::decay_t<T_Element>>;
 
+    /** Does the own particle-container push of this element never mark particles lost
+     *  (@see NoParticleLoss)?
+     */
+    template<typename T_Element>
+    inline constexpr bool has_no_particle_loss_v =
+        std::is_base_of_v<NoParticleLoss, std::decay_t<T_Element>>;
+
+    /** Does this element repeat its aperture mask periodically (@see RepeatedMask)? */
+    template<typename T_Element>
+    inline constexpr bool has_repeated_mask_v =
+        std::is_base_of_v<RepeatedMask, std::decay_t<T_Element>>;
+
     /** Does this element support spin transport (@see SpinTransport)? */
     template<typename T_Element>
     inline constexpr bool has_spin_transport_v = std::is_base_of_v<SpinTransport, std::decay_t<T_Element>>;
+
+    /** Does this element support a short-range structure wake (@see ShortRangeWake)? */
+    template<typename T_Element>
+    inline constexpr bool has_short_range_wake_v =
+        std::is_base_of_v<ShortRangeWake, std::decay_t<T_Element>>;
+
+    /** Does this element emit synchrotron radiation (@see SynchrotronRadiation)? */
+    template<typename T_Element>
+    inline constexpr bool has_synchrotron_radiation_v =
+        std::is_base_of_v<SynchrotronRadiation, std::decay_t<T_Element>>;
+
+    /** Does this element carry the ``includes_collective_effects`` flag
+     *  (@see IncludesCollectiveEffects)?
+     *
+     * @see includes_collective_effects in helper/Accessors.H for the run-time value.
+     */
+    template<typename T_Element>
+    inline constexpr bool has_includes_collective_effects_flag_v =
+        std::is_base_of_v<IncludesCollectiveEffects, std::decay_t<T_Element>>;
 
     namespace detail
     {
@@ -124,7 +160,7 @@ namespace impactx::elements::mixin
      * True exactly for the elements that derive their per-push transport length from their
      * own ``nslice()`` at push time, i.e. everything deriving from @see Thick. Only for those
      * does temporarily raising the slice count actually shorten the transport of one push,
-     * @see ScopedNslice in accessors.H.
+     * @see ScopedNslice in helper/Accessors.H.
      *
      * This is deliberately narrower than @see has_settable_nslice_v:
      * - Programmable *stores* a slice count, but its push is an opaque user callback. The

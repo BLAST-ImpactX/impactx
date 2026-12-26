@@ -167,6 +167,9 @@ namespace impactx
          *
          * Either the total charge (bunch_charge) or the weight of each
          * particle (w) must be provided.
+         * With bunch_charge, each particle represents the same number of real
+         * particles with the charge of the reference particle, which must be
+         * set up before.
          *
          * Note: This can only be used *after* the initialization (grids) have
          *       been created, meaning after the call to AmrCore::InitFromScratch
@@ -180,7 +183,8 @@ namespace impactx
          * @param py momentum in y
          * @param pt momentum in t
          * @param qm charge over mass in 1/eV
-         * @param bunch_charge total charge within a bunch in C
+         * @param bunch_charge magnitude of the total charge of the particles added in this call
+         *                     in C
          * @param w weight of each particle: how many real particles to represent
          * @param sx spin component in x
          * @param sy spin component in y
@@ -212,6 +216,34 @@ namespace impactx
         ImpactXParticleContainer *
         GetLostParticleContainer ();
 
+        /** Whether particles may have been marked lost since the last collection
+         *
+         * A particle is marked lost through its idcpu, @see amrex::ParticleIDWrapper::make_invalid.
+         * Every operation that can do so sets this flag, @see set_may_have_lost_particles, and
+         * @see collect_lost_particles moves the lost particles out of this container only while
+         * it is set.
+         *
+         * @return true if particles may have been marked lost since the last collection
+         */
+        bool
+        may_have_lost_particles () const
+        {
+            return m_may_have_lost_particles;
+        }
+
+        /** Record whether particles may have been marked lost since the last collection
+         *
+         * Set this to true after any operation that can mark particles lost, even if it
+         * marked none. @see collect_lost_particles sets it to false.
+         *
+         * @param may_have_lost true if particles may have been marked lost
+         */
+        void
+        set_may_have_lost_particles (bool may_have_lost)
+        {
+            m_may_have_lost_particles = may_have_lost;
+        }
+
         /** Set reference particle attributes
          *
          * @param refpart reference particle
@@ -232,11 +264,6 @@ namespace impactx
          */
         RefPart const &
         GetRefParticle () const;
-
-        /** Update reference particle element edge
-         *
-         */
-        void SetRefParticleEdge ();
 
         /** Get particle shape
          */
@@ -294,11 +321,30 @@ namespace impactx
         DepositCharge (std::unordered_map<int, amrex::MultiFab> & rho,
                        amrex::Vector<amrex::IntVect> const & ref_ratio);
 
+        /** Sort the particles in each tile spatially, for memory locality in deposition
+         *
+         * Sorting runs only if ParmParse "algo.sort_intervals" is positive and @p step is a
+         * multiple of it. With "algo.sort_particles_for_deposition" set, particles are
+         * sorted by cell in the order x -> y -> z -> ppc on a grid of type
+         * "algo.sort_idx_type"; otherwise they are sorted in bins of "algo.sort_bin_size"
+         * cells in the order ppc -> x -> y -> z.
+         *
+         * Particles have to be in the positions the mesh was built for (x, y, z) and
+         * redistributed onto it before calling this.
+         *
+         * @param[in] step the current global (slice) step
+         */
+        void
+        SortParticles (int step);
+
         /** Get the current coordinate system of particles in this container */
         CoordSystem
         GetCoordSystem () const;
 
         /** Set the current coordinate system of particles in this container
+         *
+         * This also names the SoA components after the coordinates they hold:
+         * RealSoA::names_s at fixed s and RealSoA::names_t at fixed t.
          *
          * @param coord_system the new coordinate system the beam particles are in
          */
@@ -350,6 +396,10 @@ namespace impactx
 
         //! a non-owning reference to lost particles, i.e., due to apertures
         ImpactXParticleContainer* m_particles_lost = nullptr;
+
+        //! particles may have been marked lost since the last collection
+        //!   @see may_have_lost_particles
+        bool m_may_have_lost_particles = true;
 
         //! the current coordinate system of particles in this container
         CoordSystem m_coordsystem = CoordSystem::s;

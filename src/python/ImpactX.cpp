@@ -4,6 +4,7 @@
  * License: BSD-3-Clause-LBNL
  */
 #include "pyImpactX.H"
+#include "LatticeOwners.H"
 
 #include <ImpactX.H>
 #include <diagnostics/FilePrefix.H>
@@ -21,6 +22,7 @@
 #if defined(AMREX_DEBUG) || defined(DEBUG)
 #   include <cstdio>
 #endif
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <type_traits>
@@ -258,25 +260,145 @@ void init_ImpactX (py::module& m)
             },
             "Whether to calculate space charge effects."
         )
-        .def_property("csr",
+        .def_property("strang_split",
             [](ImpactX & /* ix */) {
-                return detail::get_or_throw<bool>("algo", "csr");
+                return detail::get_or_throw<bool>("algo", "strang_split");
             },
             [](ImpactX & /* ix */, bool const enable) {
                 amrex::ParmParse pp_algo("algo");
-                pp_algo.add("csr", enable);
+                pp_algo.add("strang_split", enable);
             },
-            "Enable or disable Coherent Synchrotron Radiation (CSR) calculations (default: disabled)."
+            "Compose the collective effect kicks and the element transport in a "
+            "second-order, time-symmetric Strang split (default: enabled) or to first order."
+        )
+        .def_property("sort_intervals",
+            [](ImpactX & /* ix */) {
+                return detail::get_or_throw<int>("algo", "sort_intervals");
+            },
+            [](ImpactX & /* ix */, int const sort_intervals) {
+                amrex::ParmParse pp_algo("algo");
+                pp_algo.add("sort_intervals", sort_intervals);
+            },
+            "Sort particles before charge deposition every this many slice steps; "
+            "do not sort if <= 0 (default: 4 for the CUDA and HIP backends, otherwise -1)."
+        )
+        .def_property("sort_particles_for_deposition",
+            [](ImpactX & /* ix */) {
+                return detail::get_or_throw<bool>("algo", "sort_particles_for_deposition");
+            },
+            [](ImpactX & /* ix */, bool const enable) {
+                amrex::ParmParse pp_algo("algo");
+                pp_algo.add("sort_particles_for_deposition", enable);
+            },
+            "Sort particles by cell (x -> y -> z -> ppc) for deposition (``True``) or in "
+            "bins of ``sort_bin_size`` cells (``False``). ``True`` is only available for "
+            "CUDA and HIP, where it is the default; otherwise ``False``."
+        )
+        .def_property("sort_idx_type",
+            [](ImpactX & /* ix */) {
+                amrex::ParmParse const pp_algo("algo");
+                std::vector<int> idx_type;
+                if (!pp_algo.queryarr("sort_idx_type", idx_type)) {
+                    throw std::runtime_error("algo.sort_idx_type is not set yet");
+                }
+                return idx_type;
+            },
+            [](ImpactX & /* ix */, std::vector<int> const & idx_type) {
+                amrex::ParmParse pp_algo("algo");
+                pp_algo.addarr("sort_idx_type", idx_type);
+            },
+            "Grid type per direction used to sort particles for deposition: "
+            "0 cell-centered, 1 nodal, 2 in between (default: [0, 0, 0])."
+        )
+        .def_property("sort_bin_size",
+            [](ImpactX & /* ix */) {
+                amrex::ParmParse const pp_algo("algo");
+                std::vector<int> bin_size;
+                if (!pp_algo.queryarr("sort_bin_size", bin_size)) {
+                    throw std::runtime_error("algo.sort_bin_size is not set yet");
+                }
+                return bin_size;
+            },
+            [](ImpactX & /* ix */, std::vector<int> const & bin_size) {
+                amrex::ParmParse pp_algo("algo");
+                pp_algo.addarr("sort_bin_size", bin_size);
+            },
+            "Size of the sorting bins, in cells per direction, used if "
+            "``sort_particles_for_deposition`` is ``False`` (default: [1, 1, 1])."
+        )
+        .def_property("csr",
+            [](ImpactX & /* ix */) -> std::variant<bool, std::string> {
+                detail::get_or_throw<std::string>("algo", "csr");  // throws if not set yet
+                CSR_Algo const csr = get_csr_algo();
+                if (csr == CSR_Algo::False) { return false; }
+                return to_string(csr);
+            },
+            [](ImpactX & /* ix */, std::variant<bool, std::string> csr_v) {
+                if (std::holds_alternative<bool>(csr_v)) {
+                    amrex::ParmParse pp_algo("algo");
+                    if (std::get<bool>(csr_v)) {
+                        // TODO: boolean True is deprecated, remove some time after
+                        py::warnings::warn(
+                            "sim.csr = True is deprecated, please use sim.csr = \"Ultrarelativistic\"",
+                            PyExc_DeprecationWarning,
+                            1  // the line that sets the property: a C++ setter has no Python frame
+                        );
+                        pp_algo.add("csr", std::string("Ultrarelativistic"));
+                    } else {
+                        // map boolean False to "false" / off
+                        pp_algo.add("csr", std::string("false"));
+                    }
+                }
+                else
+                {
+                    std::string const csr = std::get<std::string>(csr_v);
+                    if (csr != "false" && csr != "Ultrarelativistic" && csr != "SteadyState") {
+                        throw std::runtime_error("CSR model must be false, Ultrarelativistic, or SteadyState but is: " + csr);
+                    }
+                    amrex::ParmParse pp_algo("algo");
+                    pp_algo.add("csr", csr);
+                }
+            },
+            "The model to be used when calculating Coherent Synchrotron Radiation (CSR) effects. Either False, Ultrarelativistic, or SteadyState."
         )
         .def_property("csr_bins",
             [](ImpactX & /* ix */) {
-                return detail::get_or_throw<bool>("algo", "csr_bins");
+                return detail::get_or_throw<int>("algo", "csr_bins");
             },
             [](ImpactX & /* ix */, int csr_bins) {
+                if (csr_bins < 2) {
+                    throw std::runtime_error("csr_bins must be at least 2");
+                }
+
                 amrex::ParmParse pp_algo("algo");
                 pp_algo.add("csr_bins", csr_bins);
             },
-            "Number of longitudinal bins used for CSR calculations (default: 150)."
+            "Number of longitudinal bins used for CSR calculations, at least 2 (default: 150)."
+        )
+
+        .def_property("short_range_wakefields",
+            [](ImpactX & /* ix */) {
+                return detail::get_or_throw<bool>("algo", "short_range_wakefields");
+            },
+            [](ImpactX & /* ix */, bool const enable) {
+                amrex::ParmParse pp_algo("algo");
+                pp_algo.add("short_range_wakefields", enable);
+            },
+            "Enable or disable short range structure wakefield calculations (default: disabled)."
+        )
+        .def_property("wake_bins",
+            [](ImpactX & /* ix */) {
+                return detail::get_or_throw<int>("algo", "wake_bins");
+            },
+            [](ImpactX & /* ix */, int wake_bins) {
+                if (wake_bins < 2) {
+                    throw std::runtime_error("wake_bins must be at least 2");
+                }
+
+                amrex::ParmParse pp_algo("algo");
+                pp_algo.add("wake_bins", wake_bins);
+            },
+            "Number of longitudinal bins used for short range wakefield calculations, at least 2 (default: 150)."
         )
         .def_property("isr",
             [](ImpactX & /* ix */) {
@@ -290,7 +412,7 @@ void init_ImpactX (py::module& m)
         )
         .def_property("isr_order",
             [](ImpactX & /* ix */) {
-                return detail::get_or_throw<bool>("algo", "isr_order");
+                return detail::get_or_throw<int>("algo", "isr_order");
             },
             [](ImpactX & /* ix */, int isr_order) {
                 amrex::ParmParse pp_algo("algo");
@@ -329,8 +451,11 @@ void init_ImpactX (py::module& m)
             "Enable or disable eigenemittance diagnostic calculations (default: disabled)."
         )
         .def_property("space_charge",
-            [](ImpactX & /* ix */) -> std::string {
-                return detail::get_or_throw<std::string>("algo", "space_charge");
+            [](ImpactX & /* ix */) -> std::variant<bool, std::string> {
+                detail::get_or_throw<std::string>("algo", "space_charge");  // throws if not set yet
+                SpaceChargeAlgo const space_charge = get_space_charge_algo();
+                if (space_charge == SpaceChargeAlgo::False) { return false; }
+                return to_string(space_charge);
             },
             [](ImpactX & /* ix */, std::variant<bool, std::string> space_charge_v) {
                 if (std::holds_alternative<bool>(space_charge_v)) {
@@ -340,7 +465,7 @@ void init_ImpactX (py::module& m)
                         py::warnings::warn(
                             "sim.space_charge = True is deprecated, please use space_charge = \"3D\"",
                             PyExc_DeprecationWarning,
-                            2
+                            1  // the line that sets the property: a C++ setter has no Python frame
                         );
                         pp_algo.add("space_charge", std::string("3D"));
                     } else {
@@ -379,18 +504,18 @@ void init_ImpactX (py::module& m)
                 return detail::get_or_throw<int>("algo.space_charge", "gauss_charge_z_bins");
             },
             [](ImpactX & /* ix */, int const gauss_charge_z_bins) {
-                if (gauss_charge_z_bins < 1) {
-                    throw std::runtime_error("space_charge_gauss_charge_z_bins must be strictly positive");
+                if (gauss_charge_z_bins < 2) {
+                    throw std::runtime_error("space_charge_gauss_charge_z_bins must be at least 2");
                 }
 
                 amrex::ParmParse pp_algo("algo.space_charge");
                 pp_algo.add("gauss_charge_z_bins", gauss_charge_z_bins);
             },
-            "Number of longitudinal bins for computing the linear charge density (default: ``129``)."
+            "Number of longitudinal bins (grid points) for computing the linear charge density, at least 2 (default: ``129``)."
         )
         .def_property("space_charge_gauss_taylor_delta",
             [](ImpactX & /* ix */) {
-                return detail::get_or_throw<int>("algo.space_charge", "gauss_taylor_delta");
+                return detail::get_or_throw<amrex::Real>("algo.space_charge", "gauss_taylor_delta");
             },
             [](ImpactX & /* ix */, amrex::Real const gauss_taylor_delta) {
                 if (gauss_taylor_delta < 0) {
@@ -425,13 +550,13 @@ void init_ImpactX (py::module& m)
                 return detail::get_or_throw<int>("algo.space_charge", "num_longitudinal_bins");
             },
             [](ImpactX & /* ix */, int const num_longitudinal_bins) {
-                if (num_longitudinal_bins < 1) {
-                    throw std::runtime_error("space_charge_num_longitudinal_bins must be strictly positive");
+                if (num_longitudinal_bins < 2) {
+                    throw std::runtime_error("space_charge_num_longitudinal_bins must be at least 2");
                 }
                 amrex::ParmParse pp_algo("algo.space_charge");
                 pp_algo.add("num_longitudinal_bins", num_longitudinal_bins);
             },
-            "Number of longitudinal bins for 2.5D space charge calculation (default: ``100``)."
+            "Number of longitudinal bins (grid points) for 2.5D space charge calculation, at least 2 (default: ``100``)."
         )
         .def_property("space_charge_apply_longitudinal_kick",
              [](ImpactX & /* ix */) {
@@ -459,7 +584,7 @@ void init_ImpactX (py::module& m)
         )
         .def_property("mlmg_relative_tolerance",
               [](ImpactX & /* ix */) {
-                  return detail::get_or_throw<bool>("algo", "mlmg_relative_tolerance");
+                  return detail::get_or_throw<amrex::Real>("algo", "mlmg_relative_tolerance");
               },
               [](ImpactX & /* ix */, amrex::Real const mlmg_relative_tolerance) {
                   amrex::ParmParse pp_algo("algo");
@@ -471,7 +596,7 @@ void init_ImpactX (py::module& m)
         )
         .def_property("mlmg_absolute_tolerance",
               [](ImpactX & /* ix */) {
-                  return detail::get_or_throw<bool>("algo", "mlmg_absolute_tolerance");
+                  return detail::get_or_throw<amrex::Real>("algo", "mlmg_absolute_tolerance");
               },
               [](ImpactX & /* ix */, amrex::Real const mlmg_absolute_tolerance) {
                   amrex::ParmParse pp_algo("algo");
@@ -486,7 +611,7 @@ void init_ImpactX (py::module& m)
         )
         .def_property("mlmg_max_iters",
               [](ImpactX & /* ix */) {
-                  return detail::get_or_throw<bool>("algo", "mlmg_max_iters");
+                  return detail::get_or_throw<int>("algo", "mlmg_max_iters");
               },
               [](ImpactX & /* ix */, int const mlmg_max_iters) {
                   amrex::ParmParse pp_algo("algo");
@@ -498,7 +623,7 @@ void init_ImpactX (py::module& m)
         )
         .def_property("mlmg_verbosity",
               [](ImpactX & /* ix */) {
-                  return detail::get_or_throw<bool>("algo", "mlmg_verbosity");
+                  return detail::get_or_throw<int>("algo", "mlmg_verbosity");
               },
               [](ImpactX & /* ix */, int const mlmg_verbosity) {
                   amrex::ParmParse pp_algo("algo");
@@ -735,7 +860,8 @@ void init_ImpactX (py::module& m)
         )
 
         .def("finalize", &ImpactX::finalize,
-             "Deallocate all contexts and data."
+             "Deallocate all contexts and data.\n\n"
+             "Also finalizes AMReX, if ImpactX initialized it."
         )
         .def("init_grids", &ImpactX::init_grids,
              "Initialize AMReX blocks/grids for domain decomposition & space charge mesh.\n\n"
@@ -772,17 +898,21 @@ void init_ImpactX (py::module& m)
                     PyExc_DeprecationWarning,
                     2
                 );
+                py::gil_scoped_release const release;
                 ix.evolve();
              },
              "Run the main simulation loop."
         )
         .def("track_particles", &ImpactX::track_particles,
+             py::call_guard<py::gil_scoped_release>(),
              "Run the particle tracking simulation loop."
         )
         .def("track_envelope", &ImpactX::track_envelope,
+             py::call_guard<py::gil_scoped_release>(),
              "Run the envelope tracking simulation loop."
         )
         .def("track_reference", &ImpactX::track_reference,
+             py::call_guard<py::gil_scoped_release>(),
              "Run the reference orbit tracking simulation loop."
         )
 
@@ -880,8 +1010,80 @@ void init_ImpactX (py::module& m)
             py::return_value_policy::reference_internal,
             "space charge force (vector: x,y,z) per level"
         )
-        .def_readwrite("lattice",
-            &ImpactX::m_lattice,
+        // A cached view, not a fresh wrapper per access. The lattice keeps the Python
+        // object of each element alive in its instance dictionary, so handing out a
+        // temporary here would drop those the moment it was collected, and an element
+        // would come back as a plain base-class wrapper without its attributes.
+        .def_property("lattice",
+            [](py::object self) -> py::object {
+                if (!py::hasattr(self, "_lattice_view"))
+                {
+                    auto & ix = self.cast<ImpactX &>();
+
+                    // A share, not a pointer: the view is registered against the address
+                    // of the lattice, and holding a share keeps the lattice at that
+                    // address. A lattice owned by the simulation would hand its address
+                    // back when the simulation ended, and a view still held by the user
+                    // would then be handed to whichever simulation was allocated there
+                    // next.
+                    //
+                    // Deliberately not `reference_internal`: that is `keep_alive` under
+                    // the hood, and its lifetime edge lives in a pybind-internal list the
+                    // cyclic collector cannot see. Storing the view on the simulation
+                    // would then form a cycle that never collects, and the simulation --
+                    // with its mesh and its open diagnostics -- would leak.
+                    py::object view = py::cast(ix.m_lattice);
+
+                    // The link back to the simulation is weak on purpose. A strong one
+                    // would make simulation and view a cycle, and a simulation would then
+                    // be destroyed by the collector at an arbitrary later point -- after
+                    // AMReX has been finalized, which fails while freeing its MPI
+                    // communicator. Weak keeps destruction deterministic.
+                    view.attr("_parent_sim") = py::module_::import("weakref").attr("ref")(self);
+                    self.attr("_lattice_view") = view;
+
+                    // The destructor must release wrappers before AMReX too. A weak view
+                    // reference remains usable while the simulation wrapper is being
+                    // destroyed, without creating an invisible ownership cycle.
+                    //
+                    // This is called from C++ (finalize, destructor) and holds a Python
+                    // object: hand it over through pybind11's std::function caster, whose
+                    // wrapper takes the GIL when the callback is called, copied and
+                    // destroyed, instead of relying on every caller to hold it.
+                    ix.m_release_lattice_owners = py::cast<std::function<void()>>(
+                        py::cpp_function([weak_view = py::weakref(view)]() {
+                            py::object const live_view = weak_view();
+                            if (!live_view.is_none() && py::hasattr(live_view, "_element_owners"))
+                            {
+                                live_view.attr("_element_owners") = py::list();
+                            }
+                        })
+                    );
+                }
+                return self.attr("_lattice_view");
+            },
+            [](py::object self, py::iterable const & elements) {
+                // Materialize the new contents before touching the lattice: assigning a bad
+                // entry must leave the previous lattice in place, and `sim.lattice =
+                // sim.lattice` must not empty the very sequence it is reading.
+                py::list const wanted(elements);
+                for (auto const & item : wanted)
+                {
+                    python::handle_from_python(item);
+                }
+
+                py::object view = self.attr("lattice");
+
+                // Hold on to what is being displaced until the new contents are in place.
+                // `clear()` can drop the last reference to an element's Python wrapper and
+                // run its `__del__` there, and a finalizer that reads the lattice would
+                // see it empty -- a state the caller never asked for. Released at the end
+                // of this setter, once the replacement is committed.
+                py::list const displaced(view);
+
+                view.attr("clear")();
+                view.attr("extend")(wanted);
+            },
             "Access the accelerator element lattice."
         )
         .def_property("periods",

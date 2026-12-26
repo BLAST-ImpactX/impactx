@@ -62,14 +62,14 @@ class CMakeBuild(build_ext):
             out = subprocess.check_output(["cmake", "--version"])
         except OSError:
             raise RuntimeError(
-                "CMake 3.24.0+ must be installed to build the following "
+                "CMake 3.25.0+ must be installed to build the following "
                 + "extensions: "
                 + ", ".join(e.name for e in self.extensions)
             )
 
         cmake_version = parse(re.search(r"version\s*([\d.]+)", out.decode()).group(1))
-        if cmake_version < parse("3.24.0"):
-            raise RuntimeError("CMake >= 3.24.0 is required")
+        if cmake_version < parse("3.25.0"):
+            raise RuntimeError("CMake >= 3.25.0 is required")
 
         for ext in self.extensions:
             self.build_extension(ext)
@@ -100,6 +100,10 @@ class CMakeBuild(build_ext):
                 "-DPython_FIND_VERSION_EXACT=" + ("FALSE" if emscripten else "TRUE"),
                 "-DPython_FIND_STRATEGY=LOCATION",
             ]
+            # Free-threaded (PEP 703) gil_disabled is OFF by default
+            #   https://cmake.org/cmake/help/latest/module/FindPython.html#variable:Python_FIND_ABI
+            if sysconfig.get_config_var("Py_GIL_DISABLED"):
+                cmake_args.append("-DPython_FIND_ABI=OFF;OFF;OFF;ON")
         if emscripten:
             cmake_args += [
                 "-DPython_INCLUDE_DIR=" + sysconfig.get_config_var("INCLUDEPY")
@@ -119,6 +123,7 @@ class CMakeBuild(build_ext):
             ## dependency control (developers & package managers)
             "-DImpactX_amrex_internal=" + ImpactX_amrex_internal,
             "-DImpactX_pyamrex_internal=" + ImpactX_pyamrex_internal,
+            "-DImpactX_openpmd_internal=" + ImpactX_openpmd_internal,
             # PEP-440 conformant version from package
             "-DpyImpactX_VERSION_INFO=" + self.distribution.get_version(),
             #        see PICSAR and openPMD below
@@ -143,6 +148,12 @@ class CMakeBuild(build_ext):
             cmake_args.append("-DImpactX_amrex_branch=" + ImpactX_amrex_branch)
         if ImpactX_pyamrex_branch:
             cmake_args.append("-DImpactX_pyamrex_branch=" + ImpactX_pyamrex_branch)
+        if ImpactX_openpmd_src:
+            cmake_args.append("-DImpactX_openpmd_src=" + ImpactX_openpmd_src)
+        if ImpactX_openpmd_repo:
+            cmake_args.append("-DImpactX_openpmd_repo=" + ImpactX_openpmd_repo)
+        if ImpactX_openpmd_branch:
+            cmake_args.append("-DImpactX_openpmd_branch=" + ImpactX_openpmd_branch)
 
         if CMAKE_INTERPROCEDURAL_OPTIMIZATION is not None:
             cmake_args.append(
@@ -223,6 +234,11 @@ ImpactX_pyamrex_internal = os.environ.get("IMPACTX_PYAMREX_INTERNAL", "ON")
 ImpactX_pyamrex_repo = os.environ.get("IMPACTX_PYAMREX_REPO")
 ImpactX_pyamrex_branch = os.environ.get("IMPACTX_PYAMREX_BRANCH")
 
+ImpactX_openpmd_src = os.environ.get("IMPACTX_OPENPMD_SRC")
+ImpactX_openpmd_internal = os.environ.get("IMPACTX_OPENPMD_INTERNAL", "ON")
+ImpactX_openpmd_repo = os.environ.get("IMPACTX_OPENPMD_REPO")
+ImpactX_openpmd_branch = os.environ.get("IMPACTX_OPENPMD_BRANCH")
+
 # extra CMake arguments
 extra_cmake_args = []
 for k, v in os.environ.items():
@@ -262,7 +278,7 @@ with open("./requirements.txt") as f:
 setup(
     name="impactx",
     # note PEP-440 syntax: x.y.zaN but x.y.z.devN
-    version="26.08",
+    version="26.11",
     packages=["impactx"],
     # Python sources:
     package_dir={"": "src/python"},
@@ -272,7 +288,7 @@ setup(
     # wheel/pypi packages:
     maintainer="Axel Huebl, Chad Mitchell, Ji Qiang",
     maintainer_email="axelhuebl@lbl.gov, chadmitchell@lbl.gov, jqiang@lbl.gov",
-    description="ImpactX: the next generation of the IMPACT-Z beam dynamics code",
+    description="High-performance modeling of beam dynamics in particle accelerators with collective effects.",
     long_description=long_description,
     long_description_content_type="text/markdown",
     keywords=(
@@ -314,6 +330,7 @@ setup(
         "Programming Language :: Python :: 3.12",
         "Programming Language :: Python :: 3.13",
         "Programming Language :: Python :: 3.14",
+        "Programming Language :: Python :: 3.15",
         (
             "License :: OSI Approved :: BSD License"
         ),  # TODO: use real SPDX: BSD-3-Clause-LBNL

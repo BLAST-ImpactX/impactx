@@ -270,7 +270,7 @@ Two additional (optional) sets of input parameters may be provided:
     :type: ``float``
     :unit: m
 
-    Length of the longitudinal particle domain (e.g., length of the RF bucket in z), optionally provided for the application of particle boundary conditions.
+    Length of the longitudinal particle domain (e.g., length of the RF bucket in z), optionally provided for the application of particle boundary conditions (see :pp:param:`algo.particle_bc`).
 
 Initial Spin Distributions
 --------------------------
@@ -278,6 +278,7 @@ Initial Spin Distributions
 The specification of an initial particle spin distribution is optional, and is required only if spin tracking is used.
 The default distribution type is the von Mises-Fisher distribution, uniquely determined by the input polarization vector.
 The polarization vector provided by the user must lie within the unit ball.
+A zero polarization vector describes an unpolarized beam, with spins uniformly distributed on the unit sphere.
 
 .. pp:param:: beam.polarization_x/y/z
     :link_aliases: beam.polarization_x beam.polarization_y beam.polarization_z
@@ -326,6 +327,20 @@ Lattice Elements
 
     Indicates the element type for this lattice element. This should be one of the following.
 
+.. _running-cpp-parameters-aperture-convention:
+
+Many elements take a transverse aperture via ``aperture_x`` and ``aperture_y``: the ``aperture``
+collimator, and as a beam pipe most other elements.
+They all follow the same convention.
+A half-aperture of zero or less removes the boundary in that plane, while the other plane still
+cuts.
+Bounding a single plane gives a jaw (slit) collimator: with only ``aperture_y`` set, a particle is
+lost when ``|y| > aperture_y`` at any ``x``, and the ``rectangular`` and ``elliptical`` shapes
+degenerate to the same slab.
+Bounding both planes gives an iris of the element's shape: an ellipse for the beam pipe, and a
+rectangle or an ellipse for the ``aperture`` collimator, depending on its ``shape``.
+The aperture is disabled entirely only if both planes are zero or less, which is the default.
+
 
 ``aperture``
 ^^^^^^^^^^^^
@@ -341,17 +356,24 @@ This requires these additional parameters:
 
     Horizontal / vertical half-aperture (elliptical or rectangular).
 
+    Note that with ``action = absorb`` a disabled plane makes the absorbing domain
+    unbounded in that direction, so zeroing both planes absorbs the whole beam,
+    while for ``action = transmit`` the element has no effect on the beam.
+
 .. pp:param:: <aperture_name>.repeat_x/y
     :link_aliases: <aperture_name>.repeat_x <aperture_name>.repeat_y
     :type: ``float``
     :unit: m
 
     Horizontal / vertical period for repeated aperture masking (inactive by default).
+    The aperture is repeated by translation with this period, and copies may overlap.
+    A plane without a boundary is open across the whole period.
 
 .. pp:param:: <aperture_name>.shift_odd_x
     :type: ``boolean``
 
     For hexagonal/triangular mask patterns: horizontal shift of every 2nd (odd) vertical period by ``repeat_x / 2``.
+    Requires ``repeat_x`` and ``repeat_y``.
     Use alignment offsets ``dx``, ``dy`` to move the whole mask as needed.
 
 .. pp:param:: <aperture_name>.shape
@@ -499,6 +521,13 @@ This requires these additional parameters:
 
     Rotation error in the transverse plane.
 
+.. pp:param:: <buncher_name>.aperture_x/y
+    :link_aliases: <buncher_name>.aperture_x <buncher_name>.aperture_y
+    :type: ``float``
+    :unit: m
+
+    Horizontal / vertical half-aperture (elliptical).
+
 
 ``cfbend``
 ^^^^^^^^^^
@@ -559,7 +588,7 @@ This requires these additional parameters:
 ^^^^^^^^^^^^^^^^
 
 A thick combined-function dipole magnet using the exact relativistic Hamiltonian, including all kinematic nonlinearities.
-The user must provide arrays containing normal and skew multipole coefficients, which can be specified up to decapole order.
+The user must provide arrays containing normal and skew multipole coefficients, which can be specified up to decapole order (:math:`m = 5`).
 The multipole coefficients are defined in the curvilinear coordinate system defined by the nominal reference trajectory.
 For definitions of the coordinate system and (curvilinear) multipole coefficients we follow:
 
@@ -700,7 +729,13 @@ This requires these additional parameters:
 ``dipedge``
 ^^^^^^^^^^^
 
-``dipedge`` for dipole edge focusing. The model here is based on:
+``dipedge`` for dipole edge focusing.  If ``model = "linear_slac75"``, then the model is given by the linear part of the map described in:
+
+* K. L. Brown, "A First- and Second-Order Matrix Theory for the Design of Beam Transport Systems and Charged Particle Spectrometers," SLAC Report No. 75 (1982),
+
+which coincides with the linear dipole edge focusing model in MAD-X.
+
+If ``model = "nonlinear_hwang_lee"``, then the model is given by:
 
 K. Hwang and S. Y. Lee, "Dipole fringe field map for compact synchrotrons," Phys. Rev. Accel. Beams 18, 122401 (2015)
 
@@ -710,13 +745,11 @@ C. Mitchell and K. Hwang, "Explicit symplectic representations of nonlinear dipo
 
 Here, ``g`` denotes the magnetic gap, which is a length scale that sets the rate of decay of the fringe field.  The values ``K0`` - ``K6`` denote dimensionless field integrals, describing the shape of the fringe field, as defined in eqs. (28-34) of the first reference above.  In particular, ``K2`` is the well-known fringe field parameter denoted ``FINT`` in MAD-X.  The default values of the field integrals ``K0`` - ``K6`` are those given in eq. (52), corresponding to a ``tanh`` (i.e. logistic) field profile.
 
-If ``model = "linear"``, then the linearized map is used.  This model is identical to:
+If ``model = "linear_hwang_lee"``, then the model is given by the linearization of the above map.  In this case, the values ``K0=K1=K5=0`` are assumed.  This enforces zero centroid offset and ensures the correct bend angle.
 
-* K. L. Brown, SLAC Report No. 75 (1982)
+This is identical to the linear model in K. L. Brown when expanded to first order in ``g/rc`` (gap / radius of curvature).
 
-when expanded to first order in ``g/rc`` (gap / radius of curvature).
-
-By comparison, note that the MAD-X DIPEDGE element uses as input the half-gap ``HGAP = g/2``, and sets the default value ``FINT = 0`` (while the corresponding default value of ``K2`` is set to 1).
+Note that the MAD-X DIPEDGE element uses as input the half-gap ``HGAP = g/2``, and sets the default value ``FINT = 0`` (while the corresponding default value of ``K2`` is set to 1).
 
 Note that the nonlinear model includes a nonzero horizontal translation (depending on the field integral values) that is present even for a particle that begins on the ideal "hard-edge" reference trajectory.
 
@@ -808,9 +841,9 @@ This element is defined via ``<dipedge_name>.type = dipedge`` and requires these
 
 .. pp:param:: <dipedge_name>.model
     :type: ``string``
-    :default: ``linear``
+    :default: ``linear_slac75``
 
-    The fringe field model: ``linear`` (default) or ``nonlinear``.
+    The fringe field model: ``linear_slac75`` (default), ``nonlinear_hwang_lee``, or ``linear_hwang_lee``.
 
 .. pp:param:: <dipedge_name>.location
     :type: ``string``
@@ -836,6 +869,13 @@ This element is defined via ``<dipedge_name>.type = dipedge`` and requires these
     :unit: degree
 
     Rotation error in the transverse plane.
+
+.. pp:param:: <dipedge_name>.aperture_x/y
+    :link_aliases: <dipedge_name>.aperture_x <dipedge_name>.aperture_y
+    :type: ``float``
+    :unit: m
+
+    Horizontal / vertical half-aperture (elliptical).
 
 
 ``drift``
@@ -992,6 +1032,13 @@ This requires these additional parameters:
 
     Rotation error in the transverse plane.
 
+.. pp:param:: <kicker_name>.aperture_x/y
+    :link_aliases: <kicker_name>.aperture_x <kicker_name>.aperture_y
+    :type: ``float``
+    :unit: m
+
+    Horizontal / vertical half-aperture (elliptical).
+
 
 ``line``
 ^^^^^^^^
@@ -1035,6 +1082,11 @@ and momenta :math:`(px,py,pt)` are dimensionless.  So, for example, :math:`R(1,1
 
 The internal tracking methods used by ImpactX are symplectic.  However, if a user-defined linear map :math:`R` is provided, it is up to the user to ensure that the matrix :math:`R` is symplectic.  Otherwise, this condition may be violated.
 
+.. note::
+
+   This element cannot be sliced, so a collective effect kick (space charge, CSR, ISR) is applied as ``K(ds/2) M(ds) K(ds/2)``: half a kick, the element map, then the other half, at two collective solves per element (see :pp:param:`algo.strang_split`).
+   Model it as several shorter elements to resolve collective effects along its length.
+
 This element is defined via ``<linear_map_name>.type = linear_map`` and requires these additional parameters:
 
 .. pp:param:: <linear_map_name>.R(i,j)
@@ -1062,6 +1114,13 @@ This element is defined via ``<linear_map_name>.type = linear_map`` and requires
 
     Rotation error in the transverse plane.
 
+.. pp:param:: <linear_map_name>.aperture_x/y
+    :link_aliases: <linear_map_name>.aperture_x <linear_map_name>.aperture_y
+    :type: ``float``
+    :unit: m
+
+    Horizontal / vertical half-aperture (elliptical).
+
 
 ``multipole``
 ^^^^^^^^^^^^^
@@ -1074,7 +1133,7 @@ This requires these additional parameters:
     :type: ``integer``
     :unit: dimensionless
 
-    Order of multipole: (m = 1) dipole, (m = 2) quadrupole, (m = 3) sextupole, etc.
+    Order of multipole: (m = 1) dipole, (m = 2) quadrupole, (m = 3) sextupole, etc., up to (m = 13).
 
 .. pp:param:: <multipole_name>.k_normal
     :type: ``float``
@@ -1100,18 +1159,25 @@ This requires these additional parameters:
 
     Rotation error in the transverse plane.
 
+.. pp:param:: <multipole_name>.aperture_x/y
+    :link_aliases: <multipole_name>.aperture_x <multipole_name>.aperture_y
+    :type: ``float``
+    :unit: m
+
+    Horizontal / vertical half-aperture (elliptical).
+
 
 ``multipole_exact``
 ^^^^^^^^^^^^^^^^^^^
 
 ``multipole_exact`` for a thick multipole magnet using the exact relativistic Hamiltonian, including all kinematic nonlinearities.
-The user must provide arrays containing normal and skew multipole coefficients, which can be specified up to arbitrarily high order.
+The user must provide arrays containing normal and skew multipole coefficients, which can be specified up to order :math:`m = 12`.
 The fields are assumed to be uniform along the longitudinal beamline coordinate (hard-edge model).
 The coefficients must appear in the following sequence:
 
 dipole, quadrupole, sextupole, octupole, etc...
 
-(Note: Dipole coefficients are currently ignored, and will be supported in a separate combined-function dipole element.)
+(Note: A nonzero dipole normal or skew coefficient results in a kick to the beam particles, but the reference particle is not deflected.)
 
 Particle tracking is performed using symplectic integration based on the Hamiltonian splitting :math:`H = H_1 + H_2`.
 Here :math:`H_1` is the nonlinear Hamiltonian for a drift (including the kinematic square root),
@@ -1214,6 +1280,13 @@ This requires these additional parameters:
     :unit: degree
 
     Rotation error in the transverse plane.
+
+.. pp:param:: <nonlinear_lens_name>.aperture_x/y
+    :link_aliases: <nonlinear_lens_name>.aperture_x <nonlinear_lens_name>.aperture_y
+    :type: ``float``
+    :unit: m
+
+    Horizontal / vertical half-aperture (elliptical).
 
 
 ``plane_xyrotation``
@@ -1328,11 +1401,14 @@ The first and last vertices must be identical. These parameters define the eleme
     :unit: m
 
     Horizontal / vertical period for repeated aperture masking (inactive by default).
+    The polygon is repeated by translation with this period and must lie inside one period around the origin:
+    ``|x| <= repeat_x / 2`` and ``|y| <= repeat_y / 2`` for all vertices.
 
 .. pp:param:: <polygon_aperture_name>.shift_odd_x
     :type: ``boolean``
 
     For hexagonal/triangular mask patterns: horizontal shift of every 2nd (odd) vertical period by ``repeat_x / 2``.
+    Requires ``repeat_x`` and ``repeat_y``.
     Use alignment offsets ``dx``, ``dy`` to move the whole mask as needed.
 
 .. pp:param:: <polygon_aperture_name>.action
@@ -1626,6 +1702,91 @@ This element is defined via ``<quadrupole_softedge_name>.type = quadrupole_softe
 
     Number of slices used for the application of space charge.
 
+
+``quadrupole_softedge_chromatic``
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+``quadrupole_softedge_chromatic`` for a paraxial nonlinear model of a soft-edge quadrupole.  See :ref:`Models of Soft-Edge Elements <theory-softedge-elements>`.
+
+The vector potential components A_x, A_y, and A_z are expanded in (x,y) through terms of degree 4, as reconstructed based on the user-supplied Fourier coefficients of the on-axis quadrupole gradient. Like other chromatic elements, a paraxial expansion of the Hamiltonian is made (to second degree in the transverse mechanical momenta). Tracking is performed using symplectic integration via a 3-term splitting of the Hamiltonian.
+
+The units used for the on-axis quadrupole gradient are the same as those used for the quadrupole strength ``k`` in the element Quad.  For example, if the values used to
+describe the on-axis profile (as specified in ``cos_coefficients``, ``sin_coefficients``) attain a peak on-axis value of 1, then the parameter
+``gscale``, which multiplies this profile, specifies the peak value of the quadrupole field gradient on-axis, divided by the magnetic rigidity.  In this case, ``gscale``
+has units of inverse meters squared.
+
+Spin tracking in this element currently uses a model that is identical to the model used in ``quadrupole_softedge``.  A refinement of this model will be added.
+
+This element is defined via ``<quadrupole_softedge_chromatic_name>.type = quadrupole_softedge_chromatic`` and requires these additional parameters:
+
+.. pp:param:: <quadrupole_softedge_chromatic_name>.ds
+    :type: ``float``
+    :unit: m
+
+    The segment length.
+
+.. pp:param:: <quadrupole_softedge_chromatic_name>.gscale
+    :type: ``float``
+    :unit: 1/m^2
+
+    Scaling factor for on-axis magnetic field gradient
+    = (magnetic field gradient in T/m) / (magnetic rigidity in T-m) - if ``unit = 0``,
+
+    OR = magnetic field gradient in T/m - if ``unit = 1``.
+
+.. pp:param:: <quadrupole_softedge_chromatic_name>.cos_coefficients
+    :type: ``array of float``
+    :optional:
+
+    Cos coefficients in Fourier expansion of the on-axis field gradient.
+    Default is a tanh fringe field model from `MaryLie 3.0 <http://www.physics.umd.edu/dsat/docs/MaryLieMan.pdf>`__.
+
+.. pp:param:: <quadrupole_softedge_chromatic_name>.sin_coefficients
+    :type: ``array of float``
+    :optional:
+
+    Sin coefficients in Fourier expansion of the on-axis field gradient.
+    Default is a tanh fringe field model from `MaryLie 3.0 <http://www.physics.umd.edu/dsat/docs/MaryLieMan.pdf>`__.
+
+.. pp:param:: <quadrupole_softedge_chromatic_name>.dx/dy
+    :link_aliases: <quadrupole_softedge_chromatic_name>.dx <quadrupole_softedge_chromatic_name>.dy
+    :type: ``float``
+    :unit: m
+
+    Horizontal / vertical translation error.
+
+.. pp:param:: <quadrupole_softedge_chromatic_name>.rotation
+    :type: ``float``
+    :unit: degree
+
+    Rotation error in the transverse plane.
+
+.. pp:param:: <quadrupole_softedge_chromatic_name>.aperture_x/y
+    :link_aliases: <quadrupole_softedge_chromatic_name>.aperture_x <quadrupole_softedge_chromatic_name>.aperture_y
+    :type: ``float``
+    :unit: m
+
+    Horizontal / vertical half-aperture (elliptical).
+
+.. pp:param:: <quadrupole_softedge_chromatic_name>.mapsteps
+    :type: ``integer``
+    :default: ``10``
+
+    Number of integration steps per slice used for map and reference particle push in applied fields.
+
+.. pp:param:: <quadrupole_softedge_chromatic_name>.units
+    :type: ``integer``
+    :default: ``0``
+
+    Units of the parameter gscale.
+
+.. pp:param:: <quadrupole_softedge_chromatic_name>.nslice
+    :type: ``integer``
+    :default: ``1``
+
+    Number of slices used for the application of space charge.
+
+
 ``quadedge``
 ^^^^^^^^^^^^
 
@@ -1669,6 +1830,13 @@ This element is defined via ``<quadedge_name>.type = quadedge`` and requires the
     :unit: degree
 
     Rotation error in the transverse plane.
+
+.. pp:param:: <quadedge_name>.aperture_x/y
+    :link_aliases: <quadedge_name>.aperture_x <quadedge_name>.aperture_y
+    :type: ``float``
+    :unit: m
+
+    Horizontal / vertical half-aperture (elliptical).
 
 ``rfcavity``
 ^^^^^^^^^^^^
@@ -1720,6 +1888,35 @@ This element is defined via ``<rfcavity_name>.type = rfcavity`` and requires the
 
     Sine coefficients in Fourier expansion of on-axis electric field Ez.
     Default is a 9-cell TESLA superconducting cavity model from `DOI:10.1103/PhysRevSTAB.3.092001 <https://doi.org/10.1103/PhysRevSTAB.3.092001>`__.
+
+.. pp:param:: <rfcavity_name>.z_data
+    :type: ``array of float``
+    :optional:
+
+    Tabulated array of uniformly-spaced values of the separation z_source - z_observation at which the user-defined single-particle wakefield data is defined (units of m).
+    The values must ascend from 0 in uniform steps; other tabulations are not yet implemented and raise an error.
+    The wakefield is zero beyond the last value.
+
+.. pp:param:: <rfcavity_name>.wake_x_data
+    :type: ``array of float``
+    :optional:
+
+    Tabulated array of user-defined values of the single-particle wakefield W_x, evaluated at the separation values specified by z_data (units of V/C/m).
+    Transverse wakefields are not yet implemented: setting this parameter raises an error.
+
+.. pp:param:: <rfcavity_name>.wake_y_data
+    :type: ``array of float``
+    :optional:
+
+    Tabulated array of user-defined values of the single-particle wakefield W_y, evaluated at the separation values specified by z_data (units of V/C/m).
+    Transverse wakefields are not yet implemented: setting this parameter raises an error.
+
+.. pp:param:: <rfcavity_name>.wake_z_data
+    :type: ``array of float``
+    :optional:
+
+    Tabulated array of user-defined values of the single-particle wakefield W_z, evaluated at the separation values specified by z_data (units of V/C/m).
+    Positive values decelerate a trailing particle.
 
 .. pp:param:: <rfcavity_name>.dx/dy
     :link_aliases: <rfcavity_name>.dx <rfcavity_name>.dy
@@ -1898,6 +2095,13 @@ This requires these additional parameters:
 
     Rotation error in the transverse plane.
 
+.. pp:param:: <shortrf_name>.aperture_x/y
+    :link_aliases: <shortrf_name>.aperture_x <shortrf_name>.aperture_y
+    :type: ``float``
+    :unit: m
+
+    Horizontal / vertical half-aperture (elliptical).
+
 
 ``solenoid``
 ^^^^^^^^^^^^
@@ -2070,6 +2274,36 @@ When ImpactX needs to sort particles spatially, it will redistribute them over M
     The existing reference particle in that case needs to be manually configured before the tracking loop.
     This option acts during particle tracking, it has no effect in envelope or reference-particle-only tracking.
 
+.. pp:param:: <source_name>.load_step
+    :type: ``integer``
+    :default: unset (if neither option is set, the last step in the file is loaded)
+
+    Which step (iteration) to load from the openPMD series, selected by step number.
+
+    This is the ImpactX step at which the ``beam_monitor`` wrote the beam, which is stored as the
+    openPMD iteration in the file.
+    These step numbers are usually not consecutive, because the global step counter also advances in
+    the elements between two monitors: list them with, e.g., `openpmd-ls <https://openpmd-api.readthedocs.io/en/0.17.1/utilities/cli.html>`__ before selecting one.
+    A step that is not in the file is an error, which lists the steps that are in it.
+    A negative value is an error, too: the step numbers in a file are not negative, use
+    ``load_step_index`` to count back from the last step.
+
+    Set at most one of ``load_step`` and ``load_step_index``.
+
+.. pp:param:: <source_name>.load_step_index
+    :type: ``integer``
+    :default: unset (if neither option is set, the last step in the file is loaded)
+
+    Which step (iteration) to load from the openPMD series, selected by position in the file.
+
+    ``0`` is the first step in the file and ``-1`` is the last, counting back from it as in Python,
+    e.g. ``-2`` is the second to last step.
+    Use this when the step numbers in the file are not known, e.g. ``-2`` to continue from the turn
+    before the last one that a ring wrote.
+    An index that reaches past either end of the file is an error, which lists the steps in it.
+
+    Set at most one of ``load_step`` and ``load_step_index``.
+
 
 ``spin_map``
 ^^^^^^^^^^^^
@@ -2091,6 +2325,11 @@ The vector :math:`v` and the matrix :math:`A` are defaulted to zero, so only ent
 The matrix :math:`A` multiplies the phase space vector :math:`(x,p_x,y,p_y,t,p_t)`, where coordinates :math:`(x,y,t)` have units of m
 and momenta :math:`(p_x,p_y,p_t)` are dimensionless.  The three components output are dimensionless.  So, for example, :math:`A(1,1)` has units of 1/m, and :math:`A(1,2)` is dimensionless.
 All three components of :math:`v` are dimensionless.
+
+.. note::
+
+   This element cannot be sliced, so a collective effect kick (space charge, CSR, ISR) is applied as ``K(ds/2) M(ds) K(ds/2)``: half a kick, the element map, then the other half, at two collective solves per element (see :pp:param:`algo.strang_split`).
+   Model it as several shorter elements to resolve collective effects along its length.
 
 This element is defined via ``<spin_map_name>.type = spin_map`` and requires these additional parameters:
 
@@ -2117,14 +2356,14 @@ This element is defined via ``<spin_map_name>.type = spin_map`` and requires the
     :unit: m
     :default: ``0``
 
-    Horizontal / vertical translation error (not used, defaults to 0).
+    Horizontal / vertical translation error.
 
 .. pp:param:: <spin_map_name>.rotation
     :type: ``float``
     :unit: degree
     :default: ``0``
 
-    Rotation error in the transverse plane (not used, defaults to 0).
+    Rotation error in the transverse plane.
 
 
 ``tapered_pl``
@@ -2174,6 +2413,13 @@ This element is defined via ``<tapered_pl_name>.type = tapered_pl`` and requires
 
     Rotation error in the transverse plane.
 
+.. pp:param:: <tapered_pl_name>.aperture_x/y
+    :link_aliases: <tapered_pl_name>.aperture_x <tapered_pl_name>.aperture_y
+    :type: ``float``
+    :unit: m
+
+    Horizontal / vertical half-aperture (elliptical).
+
 
 ``thin_dipole``
 ^^^^^^^^^^^^^^^
@@ -2206,6 +2452,13 @@ This requires these additional parameters:
     :unit: degree
 
     Rotation error in the transverse plane.
+
+.. pp:param:: <thin_dipole_name>.aperture_x/y
+    :link_aliases: <thin_dipole_name>.aperture_x <thin_dipole_name>.aperture_y
+    :type: ``float``
+    :unit: m
+
+    Horizontal / vertical half-aperture (elliptical).
 
 
 ``uniform_acc_chromatic``
@@ -2268,12 +2521,26 @@ This requires these additional parameters:
 Collective Effects
 ------------------
 
+.. pp:param:: algo.strang_split
+    :type: ``boolean``
+    :optional:
+    :default: ``true``
+
+    Whether to compose the collective effect kicks and the element transport in a second-order, time-symmetric Strang split.
+    Per slice, this applies ``M(ds/2) K(ds) M(ds/2)``: half of the slice transport ``M``, the collective kick ``K`` at the slice midpoint, then the other half.
+    The collective solve still runs once per slice, so the second order comes at the cost of the first-order composition and far fewer slices are needed for the same accuracy.
+
+    Elements that cannot be subdivided (``Programmable``, ``LinearMap`` and ``SpinMap``) halve the kick instead, ``K(ds/2) M(ds) K(ds/2)``, which needs two collective solves per slice.
+
+    Setting this to ``false`` composes kick and transport to first order, ``K(ds) M(ds)``, as most other beam dynamics codes do.
+    This is useful to compare against those codes and to study the convergence with ``nslice``.
+
 .. _running-cpp-parameters-collective-spacecharge:
 
 Space Charge
 ^^^^^^^^^^^^
 
-Space charge kicks are applied in between slices of thick :ref:`lattice elements <running-cpp-parameters-lattice>`.
+Space charge kicks are applied per slice of thick :ref:`lattice elements <running-cpp-parameters-lattice>`.
 See there ``nslice`` option on lattice elements for slicing.
 
 .. pp:param:: algo.space_charge
@@ -2303,13 +2570,28 @@ See there ``nslice`` option on lattice elements for slicing.
           :type: ``integer``
           :default: ``100``
 
-          The number of bins for longitudinal line density deposition.
+          The number of bins (grid points) for longitudinal line density deposition, at least ``2``.
+          The grid points are equidistant, with the first and the last on the ends of the bunch.
 
       .. pp:param:: algo.space_charge.apply_longitudinal_kick
           :type: ``boolean``
           :default: ``true``
 
           Enable or disable the longitudinal space charge kick.
+
+      .. pp:param:: algo.space_charge.gauss_long_scale
+          :type: ``float``
+          :default: in-situ :math:`1.103 \cdot \gamma \cdot \sigma_z`
+
+          Longitudinal space charge scale for the 2.5D PIC space charge model.
+          This is an approximation that only influences the longitudinal momentum (``pt``) kick.
+          If not set, it defaults to :math:`1.103 \cdot \gamma \cdot \sigma_z`, estimated in-situ from the
+          current reduced beam characteristics (with :math:`\sigma_z` the RMS bunch length), which is a
+          typical value when comparing to a 3D model.  This value minimizes the L2-norm of the error in
+          the on-axis field Ez in the case of a long 3D Gaussian bunch.
+          In a perfectly conducting pipe with a long bunch, where the bunch length in
+          the rest frame is significantly larger than the pipe radius, it is recommended
+          to set the longitudinal scale length to the pipe radius in the input file.
 
     * ``3D``: Space charge forces are computed in three dimensions, assuming the beam is bunched.
 
@@ -2355,7 +2637,8 @@ See there ``nslice`` option on lattice elements for slicing.
           :type: ``integer``
           :default: ``129``
 
-          Number of bins for longitudinal line density deposition.
+          Number of bins (grid points) for longitudinal line density deposition, at least ``2``.
+          The grid points are equidistant, with the first and the last on the ends of the bunch.
 
 .. pp:param:: amr.n_cell
     :type: ``3 integers``
@@ -2536,6 +2819,43 @@ Multigrid-specific numerical options:
     Currently MLMG solver looks for verbosity levels from 0-5.
     A higher number results in more verbose output.
 
+Particle sorting options, for the memory locality of charge deposition on the space charge mesh (``3D``, ``2D`` and ``2.5D`` space charge):
+
+.. pp:param:: algo.sort_intervals
+    :type: ``integer``
+    :optional:
+    :default: ``4`` for the CUDA and HIP backends, otherwise ``-1``
+
+    Sort the beam particles in each tile every this many slice steps, after they are redistributed onto the space charge mesh and before their charge is deposited.
+    If ``<=0``, particles are not sorted.
+    Sorting does not change the physics, but can speed up charge deposition, especially on GPUs and with many particles per cell.
+
+.. pp:param:: algo.sort_particles_for_deposition
+    :type: ``boolean``
+    :optional:
+    :default: ``true`` for the CUDA and HIP backends, otherwise ``false``
+
+    The type of sorting used if particle sorting is turned on, i.e., if :pp:param:`algo.sort_intervals` is ``>0``.
+    If ``true``, particles are sorted by cell to optimize deposition with many particles per cell, in the order x -> y -> z -> ppc, on the grid type set by :pp:param:`algo.sort_idx_type`.
+    If ``false``, particles are sorted in bins of :pp:param:`algo.sort_bin_size` cells, in the order ppc -> x -> y -> z.
+    ``true`` is recommended for best performance on NVIDIA and AMD GPUs, especially if there are many particles per cell.
+    ``true`` is only available for the CUDA and HIP backends.
+
+.. pp:param:: algo.sort_idx_type
+    :type: list of 3 ``integer``
+    :optional:
+    :default: ``0 0 0``
+
+    The type of grid, per direction x, y, z, that particles are sorted to if :pp:param:`algo.sort_particles_for_deposition` is ``true``:
+    ``0`` sorts to a cell-centered grid, ``1`` to a node-centered grid and ``2`` to a compromise between the two.
+
+.. pp:param:: algo.sort_bin_size
+    :type: list of 3 ``integer``
+    :optional:
+    :default: ``1 1 1``
+
+    The size of the sorting bins, in cells per direction x, y, z, if :pp:param:`algo.sort_particles_for_deposition` is ``false``.
+
 
 .. _running-cpp-parameters-collective-csr:
 
@@ -2544,23 +2864,33 @@ Coherent Synchrotron Radiation (CSR)
 
 CSR effects are included in the simulation for bend lattice elements such as ``Sbend`` and ``CFbend``.
 These effects are critical in accurately modeling the wakefields generated due to the interaction of particles with the synchrotron radiation field generated by the beam during bending.
-Currently, this is the 1D ultrarelativistic steady-state wakefield model (eq. 19 of
-`E. L. Saldin et al., NIMA 398, p. 373-394 (1997), DOI:10.1016/S0168-9002(97)00822-X <https://doi.org/10.1016/S0168-9002(97)00822-X>`__).
+Currently, the CSR implementation is based on the 1D wakefield models presented in:
+`E. L. Saldin et al., NIMA 398, p. 373-394 (1997), DOI:10.1016/S0168-9002(97)00822-X <https://doi.org/10.1016/S0168-9002(97)00822-X>`__.
+The user may select between the ultrarelativistic steady-state wakefield model (eq. 19) or the finite-gamma steady-state wakefield model (eq. 32).
+Transient wakefield effects are not yet supported.
 
 .. pp:param:: algo.csr
-    :type: ``boolean``
+    :type: ``string``
     :optional:
     :default: ``false``
 
     Whether to calculate CSR effects.
     CSR calculations involve several steps, including charge deposition, wakefield generation, and convolution, all of which are handled within the CSR bending process.
 
+    Options:
+
+    * ``False`` (default): CSR effects are not calculated.
+
+    * ``Ultrarelativistic``: CSR effects are calculated using the ultrarelativistic steady-state 1D wakefield model.
+
+    * ``SteadyState``: CSR effects are calculated using the finite-gamma steady-state 1D wakefield model.
+
 .. pp:param:: algo.csr_bins
     :type: ``integer``
     :optional:
     :default: ``150``
 
-    The number of bins used for the CSR calculations along the longitudinal direction. Increasing the number of bins can lead to more accurate wakefield resolution at the cost of higher computational expense.
+    The number of bins used for the CSR calculations along the longitudinal direction, at least ``2``. Increasing the number of bins can lead to more accurate wakefield resolution at the cost of higher computational expense.
 
 .. note::
 
@@ -2612,6 +2942,43 @@ However, a Taylor expansion is used to evaluate the dependence on the quantum pa
    ISR effects are only calculated for lattice elements that include bending, such as ``Sbend``, ``ExactSbend`` and ``CFbend``.
 
 
+.. _running-cpp-parameters-collective-short-range-wake:
+
+Short-Range Wakefields
+^^^^^^^^^^^^^^^^^^^^^^
+
+Short-range wakefield effects can currently be included in the simulation for ``RFCavity`` elements.
+
+These effects are important for accurately modeling the interaction of particles in a bunch with the wakefields generated by the (same) bunch due to the presence of the conducting vacuum chamber.
+Currently, the data used to specify the short-range wakefield is attached to the element.  (See ``RFCavity`` for details.)
+
+.. pp:param:: algo.short_range_wakefields
+    :type: ``boolean``
+    :optional:
+    :default: ``false``
+
+    Whether to calculate short-range wakefield effects.
+
+.. pp:param:: algo.wake_bins
+    :type: ``integer``
+    :optional:
+    :default: ``150``
+
+    The number of longitudinal bins used for the short-range wakefield calculation, at least ``2``.
+    The wakefield is sampled on the bin edges only, so a bin has to be short against the shortest length scale of the wakefield, which is not checked.
+    Coarser bins overestimate the kick of a wakefield that decays with the separation.
+
+.. note::
+
+   Short-range wakefield effects are currently only calculated for ``RFCavity`` elements.  Support for additional elements will be added.
+
+   Only the longitudinal wakefield is implemented.  Setting ``wake_x_data`` or ``wake_y_data`` raises an error.
+
+   Short-range wakefield effects are only supported with particle tracking.  Requesting them for envelope or reference particle tracking raises an error.
+
+   Short-range wakefield effects require the compilation flag ``-DImpactX_FFT=ON``.
+
+
 .. _running-cpp-parameters-particle-bc:
 
 Particle Boundary Condition
@@ -2626,15 +2993,21 @@ To handle this effectively without tracking multiple bunches, a periodic particl
     :optional:
     :default: ``open``
 
-    The type of particle boundary condition to be applied to the longitudinal coordinate, based on the value of parameter :pp:param:`beam.bucket_length`.  Options:
+    The type of particle boundary condition to be applied to the longitudinal coordinate, based on the value of parameter :pp:param:`beam.bucket_length`.
+
+    The boundary condition acts on the particle coordinate :math:`t` (:math:`c\,\Delta t`, in m) and is applied at the end of each slice.
+    A bucket of length :math:`L` (:pp:param:`beam.bucket_length`) spans :math:`L/\beta_0` in :math:`t`, where :math:`\beta_0` is the normalized velocity of the reference particle at that slice:
+    The domain is centered on the reference particle and extends to :math:`t = \pm L/(2\beta_0)`.
+
+    Options:
 
     * ``open`` (default): no action is applied at the boundary.
 
-    * ``periodic``: each particle's longitudinal coordinate is treated modulo the value :pp:param:`beam.bucket_length` (phase wrapping).
+    * ``periodic``: each particle's coordinate :math:`t` is treated modulo :math:`L/\beta_0` (phase wrapping).
 
-    * ``absorbing``: a particle whose longitudinal coordinate falls outside the boundary is declared lost.
+    * ``absorbing``: a particle whose coordinate :math:`t` falls outside the domain is declared lost.
 
-    * ``reflecting``: a particle whose longitudinal coordinate crosses the boundary is reflected about the boundary, with reversed longitudinal momentum.
+    * ``reflecting``: a particle whose coordinate :math:`t` crosses the boundary of the domain is reflected about that boundary, with reversed longitudinal momentum.
 
       .. note::
 

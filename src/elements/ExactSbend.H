@@ -11,14 +11,16 @@
 #define IMPACTX_EXACTSBEND_H
 
 #include "particles/ImpactXParticleContainer.H"
+#include "mixin/gpuelement.H"
 #include "mixin/alignment.H"
 #include "mixin/pipeaperture.H"
 #include "mixin/beamoptic.H"
 #include "mixin/thick.H"
 #include "mixin/lineartransport.H"
 #include "mixin/spintransport.H"
-#include "mixin/named.H"
+#include "mixin/synchrotronradiation.H"
 #include "mixin/nofinalize.H"
+#include "helper/Kinematics.H"
 
 #include <AMReX_Extension.H>
 #include <AMReX_Math.H>
@@ -30,14 +32,14 @@
 
 namespace impactx::elements
 {
-    struct ExactSbend
-    : public mixin::Named,
-      public mixin::BeamOptic<ExactSbend>,
-      public mixin::LinearTransport<ExactSbend>,
+    struct ExactSbendGPU
+    : public mixin::BeamOptic<ExactSbendGPU>,
+      public mixin::LinearTransport<ExactSbendGPU>,
       public mixin::Thick,
       public mixin::Alignment,
       public mixin::PipeAperture,
       public mixin::SpinTransport,
+      public mixin::SynchrotronRadiation,
       public mixin::NoFinalize,
       public amrex::simd::Vectorized<amrex::simd::native_simd_size_particlereal>
     {
@@ -67,9 +69,8 @@ namespace impactx::elements
          * @param aperture_x horizontal half-aperture in m
          * @param aperture_y vertical half-aperture in m
          * @param nslice number of slices used for the application of space charge
-         * @param name a user defined and not necessarily unique name of the element
          */
-        ExactSbend (
+        ExactSbendGPU (
             amrex::ParticleReal ds,
             amrex::ParticleReal phi,
             amrex::ParticleReal B = DEFAULT_B,
@@ -78,11 +79,9 @@ namespace impactx::elements
             amrex::ParticleReal rotation_degree = DEFAULT_rotation_degree,
             amrex::ParticleReal aperture_x = DEFAULT_aperture_x,
             amrex::ParticleReal aperture_y = DEFAULT_aperture_y,
-            int nslice = DEFAULT_nslice,
-            std::optional<std::string> name = DEFAULT_name
+            int nslice = DEFAULT_nslice
         )
-        : Named(std::move(name)),
-          Thick(ds, nslice),
+        : Thick(ds, nslice),
           Alignment(dx, dy, rotation_degree),
           PipeAperture(aperture_x, aperture_y),
           m_phi(phi * degree2rad), m_B(B)
@@ -114,7 +113,6 @@ namespace impactx::elements
         void compute_constants (RefPart const & refpart)
         {
             using namespace amrex::literals; // for _rt and _prt
-            using amrex::Math::powi;
 
             Alignment::compute_constants(refpart);
 
@@ -133,7 +131,6 @@ namespace impactx::elements
 
             // access reference particle values to find relativistic factors
             m_ibeta = 1_prt / refpart.beta();
-            m_ibetagam2 = 1_prt / powi<2>(refpart.beta_gamma());
 
             // gyromagnetic constant (used during spin push)
             m_gyro = refpart.gyromagnetic_anomaly;
@@ -183,20 +180,15 @@ namespace impactx::elements
 
             // treat the special case of zero field
             if (m_phi==0_prt && m_B==0_prt) {
-               // compute the radical in the denominator (= pz):
-               T_Real const inv_pzden = 1_prt / sqrt(
-                   powi<2>(pt - m_ibeta) -
-                   m_ibetagam2 -
-                   powi<2>(px) -
-                   powi<2>(py)
-               );
+               // kinematic terms of the exact drift
+               auto const kin = kinematic_terms(px, py, pt, m_ibeta);
 
                // advance position and momentum (exact drift)
-               x = xout + m_slice_ds * px * inv_pzden;
+               x = xout + m_slice_ds * px * kin.inv_pz;
                // pxout = px;
-               y = yout + m_slice_ds * py * inv_pzden;
+               y = yout + m_slice_ds * py * kin.inv_pz;
                // pyout = py;
-               t = tout - m_slice_ds * (m_ibeta + (pt - m_ibeta) * inv_pzden);
+               t = tout + m_slice_ds * kin.dt_ds;
                // ptout = pt;
 
                // assign updated momenta
@@ -454,13 +446,16 @@ namespace impactx::elements
       private:
         // constants that are independent of the individually tracked particle,
         // see: compute_constants() to refresh
-        amrex::ParticleReal m_slice_ds, m_slice_phi, m_ibeta, m_ibetagam2, m_rc, m_sin_phi, m_cos_phi;
+        amrex::ParticleReal m_slice_ds, m_slice_phi, m_ibeta, m_rc, m_sin_phi, m_cos_phi;
         amrex::ParticleReal m_gyro, m_beta, m_beta_gamma;
 
     };
 
+    /** ExactSbend: GPU state plus common host-only metadata */
+    using ExactSbend = Element<ExactSbendGPU>;
+
 } // namespace impactx
 
-IMPACTX_PUSH_EXTERN_TEMPLATE(impactx::elements::ExactSbend)
+IMPACTX_PUSH_EXTERN_TEMPLATE(impactx::elements::ExactSbendGPU)
 
 #endif // IMPACTX_EXACTSBEND_H

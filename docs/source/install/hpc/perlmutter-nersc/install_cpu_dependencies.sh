@@ -39,6 +39,10 @@ mkdir -p ${SW_DIR}
 python3 -m pip uninstall -qq -y impactx
 python3 -m pip uninstall -qqq -y mpi4py 2>/dev/null || true
 
+# clean out caches, e.g., depending on old system modules
+python3 -m pip cache purge || true
+rm -rf ${HOME}/.cupy/kernel_cache ${HOME}/.nv/ComputeCache ${HOME}/.cache/numba ${HOME}/.triton
+
 
 # General extra dependencies ##################################################
 #
@@ -65,31 +69,31 @@ rm -rf ${build_dir}/boost.tar.gz
 )
 rm -rf ${build_dir}/boost_1_82_0
 
-# c-blosc (I/O compression)
-if [ -d $HOME/src/c-blosc ]
+# c-blosc2 (I/O compression)
+if [ -d $HOME/src/c-blosc2 ]
 then
-  cd $HOME/src/c-blosc
-  git fetch --prune
-  git checkout v1.21.1
+  cd $HOME/src/c-blosc2
+  git fetch --prune --tags
+  git checkout v2.23.1
   cd -
 else
-  git clone -b v1.21.1 https://github.com/Blosc/c-blosc.git $HOME/src/c-blosc
+  git clone -b v2.23.1 https://github.com/Blosc/c-blosc2.git $HOME/src/c-blosc2
 fi
-cmake -S $HOME/src/c-blosc -B ${build_dir}/c-blosc-pm-cpu-build -DBUILD_TESTS=OFF -DBUILD_BENCHMARKS=OFF -DDEACTIVATE_AVX2=OFF -DCMAKE_INSTALL_PREFIX=${SW_DIR}/c-blosc-1.21.1
-cmake --build ${build_dir}/c-blosc-pm-cpu-build --target install --parallel ${PARALLEL}
-rm -rf ${build_dir}/c-blosc-pm-cpu-build
+cmake -S $HOME/src/c-blosc2 -B ${build_dir}/c-blosc2-pm-cpu-build -DBUILD_STATIC=OFF -DBUILD_TESTS=OFF -DBUILD_FUZZERS=OFF -DBUILD_BENCHMARKS=OFF -DBUILD_EXAMPLES=OFF -DDEACTIVATE_AVX2=OFF -DCMAKE_INSTALL_PREFIX=${SW_DIR}/c-blosc2-2.23.1
+cmake --build ${build_dir}/c-blosc2-pm-cpu-build --target install --parallel ${PARALLEL}
+rm -rf ${build_dir}/c-blosc2-pm-cpu-build
 
 # ADIOS2
 if [ -d $HOME/src/adios2 ]
 then
   cd $HOME/src/adios2
-  git fetch --prune
-  git checkout v2.10.2
+  git fetch --prune --tags
+  git checkout v2.12.1
   cd -
 else
-  git clone -b v2.10.2 https://github.com/ornladios/ADIOS2.git $HOME/src/adios2
+  git clone -b v2.12.1 https://github.com/ornladios/ADIOS2.git $HOME/src/adios2
 fi
-cmake -S $HOME/src/adios2 -B ${build_dir}/adios2-pm-cpu-build -DADIOS2_USE_Blosc=ON -DADIOS2_USE_CUDA=OFF -DADIOS2_USE_Fortran=OFF -DADIOS2_USE_Python=OFF -DADIOS2_USE_ZeroMQ=OFF -DCMAKE_INSTALL_PREFIX=${SW_DIR}/adios2-2.10.2
+cmake -S $HOME/src/adios2 -B ${build_dir}/adios2-pm-cpu-build -DADIOS2_USE_Blosc2=ON -DADIOS2_USE_CUDA=OFF -DADIOS2_USE_Fortran=OFF -DADIOS2_USE_Python=OFF -DADIOS2_USE_ZeroMQ=OFF -DCMAKE_INSTALL_PREFIX=${SW_DIR}/adios2-2.12.1
 cmake --build ${build_dir}/adios2-pm-cpu-build --target install -j ${PARALLEL}
 rm -rf ${build_dir}/adios2-pm-cpu-build
 
@@ -98,7 +102,6 @@ rm -rf ${build_dir}/adios2-pm-cpu-build
 #
 python3 -m pip install --upgrade pip
 python3 -m pip install --upgrade virtualenv
-python3 -m pip cache purge
 rm -rf ${SW_DIR}/venvs/impactx
 python3 -m venv ${SW_DIR}/venvs/impactx
 source ${SW_DIR}/venvs/impactx/bin/activate

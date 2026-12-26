@@ -42,6 +42,7 @@ void init_refparticle(py::module& m)
         .def_property_readonly("kin_energy_MeV", &RefPart::kin_energy_MeV, "Get reference particle energy [MeV]")
         .def_property_readonly("rigidity_Tm", &RefPart::rigidity_Tm, "Get reference particle magnetic rigidity Brho [T*m]")
         .def_property_readonly("qm_ratio_SI", &RefPart::qm_ratio_SI, "Get reference particle charge to mass ratio [C/kg]")
+        .def_property_readonly("radius_classical_m", &RefPart::radius_classical_m, "Get reference particle classical radius [m]")
 
         .def("copy", &RefPart::copy,
              py::return_value_policy::copy,

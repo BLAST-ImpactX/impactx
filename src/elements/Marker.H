@@ -11,11 +11,12 @@
 #define IMPACTX_ELEMENT_MARKER_H
 
 #include "particles/ImpactXParticleContainer.H"
+#include "mixin/gpuelement.H"
 #include "mixin/thin.H"
 #include "mixin/lineartransport.H"
 #include "mixin/spintransport.H"
-#include "mixin/named.H"
 #include "mixin/nofinalize.H"
+#include "mixin/noparticleloss.H"
 
 #include <AMReX_Extension.H>
 #include <AMReX_REAL.H>
@@ -23,12 +24,12 @@
 
 namespace impactx::elements
 {
-    struct Marker
-    : public mixin::Named,
-      public mixin::LinearTransport<Marker>,
+    struct MarkerGPU
+    : public mixin::LinearTransport<MarkerGPU>,
       public mixin::Thin,
       public mixin::SpinTransport,
       public mixin::NoFinalize,
+      public mixin::NoParticleLoss,
       public amrex::simd::Vectorized<amrex::simd::native_simd_size_particlereal>
     {
         static constexpr auto type = "Marker";
@@ -36,12 +37,11 @@ namespace impactx::elements
 
         /** This named element does nothing.
          *
-         * @param name a user defined and not necessarily unique name of the element
+         * The name is carried by the element envelope, so the GPU part is stateless.
+         * It must stay default-constructible: that is what lets the envelope build the
+         * GPU part from an empty argument prefix and route the name to the metadata.
          */
-        Marker (std::string name)
-        : Named(name)
-        {
-        }
+        MarkerGPU () = default;
 
         /** Reverse the element (no-op) */
         void reverse () { }
@@ -153,6 +153,9 @@ namespace impactx::elements
             return Map6x6::Identity();
         }
     };
+
+    /** Marker: GPU state plus common host-only metadata */
+    using Marker = Element<MarkerGPU>;
 
 } // namespace impactx
 

@@ -101,7 +101,7 @@ print("Difference t, pt:")
 print(error_tf)
 print(error_ptf)
 
-atol = 1.0e-13 if is_double else 2.0e-11
+atol = 1.0e-13
 print(f"  atol={atol}")
 
 assert np.allclose(

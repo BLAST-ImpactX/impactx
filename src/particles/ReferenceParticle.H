@@ -75,6 +75,18 @@ namespace impactx
             if (keep_charge) { charge = old_charge; }
         }
 
+        /** Set the element edge to the current path length
+         *
+         * Call this when entering a beamline element: s-dependent (soft-edge) maps
+         * integrate their on-axis field profile relative to this edge.
+         */
+        AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+        void
+        set_edge ()
+        {
+            sedge = s;
+        }
+
         /** Set reference particle species by name
          *
          * Sets charge, mass, and gyromagnetic anomaly for a known particle species.
@@ -111,7 +123,10 @@ namespace impactx
             } else if (species_name == "Hminus") {
                 qe = -1.0;
                 massE = (m_p + 2.0_prt * m_e) / MeV_inv_c2;  // neglect ~14 eV/c^2 binding energy
-                g_anomaly = 1.7928473446_prt;
+                // the closed-shell electrons leave the moment of the shielded proton:
+                //   (1 + a) q / m = (1 + a_p) (1 - sigma) e / m_p
+                // with sigma = 24.243189(9)e-6 from Kilich & Pachucki, PRA 112, 042813 (2025)
+                g_anomaly = -3.7958216277_prt;
             }
             // [/known_species]
             else {
@@ -322,6 +337,25 @@ namespace impactx
             this->gyromagnetic_anomaly = gyromagnetic_anomaly_ref;
 
             return *this;
+        }
+
+        /** Get reference particle classical radius in meters
+         *
+         * @returns classical particle radius in m
+         */
+        AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+        amrex::ParticleReal
+        radius_classical_m () const
+        {
+            using namespace amrex::literals;
+            using amrex::Math::powi;
+
+            amrex::ParticleReal const E_rest_SI = mass * powi<2>(ablastr::constant::SI::c);
+            constexpr amrex::ParticleReal inv_4pieps = 1.0_prt / (
+                4.0_prt * ablastr::constant::math::pi_v<amrex::ParticleReal> *
+                ablastr::constant::SI::epsilon_0_v<amrex::ParticleReal>);
+            amrex::ParticleReal const radius = inv_4pieps * powi<2>(charge) / E_rest_SI;
+            return radius;
         }
 
     };

@@ -11,14 +11,15 @@
 #define IMPACTX_EXACTDRIFT_H
 
 #include "particles/ImpactXParticleContainer.H"
+#include "mixin/gpuelement.H"
 #include "mixin/alignment.H"
 #include "mixin/pipeaperture.H"
 #include "mixin/beamoptic.H"
 #include "mixin/thick.H"
 #include "mixin/lineartransport.H"
 #include "mixin/spintransport.H"
-#include "mixin/named.H"
 #include "mixin/nofinalize.H"
+#include "helper/Kinematics.H"
 
 #include <AMReX_Extension.H>
 #include <AMReX_Math.H>
@@ -30,10 +31,9 @@
 
 namespace impactx::elements
 {
-    struct ExactDrift
-    : public mixin::Named,
-      public mixin::BeamOptic<ExactDrift>,
-      public mixin::LinearTransport<ExactDrift>,
+    struct ExactDriftGPU
+    : public mixin::BeamOptic<ExactDriftGPU>,
+      public mixin::LinearTransport<ExactDriftGPU>,
       public mixin::Thick,
       public mixin::Alignment,
       public mixin::PipeAperture,
@@ -53,20 +53,17 @@ namespace impactx::elements
          * @param aperture_x horizontal half-aperture in m
          * @param aperture_y vertical half-aperture in m
          * @param nslice number of slices used for the application of space charge
-         * @param name a user defined and not necessarily unique name of the element
          */
-        ExactDrift (
+        ExactDriftGPU (
             amrex::ParticleReal ds,
             amrex::ParticleReal dx = DEFAULT_dx,
             amrex::ParticleReal dy = DEFAULT_dy,
             amrex::ParticleReal rotation_degree = DEFAULT_rotation_degree,
             amrex::ParticleReal aperture_x = DEFAULT_aperture_x,
             amrex::ParticleReal aperture_y = DEFAULT_aperture_y,
-            int nslice = DEFAULT_nslice,
-            std::optional<std::string> name = DEFAULT_name
+            int nslice = DEFAULT_nslice
         )
-        : Named(std::move(name)),
-          Thick(ds, nslice),
+        : Thick(ds, nslice),
           Alignment(dx, dy, rotation_degree),
           PipeAperture(aperture_x, aperture_y)
         {
@@ -88,16 +85,14 @@ namespace impactx::elements
         void compute_constants (RefPart const & refpart)
         {
             using namespace amrex::literals; // for _rt and _prt
-            using amrex::Math::powi;
 
             Alignment::compute_constants(refpart);
 
             // length of the current slice
             m_slice_ds = m_ds / nslice();
 
-            // access reference particle values to find beta, 1/(beta*gamma)**2
+            // access reference particle values to find 1/beta
             m_ibeta = 1_prt / refpart.beta();
-            m_ibetagam2 = 1_prt / powi<2>(refpart.beta_gamma());
         }
 
         /** This is an exactdrift functor, so that a variable of this type can be used like
@@ -129,7 +124,6 @@ namespace impactx::elements
         {
             using namespace amrex::literals; // for _rt and _prt
             using namespace std; // for cmath(float)
-            using amrex::Math::powi;
 
             // initialize output values
             T_Real const xout = x;
@@ -141,28 +135,23 @@ namespace impactx::elements
             // T_Real const pyout = py;
             // T_Real const ptout = pt;
 
-            // Longitudinal momentum squared, pz^2 = (pt - 1/beta)^2 - 1/(beta*gamma)^2 - px^2 - py^2.
+            // kinematic terms of the exact drift
+            auto const kin = kinematic_terms(px, py, pt, m_ibeta);
+
             // A particle whose transverse momentum exceeds its total momentum has no real
             // longitudinal momentum (pz^2 <= 0): it lies outside the domain of the exact drift
-            // map. Flag it invalid at the source so it is dropped at the next redistribute,
-            // mirroring the exact bend (ExactSbend), instead of the otherwise unguarded
-            // sqrt(<0) = NaN poisoning the whole-beam moments. The mask is a comparison, so it
-            // survives -ffast-math; it is never set in double precision, leaving that path
-            // numerically unchanged.
-            T_Real const pzden2 =
-                powi<2>(pt - m_ibeta) -
-                m_ibetagam2 -
-                powi<2>(px) -
-                powi<2>(py);
-            amrex::ParticleIDWrapper<T_IdCpu>{idcpu}.make_invalid(pzden2 <= 0_prt);
-            T_Real const inv_pzden = 1_prt / sqrt(pzden2);
+            // map. Flag it invalid at the source, mirroring the exact bend (ExactSbend), instead
+            // of the otherwise unguarded sqrt(<0) = NaN poisoning the whole-beam moments. The
+            // mask is a comparison, so it survives -ffast-math.
+            auto const outside = kin.pz2 <= 0_prt;
+            amrex::ParticleIDWrapper<T_IdCpu>{idcpu}.make_invalid(outside);
 
             // advance position and momentum (exact drift)
-            x = xout + m_slice_ds * px * inv_pzden;
+            x = xout + m_slice_ds * px * kin.inv_pz;
             // pxout = px;
-            y = yout + m_slice_ds * py * inv_pzden;
+            y = yout + m_slice_ds * py * kin.inv_pz;
             // pyout = py;
-            t = tout - m_slice_ds * (m_ibeta + (pt - m_ibeta) * inv_pzden);
+            t = tout + m_slice_ds * kin.dt_ds;
             // ptout = pt;
 
             // assign updated momenta
@@ -280,11 +269,14 @@ namespace impactx::elements
         // constants that are independent of the individually tracked particle,
         // see: compute_constants() to refresh
         amrex::ParticleReal m_slice_ds;  //! m_ds / nslice();
-        amrex::ParticleReal m_ibeta, m_ibetagam2;
+        amrex::ParticleReal m_ibeta;
     };
+
+    /** ExactDrift: GPU state plus common host-only metadata */
+    using ExactDrift = Element<ExactDriftGPU>;
 
 } // namespace impactx
 
-IMPACTX_PUSH_EXTERN_TEMPLATE(impactx::elements::ExactDrift)
+IMPACTX_PUSH_EXTERN_TEMPLATE(impactx::elements::ExactDriftGPU)
 
 #endif // IMPACTX_EXACTDRIFT_H

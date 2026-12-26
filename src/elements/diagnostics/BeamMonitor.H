@@ -14,6 +14,7 @@
 #include "particles/CovarianceMatrix.H"
 #include "particles/ImpactXParticleContainer.H"
 #include "elements/mixin/lineartransport.H"
+#include "elements/mixin/noparticleloss.H"
 
 #include <AMReX_Extension.H>
 #include <AMReX_REAL.H>
@@ -66,7 +67,8 @@ namespace detail
      */
     struct BeamMonitor
     : public mixin::LinearTransport<BeamMonitor>,
-      public mixin::Thin
+      public mixin::Thin,
+      public mixin::NoParticleLoss
     {
         static constexpr auto type = "BeamMonitor";
         using PType = typename ImpactXParticleContainer::ParticleType;
@@ -102,6 +104,23 @@ namespace detail
         BeamMonitor (BeamMonitor && other) = default;
         BeamMonitor& operator= (BeamMonitor const & other) = default;
         BeamMonitor& operator= (BeamMonitor && other) = default;
+
+        /** A distinct monitor with the same output configuration
+         *
+         * The open output series is deliberately not carried over: two monitors writing
+         * through one series handle would interleave into the same iterations. The copy
+         * opens its own on first use.
+         */
+        [[nodiscard]] BeamMonitor copy () const
+        {
+            BeamMonitor out(*this);
+            out.m_series.reset();
+            out.m_series_key.clear();
+            out.m_step = 0;
+            out.m_offset.clear();
+            out.m_rbc.clear();
+            return out;
+        }
 
         /** Reverse the element (no-op for diagnostics) */
         void reverse () { }

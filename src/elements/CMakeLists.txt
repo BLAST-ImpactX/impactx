@@ -6,6 +6,7 @@ target_sources(lib
     ChrDrift.cpp
     ChrPlasmaLens.cpp
     ChrQuad.cpp
+    ChrSoftQuad.cpp
     ChrUniformAcc.cpp
     ConstF.cpp
     DipEdge.cpp
@@ -38,4 +39,5 @@ target_sources(lib
 )
 
 add_subdirectory(diagnostics)
+add_subdirectory(helper)
 add_subdirectory(transformation)

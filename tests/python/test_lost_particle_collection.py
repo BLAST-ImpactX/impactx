@@ -178,6 +178,81 @@ def test_lost_particle_collection(case):
     assert num_valid == np.count_nonzero(survive)
 
 
+@pytest.mark.parametrize("spin", [False, True], ids=["nospin", "spin"])
+@pytest.mark.parametrize("case", ["ExactDrift", "ExactQuad-2", "ExactQuad-4"])
+def test_exact_map_domain(case, spin):
+    """Particles outside of the domain of the exact maps are lost.
+
+    The exact maps need a real longitudinal momentum: px^2 + py^2 < 1 for pt = 0. Without a
+    check, a single particle outside of this domain turns the moments of the beam into NaN.
+    """
+    sim = ImpactX()
+
+    sim.particle_shape = 2
+    sim.space_charge = False
+    sim.slice_step_diagnostics = False
+    sim.diagnostics = False
+    sim.spin = spin
+    sim.init_grids()
+
+    ref = sim.beam.ref
+    ref.set_species("proton").set_kin_energy_MeV(KIN_ENERGY_MEV)
+
+    x, y, t, px, py, pt = _beam()
+    px[:] = np.linspace(-1.0e-2, 1.0e-2, NPART)
+
+    # outside of the domain at the element entry
+    outside = np.zeros(NPART, dtype=bool)
+    outside[[7, 500, NPART - 1]] = True
+    px[7], py[500], px[NPART - 1] = 1.5, -1.2, 3.0
+
+    # inside at the entry, the defocusing plane of the quadrupole kicks it outside
+    y[20], py[20] = 0.05, 0.9
+
+    if case == "ExactDrift":
+        element = elements.ExactDrift(name="exact", ds=0.1, nslice=2)
+    else:
+        element = elements.ExactQuad(
+            name="exact",
+            ds=0.1,
+            k=100.0,
+            int_order=int(case[-1]),
+            mapsteps=5,
+            nslice=2,
+        )
+        outside[20] = True
+
+    if amr.ParallelDescriptor.IOProcessor():
+        s = dict(sx=np.zeros(NPART), sy=np.zeros(NPART), sz=np.ones(NPART))
+        sim.beam.add_n_particles(
+            x,
+            y,
+            t,
+            px,
+            py,
+            pt,
+            QM_EEV,
+            bunch_charge=BUNCH_CHARGE_C,
+            **(s if spin else {}),
+        )
+
+    sim.lattice.extend(_drift_then(element))
+    sim.track_particles()
+
+    num_valid = sim.beam.total_number_of_particles(only_valid=True)
+    num_all = sim.beam.total_number_of_particles(only_valid=False)
+    moments = sim.beam.beam_moments()
+
+    sim.finalize()
+
+    # the particles outside of the domain left the beam
+    assert num_all == num_valid
+    assert num_valid == NPART - np.count_nonzero(outside)
+    # the others have finite coordinates
+    for name in ["sigma_x", "sigma_px", "sigma_y", "sigma_py", "sigma_t", "sigma_pt"]:
+        assert np.isfinite(moments[name]), name
+
+
 if __name__ == "__main__":
     for case in [
         "aperture",
@@ -188,3 +263,6 @@ if __name__ == "__main__":
         "absorbing",
     ]:
         test_lost_particle_collection(case)
+    for case in ["ExactDrift", "ExactQuad-2", "ExactQuad-4"]:
+        for spin in [False, True]:
+            test_exact_map_domain(case, spin)

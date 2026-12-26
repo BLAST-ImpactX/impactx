@@ -136,6 +136,70 @@ namespace impactx::elements
             m_omega = std::sqrt(std::abs(m_g));
         }
 
+        /** Wrapper that carries the particle global index through the (id-agnostic)
+         *  symplectic integrator, so that the exact-drift substep (map2) can invalidate a
+         *  particle that leaves the map domain at the source. It forwards map1 and map3
+         *  unchanged and adds the domain guard around map2; the integrator drives it exactly
+         *  like the element itself.
+         *
+         *  The spin map (map3) has the same domain as map2. It needs no guard of its own: the
+         *  integrator calls it right after map2, which does not change the momenta.
+         */
+        template<typename T_IdCpu>
+        struct MapWithDomainGuard
+        {
+            ExactQuadGPU const & AMREX_RESTRICT m_elem;
+            T_IdCpu & AMREX_RESTRICT m_idcpu;
+
+            template<typename T_Real>
+            AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+            void map1 (amrex::ParticleReal const tau,
+                       amrex::SmallVector<T_Real, 6, 1> & particle,
+                       amrex::ParticleReal & zeval,
+                       RefPart const & AMREX_RESTRICT refpart) const
+            {
+                m_elem.map1(tau, particle, zeval, refpart);
+            }
+
+            template<typename T_Real>
+            AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+            void map2 (amrex::ParticleReal const tau,
+                       amrex::SmallVector<T_Real, 6, 1> & particle,
+                       amrex::ParticleReal & zeval,
+                       RefPart const & AMREX_RESTRICT refpart) const
+            {
+                using namespace amrex::literals; // for _prt
+
+                // Source domain guard for the exact-drift substep. A deep-tail particle amplified
+                // by a strong quadrupole can reach a transverse momentum that exceeds its total
+                // momentum (pz^2 <= 0) -- a genuinely lost particle, outside the domain of the
+                // map. Flag it invalid at the source, mirroring the exact bend (ExactSbend),
+                // instead of the otherwise unguarded sqrt(<0) = NaN poisoning the whole-beam
+                // moments. The check is a comparison, so it survives -ffast-math (a post-hoc NaN
+                // test would not).
+                auto const kin = kinematic_terms(
+                    particle(2), particle(4), particle(6), m_elem.m_ibeta);
+                auto const outside = kin.pz2 <= 0_prt;
+                // losses are rare, thus only touch idcpu if needed
+                if (amrex::simd::stdx::any_of(outside)) {
+                    amrex::ParticleIDWrapper<T_IdCpu>{m_idcpu}.make_invalid(outside);
+                }
+
+                m_elem.map2(tau, particle, zeval, refpart);
+            }
+
+            template<typename T_Real>
+            AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+            void map3 (amrex::ParticleReal const tau,
+                       amrex::SmallVector<T_Real, 6, 1> & particle,
+                       amrex::SmallVector<T_Real, 3, 1> & particle_spin,
+                       amrex::ParticleReal & zeval,
+                       RefPart const & AMREX_RESTRICT refpart) const
+            {
+                m_elem.map3(tau, particle, particle_spin, zeval, refpart);
+            }
+        };
+
         /** This is a quad functor, so that a variable of this type can be used like a quad function.
          *
          * The @see compute_constants method must be called before pushing particles through this operator.
@@ -158,7 +222,7 @@ namespace impactx::elements
             T_Real & AMREX_RESTRICT px,
             T_Real & AMREX_RESTRICT py,
             T_Real & AMREX_RESTRICT pt,
-            [[maybe_unused]] T_IdCpu const & AMREX_RESTRICT idcpu,
+            T_IdCpu & AMREX_RESTRICT idcpu,
             RefPart const & AMREX_RESTRICT refpart
         ) const
         {
@@ -174,15 +238,19 @@ namespace impactx::elements
                 x, px, y, py, t, pt
             };
 
+            // Drive the symplectic integrator through a wrapper that carries the particle id,
+            // so the exact-drift substep (map2) can reject a particle that leaves the map domain.
+            MapWithDomainGuard<T_IdCpu> const guarded{*this, idcpu};
+
             // call integrator to advance through slice (int_order = 2 or 4, otherwise default 2)
             if (m_int_order == 2) {
-                integrators::symp2_integrate_particle(particle,zin,zout,nsteps,refpart,*this);
+                integrators::symp2_integrate_particle(particle,zin,zout,nsteps,refpart,guarded);
             } else if (m_int_order == 4) {
-                integrators::symp4_integrate_particle(particle,zin,zout,nsteps,refpart,*this);
+                integrators::symp4_integrate_particle(particle,zin,zout,nsteps,refpart,guarded);
             } else if (m_int_order == 6) {
-                integrators::symp6_integrate_particle(particle,zin,zout,nsteps,refpart,*this);
+                integrators::symp6_integrate_particle(particle,zin,zout,nsteps,refpart,guarded);
             } else {
-                integrators::symp2_integrate_particle(particle,zin,zout,nsteps,refpart,*this);
+                integrators::symp2_integrate_particle(particle,zin,zout,nsteps,refpart,guarded);
             }
 
             // assign updated values
@@ -505,7 +573,7 @@ namespace impactx::elements
          * @param[in,out] sx particle spin x-component
          * @param[in,out] sy particle spin y-component
          * @param[in,out] sz particle spin z-component
-         * @param[in,out] idcpu particle global index (unused)
+         * @param[in,out] idcpu particle global index
          * @param[in] refpart reference particle
          */
         template<typename T_Real=amrex::ParticleReal, typename T_IdCpu=uint64_t>
@@ -520,7 +588,7 @@ namespace impactx::elements
             T_Real & AMREX_RESTRICT sx,
             T_Real & AMREX_RESTRICT sy,
             T_Real & AMREX_RESTRICT sz,
-            [[maybe_unused]] T_IdCpu const & AMREX_RESTRICT idcpu,
+            T_IdCpu & AMREX_RESTRICT idcpu,
             RefPart const & AMREX_RESTRICT refpart
         ) const
         {
@@ -541,8 +609,12 @@ namespace impactx::elements
                 sx, sy, sz
             };
 
+            // reject particles that leave the domain of the exact-drift substep (map2)
+            MapWithDomainGuard<T_IdCpu> const guarded{*this, idcpu};
+
             // call integrator to advance through slice
-            integrators::symp_integrate_particle_spin(particle,particle_spin,zin,zout,nsteps,m_int_order,refpart,*this);
+            integrators::symp_integrate_particle_spin(
+                particle,particle_spin,zin,zout,nsteps,m_int_order,refpart,guarded);
 
             // assign updated values
             x = particle(1);

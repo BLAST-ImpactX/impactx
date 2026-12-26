@@ -26,6 +26,7 @@ namespace impactx::elements
     template<typename T_Real>
     struct KinematicTerms
     {
+        T_Real pz2;        //! pz^2, not positive outside of the domain of the exact maps
         T_Real pz;         //! longitudinal momentum, delta + 1 for px = py = 0
         T_Real inv_pz;     //! 1/pz, so that dx/ds = px/pz and dy/ds = py/pz in a drift
         T_Real inv_pz_m1;  //! 1/pz - 1
@@ -46,7 +47,7 @@ namespace impactx::elements
      * @param py particle momentum in y
      * @param pt particle momentum in t
      * @param ibeta 1/beta of the reference particle
-     * @return pz, 1/pz, 1/pz - 1 and dt/ds
+     * @return pz^2, pz, 1/pz, 1/pz - 1 and dt/ds
      */
     template<typename T_Real>
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
@@ -62,11 +63,13 @@ namespace impactx::elements
         using namespace std; // for cmath(float)
 
         T_Real const eps = 2_prt * ibeta * pt - pt * pt + px * px + py * py;
-        T_Real const pz = sqrt(1_prt - eps);
+        T_Real const pz2 = 1_prt - eps;
+        T_Real const pz = sqrt(pz2);
         T_Real const inv_pz = 1_prt / pz;
         T_Real const eps_1pz = eps / (1_prt + pz);
 
         return {
+            pz2,
             pz,
             inv_pz,
             eps_1pz * inv_pz,

@@ -10,6 +10,7 @@
 #ifndef IMPACTX_PARTICLE_CONTAINER_H
 #define IMPACTX_PARTICLE_CONTAINER_H
 
+#include "LossFlag.H"
 #include "ReferenceParticle.H"
 #include "initialization/AmrCoreData_fwd.H"
 
@@ -231,6 +232,16 @@ namespace impactx
             return m_may_have_lost_particles;
         }
 
+        /** Memory for GPU kernels to record that they lost a particle
+         *
+         * @return the record
+         */
+        LossRecord &
+        loss_record ()
+        {
+            return m_loss_record;
+        }
+
         /** Record whether particles may have been marked lost since the last collection
          *
          * Set this to true after any operation that can mark particles lost, even if it
@@ -400,6 +411,9 @@ namespace impactx
         //! particles may have been marked lost since the last collection
         //!   @see may_have_lost_particles
         bool m_may_have_lost_particles = true;
+
+        //! GPU: record of lost particles in the current push
+        LossRecord m_loss_record;
 
         //! the current coordinate system of particles in this container
         CoordSystem m_coordsystem = CoordSystem::s;

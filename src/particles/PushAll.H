@@ -11,11 +11,13 @@
 #define IMPACTX_PUSH_ALL_H
 
 #include "particles/ImpactXParticleContainer.H"
+#include "particles/LossFlag.H"
 #include "elements/helper/Pusher.H"
 
 #include <type_traits>
 
 #include <AMReX_BLProfiler.H>
+#include <AMReX_GpuControl.H>
 
 
 namespace impactx::elements::mixin
@@ -37,9 +39,10 @@ namespace impactx
      * @param[in] ref_part the reference particle, already advanced for this slice
      * @param[in] spin whether to perform spin tracking
      * @param[in] omp_parallel allow threading via OpenMP for the particle iterator loop
+     * @return true if a particle was lost (always false for elements without a pusher)
      */
     template<typename T_Element>
-    void push_tiles (
+    bool push_tiles (
         ImpactXParticleContainer & pc,
         T_Element const & element,
         RefPart & ref_part,
@@ -47,13 +50,21 @@ namespace impactx
         [[maybe_unused]] bool omp_parallel
     )
     {
+        constexpr bool has_push =
+            std::is_base_of_v<elements::mixin::ParticlePush<T_Element>, T_Element>;
+
+        bool any_lost = false;
+#ifdef AMREX_USE_GPU
+        LossFlag const gpu_loss = pc.loss_record().start();
+#endif
+
         int const nLevel = pc.finestLevel();
         for (int lev = 0; lev <= nLevel; ++lev)
         {
             // loop over all particle boxes
             using ParIt = ImpactXParticleContainer::iterator;
 #ifdef AMREX_USE_OMP
-#pragma omp parallel if (amrex::Gpu::notInLaunchRegion() && omp_parallel)
+#pragma omp parallel if (amrex::Gpu::notInLaunchRegion() && omp_parallel) reduction(||:any_lost)
 #endif
             for (ParIt pti(pc, lev); pti.isValid(); ++pti) {
                 // push beam particles relative to reference particle
@@ -62,10 +73,19 @@ namespace impactx
                 // going through the element's own call operator would prepare it again on
                 // every tile (@see elements::mixin::BeamOptic). Elements whose push is an
                 // opaque callback (Programmable) have no such base and are called plainly.
-                if constexpr (std::is_base_of_v<elements::mixin::ParticlePush<T_Element>, T_Element>)
+                if constexpr (has_push)
                 {
+#ifdef AMREX_USE_GPU
+                    LossFlag const loss = gpu_loss;
+#else
+                    int tile_lost = 0;
+                    LossFlag const loss{&tile_lost};
+#endif
                     static_cast<elements::mixin::ParticlePush<T_Element> const &>(element)(
-                        pti, ref_part, spin);
+                        pti, ref_part, spin, loss);
+#ifndef AMREX_USE_GPU
+                    any_lost = any_lost || (tile_lost != 0);
+#endif
                 }
                 else
                 {
@@ -73,6 +93,12 @@ namespace impactx
                 }
             } // end loop over all particle boxes
         } // end mesh-refinement level loop
+
+#ifdef AMREX_USE_GPU
+        // the end of the particle iterator loop synchronized the device
+        any_lost = pc.loss_record().any_lost();
+#endif
+        return any_lost;
     }
 
     /** Push all particles in a particle container.
@@ -81,7 +107,7 @@ namespace impactx
      * All particles are pushed independently with the same logic.
      * Particles are relative to the reference particle.
      *
-     * If the push can mark particles lost, this records it on the particle container,
+     * If the push loses particles, this records it on the particle container,
      * @see ImpactXParticleContainer::may_have_lost_particles.
      *
      * @param[in,out] pc particle container to push
@@ -131,9 +157,7 @@ namespace impactx
                 BL_PROFILE("impactx::prepare");
                 return elements::make_particle_pusher(element, ref_part);
             }();
-            push_tiles(pc, pusher, ref_part, spin, omp_parallel);
-
-            if (elements::mixin::can_lose_particles(pusher, spin)) {
+            if (push_tiles(pc, pusher, ref_part, spin, omp_parallel)) {
                 pc.set_may_have_lost_particles(true);
             }
         }

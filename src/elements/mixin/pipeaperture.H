@@ -10,12 +10,11 @@
 #ifndef IMPACTX_ELEMENTS_MIXIN_PIPE_APERTURE_H
 #define IMPACTX_ELEMENTS_MIXIN_PIPE_APERTURE_H
 
+#include "elements/helper/Mask.H"
+
 #include <AMReX_Extension.H>
 #include <AMReX_GpuQualifiers.H>
-#include <AMReX_Math.H>
-#include <AMReX_Particle.H>
 #include <AMReX_REAL.H>
-#include <AMReX_SIMD.H>
 
 
 namespace impactx::elements::mixin
@@ -51,7 +50,7 @@ namespace impactx::elements::mixin
 
         ~PipeAperture () = default;
 
-        /** Apply the transverse aperture
+        /** Is a particle inside the transverse aperture?
          *
          * Each plane is bounded independently: a half-aperture of zero or less
          * removes the constraint in that plane only, while the other plane still
@@ -61,45 +60,34 @@ namespace impactx::elements::mixin
          *
          * @param[in] x horizontal position relative to reference particle
          * @param[in] y vertical position relative to reference particle
-         * @param[inout] idcpu particle global index, made invalid if the particle is lost
+         * @return true where the particle is inside; always true if no aperture is set
          */
-        template<typename T_Real=amrex::ParticleReal, typename T_IdCpu=uint64_t>
-        AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-        void apply_aperture (
+        template<typename T_Real=amrex::ParticleReal>
+        [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+        Mask<T_Real> inside_aperture (
             T_Real const & AMREX_RESTRICT x,
-            T_Real const & AMREX_RESTRICT y,
-            T_IdCpu & AMREX_RESTRICT idcpu
+            T_Real const & AMREX_RESTRICT y
         ) const
         {
             using namespace amrex::literals; // for _rt and _prt
-            using amrex::Math::powi;
-            namespace stdx = amrex::simd::stdx;
 
-            // skip aperture application if neither plane is bounded
-            if (aperture_active()) {
+            // scale horizontal and vertical coordinates
+            // performance optimization: we intentionally store the inverse of
+            //   the aperture, so we can do a quick multiplication (instead of a
+            //   costly division) here.
+            // a stored zero disables that plane: the coordinate is scaled away
+            //   and never contributes to the comparison below
+            T_Real const u = x * m_inv_aperture_x;
+            T_Real const v = y * m_inv_aperture_y;
 
-                // scale horizontal and vertical coordinates
-                // performance optimization: we intentionally store the inverse of
-                //   the aperture, so we can do a quick multiplication (instead of a
-                //   costly division) here.
-                // a stored zero disables that plane: the coordinate is scaled away
-                //   and never contributes to the comparison below
-                T_Real const u = x * m_inv_aperture_x;
-                T_Real const v = y * m_inv_aperture_y;
-
-                // compare against the aperture boundary
-                auto const mask = u*u + v*v > 1_prt;
-                // losses are rare, thus only touch idcpu if needed
-                if (stdx::any_of(mask)) {
-                    amrex::ParticleIDWrapper<T_IdCpu>{idcpu}.make_invalid(mask);
-                }
-            }
+            // compare against the aperture boundary
+            return !(u*u + v*v > 1_prt);
         }
 
         /** Is the aperture restriction active?
          *
          * The restriction is removed only if both planes are non-positive: a
-         * single bounded plane still cuts, @see apply_aperture.
+         * single bounded plane still cuts, @see inside_aperture.
          *
          * Both stored inverses are non-negative, @see set_aperture_x, so the sum
          * is positive exactly if at least one plane is bounded. Written as a sum

@@ -24,6 +24,7 @@ namespace impactx
      * This looks for lost particles only if the source container records that
      * particles may have been marked lost since the last collection, and then
      * clears that record, @see ImpactXParticleContainer::may_have_lost_particles.
+     * That record can differ between MPI ranks. Call this function on all ranks.
      *
      * @param source the beam particle container that might loose particles
      */

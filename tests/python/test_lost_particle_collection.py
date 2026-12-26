@@ -13,13 +13,18 @@ Each case tracks a beam through a drift that cannot lose particles, then through
 operation that marks particles lost. The marking happens after the first collection of
 lost particles, so it is collected only if the operation records that particles may have
 been marked lost. Lost particles that are not collected stay in the beam, marked invalid.
+
+This file also runs with two MPI ranks. All particles are then on the first rank, so that
+the ranks differ in whether they lose particles.
 """
+
+import os
 
 import numpy as np
 import pytest
 
 import amrex.space3d as amr
-from impactx import ImpactX, ImpactXParIter, elements
+from impactx import Config, ImpactX, ImpactXParIter, elements
 
 KIN_ENERGY_MEV = 250.0
 BUNCH_CHARGE_C = 1.0e-9
@@ -178,6 +183,91 @@ def test_lost_particle_collection(case):
     assert num_valid == np.count_nonzero(survive)
 
 
+def test_lost_particle_attributes():
+    """Lost particles keep attributes that the beam gets while it is tracked.
+
+    The beam monitor adds the attributes H and I to the beam, between two apertures that
+    lose particles.
+    """
+    io = pytest.importorskip("openpmd_api")
+    if not Config.have_openpmd or not Config.openpmd_backends.get("hdf5", False):
+        pytest.skip("requires ImpactX with openPMD and HDF5 support")
+
+    if Config.have_mpi:
+        from mpi4py import MPI
+
+        # all ranks write to the same files
+        os.chdir(MPI.COMM_WORLD.bcast(os.getcwd()))
+
+    sim = ImpactX()
+
+    sim.particle_shape = 2
+    sim.space_charge = False
+    sim.slice_step_diagnostics = False
+    sim.particle_lost_diagnostics_backend = "h5"
+    sim.init_grids()
+
+    ref = sim.beam.ref
+    ref.set_species("proton").set_kin_energy_MeV(KIN_ENERGY_MEV)
+
+    x, y, t, px, py, pt = _beam()
+    if amr.ParallelDescriptor.IOProcessor():
+        sim.beam.add_n_particles(
+            x, y, t, px, py, pt, QM_EEV, bunch_charge=BUNCH_CHARGE_C
+        )
+
+    monitor = elements.BeamMonitor("monitor", backend="h5")
+    monitor.nonlinear_lens_invariants = True
+    monitor.alpha = 1.0
+    monitor.beta = 2.0
+    monitor.tn = 0.4
+    monitor.cn = 0.01
+
+    wide, narrow = 2.0e-3, 1.0e-3  # half-apertures in m, the same in x and y
+    sim.lattice.extend(
+        [
+            elements.Drift(name="d1", ds=1.0),
+            elements.Aperture(name="wide", aperture_x=wide, aperture_y=wide),
+            monitor,
+            elements.Drift(name="d2", ds=1.0),
+            elements.Aperture(name="narrow", aperture_x=narrow, aperture_y=narrow),
+        ]
+    )
+
+    sim.track_particles()
+    sim.finalize()
+
+    def read(name):
+        series = io.Series(f"diags/openPMD/{name}.h5", io.Access.read_only)
+        iteration = series.iterations[list(series.iterations)[-1]]
+        df = iteration.particles["beam"].to_df().set_index("id").sort_index()
+        series.close()
+        return df
+
+    beam = read("monitor")
+    lost = read("particles_lost")
+
+    # shape is rectangular by default
+    r = np.maximum(np.abs(x), np.abs(y))
+    num_first = np.count_nonzero(r > wide)
+    num_second = np.count_nonzero((r > narrow) & (r <= wide))
+    assert num_first > 0 and num_second > 0
+
+    # the particles know where they were lost
+    first = lost[np.isclose(lost["s_lost"], 1.0)]
+    second = lost[np.isclose(lost["s_lost"], 2.0)]
+    assert len(lost) == num_first + num_second
+    assert len(first) == num_first
+    assert len(second) == num_second
+
+    for name in ["H", "I"]:
+        # lost before the beam had the attribute
+        assert np.all(np.isnan(first[name]))
+        # lost afterwards
+        np.testing.assert_array_equal(second[name], beam.loc[second.index, name])
+        assert np.all(np.isfinite(second[name])) and np.ptp(second[name]) > 0.0
+
+
 if __name__ == "__main__":
     for case in [
         "aperture",
@@ -188,3 +278,4 @@ if __name__ == "__main__":
         "absorbing",
     ]:
         test_lost_particle_collection(case)
+    test_lost_particle_attributes()

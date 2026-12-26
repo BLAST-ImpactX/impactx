@@ -17,12 +17,17 @@
 #include <AMReX_ParticleTransformation.H>
 #include <AMReX_RandomEngine.H>
 
+#include <limits>
+
 
 namespace impactx
 {
+    /** Copy a lost particle to the container of lost particles
+     *
+     * The destination has the attributes as set up in @see prepare_lost_particle_container
+     */
     struct CopyAndMarkNegative
     {
-        int s_index; //!< runtime index of runtime attribute in destination for position s where particle got lost
         amrex::ParticleReal s_lost; //!< position s in meters where particle got lost
 
         using SrcData = ImpactXParticleContainer::ParticleTileType::ConstParticleTileDataType;
@@ -34,8 +39,9 @@ namespace impactx
             dst.m_idcpu[dst_ip] = src.m_idcpu[src_ip];
             for (int j = 0; j < SrcData::NAR; ++j)
                 dst.m_rdata[j][dst_ip] = src.m_rdata[j][src_ip];
+            // the first runtime attribute in the destination is s_lost
             for (int j = 0; j < src.m_num_runtime_real; ++j)
-                dst.m_runtime_rdata[j][dst_ip] = src.m_runtime_rdata[j][src_ip];
+                dst.m_runtime_rdata[j + 1][dst_ip] = src.m_runtime_rdata[j][src_ip];
 
             // unused: integer compile-time or runtime attributes
             //for (int j = 0; j < SrcData::NAI; ++j)
@@ -47,9 +53,78 @@ namespace impactx
             amrex::ParticleIDWrapper{dst.m_idcpu[dst_ip]}.make_valid();
 
             // remember the current s of the ref particle when lost
-            dst.m_runtime_rdata[s_index][dst_ip] = s_lost;
+            dst.m_runtime_rdata[0][dst_ip] = s_lost;
         }
     };
+
+    /** Give the container of lost particles the attributes of the beam
+     *
+     * Its first runtime attribute is "s_lost", followed by the runtime attributes of the
+     * beam in the same order. Elements and users can add attributes to the beam at any time.
+     *
+     * The attributes of a particle container must be the same on all MPI ranks. Call this on
+     * all ranks, also on those that did not lose particles.
+     *
+     * @param[in] source the beam particle container
+     * @param[in,out] dest the container of lost particles
+     */
+    void prepare_lost_particle_container (
+        ImpactXParticleContainer & source,
+        ImpactXParticleContainer & dest
+    )
+    {
+        // attributes are only ever added
+        if (dest.NumRealComps() == source.NumRealComps() + 1 &&
+            dest.NumIntComps() == source.NumIntComps())
+        {
+            return;
+        }
+
+        if (!dest.HasRealComp("s_lost"))
+        {
+            dest.AddRealComp("s_lost");
+        }
+        for (auto const & name : source.GetRealSoANames())
+        {
+            if (dest.HasRealComp(name)) { continue; }
+            dest.AddRealComp(name);
+
+            // the beam did not have this attribute when the particles so far were lost
+            int const index = dest.GetRealCompIndex(name);
+            for (int lev = 0; lev <= dest.finestLevel(); ++lev) {
+                for (ImpactXParticleContainer::iterator pti(dest, lev); pti.isValid(); ++pti) {
+                    auto * const AMREX_RESTRICT data =
+                        pti.GetStructOfArrays().GetRealData(index).data();
+                    amrex::ParallelFor(pti.numParticles(), [=] AMREX_GPU_DEVICE (int ip) {
+                        data[ip] = std::numeric_limits<amrex::ParticleReal>::quiet_NaN();
+                    });
+                }
+            }
+        }
+        for (auto const & name : source.GetIntSoANames())
+        {
+            if (!dest.HasIntComp(name)) { dest.AddIntComp(name); }
+        }
+
+        // particles are copied by the position of their attributes
+        for (auto const & name : source.GetRealSoANames())
+        {
+            int const index = source.GetRealCompIndex(name);
+            int const shift = index < ImpactXParticleContainer::NArrayReal ? 0 : 1;
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(dest.GetRealCompIndex(name) == index + shift,
+                                             "Source and destination Real attributes misaligned!");
+        }
+        for (auto const & name : source.GetIntSoANames())
+        {
+            int const index = source.GetIntCompIndex(name);
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(dest.GetIntCompIndex(name) == index,
+                                             "Source and destination Int attributes misaligned!");
+        }
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(source.NumRealComps() + 1 == dest.NumRealComps(),
+                                         "Source and destination have different Real attributes!");
+        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(source.NumIntComps() == dest.NumIntComps(),
+                                         "Source and destination have different Int attributes!");
+    }
 
     void collect_lost_particles (ImpactXParticleContainer& source)
     {
@@ -58,6 +133,10 @@ namespace impactx
         // the lost-particle container holds particles at fixed s
         AMREX_ALWAYS_ASSERT_WITH_MESSAGE(source.GetCoordSystem() == CoordSystem::s,
                                          "collect_lost_particles: the particles must be at fixed s.");
+
+        // on all MPI ranks: whether particles may have been marked lost can differ between ranks
+        ImpactXParticleContainer& dest = *source.GetLostParticleContainer();
+        prepare_lost_particle_container(source, dest);
 
         // nothing since the last collection can have marked particles lost
         if (!source.may_have_lost_particles())
@@ -74,38 +153,6 @@ namespace impactx
         }
 
         using SrcData = ImpactXParticleContainer::ParticleTileType::ConstParticleTileDataType;
-        ImpactXParticleContainer& dest = *source.GetLostParticleContainer();
-
-        // Check destination has the same attributes as source + "s_lost"
-        for (auto & name : source.GetRealSoANames())
-        {
-            if (!dest.HasRealComp(name)) {
-                amrex::Print() << "adding " << name << std::endl;
-                dest.AddRealComp(name);
-            }
-            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(source.GetRealCompIndex(name) == dest.GetRealCompIndex(name),
-                                             "Source and destination Real attributes misaligned!");
-        }
-        for (auto & name : source.GetIntSoANames())
-        {
-            if (!dest.HasIntComp(name)) {
-                dest.AddIntComp(name);
-            }
-            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(source.GetIntCompIndex(name) == dest.GetIntCompIndex(name),
-                                             "Source and destination Int attributes misaligned!");
-        }
-        // the lost particles have an extra runtime attribute: s when it was lost
-        if (!dest.HasRealComp("s_lost"))
-        {
-            bool comm = true;
-            dest.AddRealComp("s_lost", comm);
-        }
-        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(source.GetRealSoANames().size() + 1 == dest.GetRealSoANames().size(),
-                                         "Source and destination have different Real attributes!");
-        AMREX_ALWAYS_ASSERT_WITH_MESSAGE(source.GetIntSoANames().size() == dest.GetIntSoANames().size(),
-                                         "Source and destination have different Int attributes!");
-
-        const int s_runtime_index = dest.GetRealCompIndex("s_lost") - dest.NArrayReal;
 
         RefPart const ref_part = source.GetRefParticle();
         auto const s_lost = ref_part.s;
@@ -164,14 +211,11 @@ namespace impactx
                 AMREX_ALWAYS_ASSERT(SrcData::NAI == 0);
                 AMREX_ALWAYS_ASSERT(ptile_source.NumRuntimeIntComps() == 0);
 
-                //   first runtime attribute in destination is s position where particle got lost
-                AMREX_ALWAYS_ASSERT(dest.NumRuntimeRealComps() > 0);
-
                 amrex::filterAndTransformParticles(
                     ptile_dest,
                     ptile_source,
                     predicate,
-                    CopyAndMarkNegative{s_runtime_index, s_lost},
+                    CopyAndMarkNegative{s_lost},
                     0,
                     dst_index
                 );

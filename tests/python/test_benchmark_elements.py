@@ -128,8 +128,9 @@ def pc_setup(sim):
 
 @pytest.mark.parametrize("sim", [True, False], indirect=True, ids=["spin", "nospin"])
 def test_Aperture(benchmark, sim):
+    # wider than the beam of the sim fixture: as in most lattices, no particle is lost
     el = elements.Aperture(
-        name="collimator", aperture_x=4.0e-5, aperture_y=4.0e-5, shape="rectangular"
+        name="collimator", aperture_x=2.0e-4, aperture_y=2.0e-4, shape="rectangular"
     )
     benchmark.pedantic(el.push, setup=partial(pc_setup, sim), rounds=rounds)
 

@@ -931,11 +931,11 @@ def _format_value(v):
         rows = v.row_size
         cols = v.column_size
         arr = v.to_numpy()
-        # Column vectors (Nx1) use flat list, matrices use nested list
+        # Column vectors (Nx1) use flat list, matrices use a nested list of rows
         if cols == 1:
             return arr.flatten().tolist(), (rows, cols)
         else:
-            return arr.T.tolist(), (rows, cols)
+            return arr.tolist(), (rows, cols)
     return v, None
 
 

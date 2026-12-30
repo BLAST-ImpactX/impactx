@@ -845,6 +845,50 @@ def test_to_py_roundtrip(all_elements):
         )
 
 
+def test_to_py_keeps_matrix_indices():
+    """to_py() keeps the rows and columns of matrices.
+
+    Every matrix element has another value here. A transposed or reordered matrix
+    would go unnoticed for the identity and constant matrices in ``all_elements``.
+    """
+
+    def value(i, j):
+        return 10.0 * i + j
+
+    def make_matrix(rows, cols):
+        m = getattr(amr, f"SmallMatrix_{rows}x{cols}_F_SI1_{_REAL}")()
+        for i in range(1, rows + 1):
+            for j in range(1, cols + 1):
+                m[i, j] = value(i, j)
+        return m
+
+    lattice = elements.KnownElementsList(
+        [
+            elements.LinearMap(R=make_matrix(6, 6), ds=0.5),
+            elements.SpinMap(v=make_matrix(3, 1), A=make_matrix(3, 6)),
+        ]
+    )
+    code = lattice.to_py()
+
+    namespace = {}
+    exec(code, namespace)
+    linear_map, spin_map = namespace["get_lattice"]()
+
+    for name, m, rows, cols in (
+        ("R", linear_map.R, 6, 6),
+        ("v", spin_map.v, 3, 1),
+        ("A", spin_map.A, 3, 6),
+    ):
+        for i in range(1, rows + 1):
+            for j in range(1, cols + 1):
+                assert m[i, j] == value(i, j), f"{name}[{i}, {j}]"
+
+    # the generated code is meant to be read and edited: a matrix is a list of rows
+    for rows, cols in ((6, 6), (3, 6)):
+        nested = [[value(i, j) for j in range(1, cols + 1)] for i in range(1, rows + 1)]
+        assert f"SmallMatrix_{rows}x{cols}_F_SI1_{_REAL}({nested!r})" in code
+
+
 def test_copy_covers_all_element_types(all_elements):
     """Every element type must survive ``copy()`` with its configuration intact.
 

@@ -19,6 +19,16 @@ The energy loss and energy spread use the classical radius :math:`q^2 / (4 \pi \
 **What to check in your scripts:** simulations with ISR of other species, e.g., protons, muons or ions, give different results.
 No change is needed for electrons and positrons.
 
+``ShortRF``: particles that are decelerated to rest are lost
+""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""
+
+:py:class:`~impactx.elements.ShortRF` now marks particles as lost if the cavity takes more than their kinetic energy.
+Previously, these particles stayed in the beam, and later elements and beam moments could become NaN.
+If the reference particle is decelerated to rest, tracking now stops with an error.
+
+**What to check in your scripts:** simulations with ``ShortRF`` where the voltage ``V`` is not small compared to the kinetic energy divided by :math:`m c^2` can have fewer particles at the end.
+Nothing changes for particles that keep moving forward.
+
 CSR model selected by name
 """"""""""""""""""""""""""
 

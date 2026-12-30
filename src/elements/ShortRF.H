@@ -11,6 +11,7 @@
 #define IMPACTX_SHORTRF_H
 
 #include "particles/ImpactXParticleContainer.H"
+#include "helper/Kinematics.H"
 #include "mixin/gpuelement.H"
 #include "mixin/alignment.H"
 #include "mixin/beamoptic.H"
@@ -22,10 +23,12 @@
 
 #include <AMReX_Extension.H>
 #include <AMReX_Math.H>
+#include <AMReX_Particle.H>
 #include <AMReX_REAL.H>
 #include <AMReX_SIMD.H>
 
 #include <cmath>
+#include <stdexcept>
 
 namespace impactx::elements
 {
@@ -106,6 +109,8 @@ namespace impactx::elements
             amrex::ParticleReal const pti_ref = ptf_ref + m_V_cos_phi;
             m_bgf = std::sqrt(powi<2>(ptf_ref) - 1.0_prt);
             m_bgi = std::sqrt(powi<2>(pti_ref) - 1.0_prt);
+            m_ibgf = 1.0_prt / m_bgf;
+            m_ibetaf = -ptf_ref / m_bgf;
         }
 
         /** This is a shortrf functor, so that a variable of this type can be used like a
@@ -119,7 +124,7 @@ namespace impactx::elements
          * @param px particle momentum in x
          * @param py particle momentum in y
          * @param pt particle momentum in t
-         * @param idcpu particle global index (unused)
+         * @param idcpu particle global index: particles that are decelerated to rest are lost
          * @param refpart reference particle (unused)
          */
         template<typename T_Real=amrex::ParticleReal, typename T_IdCpu=uint64_t>
@@ -131,7 +136,7 @@ namespace impactx::elements
             T_Real & AMREX_RESTRICT px,
             T_Real & AMREX_RESTRICT py,
             T_Real & AMREX_RESTRICT pt,
-            [[maybe_unused]] T_IdCpu const & AMREX_RESTRICT idcpu,
+            T_IdCpu & AMREX_RESTRICT idcpu,
             [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart
         ) const
         {
@@ -171,9 +176,16 @@ namespace impactx::elements
             pt = ptout;
 
             // final conversion from dynamic to static units:
-            px = px / m_bgf;
-            py = py / m_bgf;
-            pt = pt / m_bgf;
+            px = px * m_ibgf;
+            py = py * m_ibgf;
+            pt = pt * m_ibgf;
+
+            // particles that are decelerated to rest are lost:
+            // this is rare, thus only touch idcpu if needed
+            auto const stopped = !moves_forward(px, py, pt, m_ibetaf);
+            if (amrex::simd::stdx::any_of(stopped)) {
+                amrex::ParticleIDWrapper<T_IdCpu>{idcpu}.make_invalid(stopped);
+            }
         }
 
         /** This pushes the reference particle. */
@@ -183,7 +195,7 @@ namespace impactx::elements
          *
          * @param[in,out] refpart reference particle
          */
-        AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+        AMREX_GPU_HOST AMREX_FORCE_INLINE
         void operator() (RefPart & AMREX_RESTRICT refpart) const
         {
             using namespace amrex::literals; // for _rt and _prt
@@ -211,6 +223,10 @@ namespace impactx::elements
 
             // compute final value of beta*gamma
             amrex::ParticleReal const ptf = refpart.pt;
+            if (!(ptf < -1.0_prt)) {
+                throw std::runtime_error(
+                    "ShortRF: the reference particle is decelerated to rest!");
+            }
             amrex::ParticleReal const bgf = std::sqrt(powi<2>(ptf) - 1.0_prt);
 
             // advance position (x,y,z,t)
@@ -238,7 +254,7 @@ namespace impactx::elements
          * @param sx particle spin x-component
          * @param sy particle spin y-component
          * @param sz particle spin z-component
-         * @param idcpu particle global index
+         * @param idcpu particle global index: particles that are decelerated to rest are lost
          * @param refpart reference particle
          */
         template<typename T_Real=amrex::ParticleReal, typename T_IdCpu=uint64_t>
@@ -253,7 +269,7 @@ namespace impactx::elements
             T_Real & AMREX_RESTRICT sx,
             T_Real & AMREX_RESTRICT sy,
             T_Real & AMREX_RESTRICT sz,
-            T_IdCpu const & AMREX_RESTRICT idcpu,
+            T_IdCpu & AMREX_RESTRICT idcpu,
             RefPart const & AMREX_RESTRICT refpart
         ) const
         {
@@ -376,7 +392,7 @@ namespace impactx::elements
       private:
         // constants that are independent of the individually tracked particle,
         // see: compute_constants() to refresh
-        amrex::ParticleReal m_k, m_phi, m_V_cos_phi, m_bgi, m_bgf;
+        amrex::ParticleReal m_k, m_phi, m_V_cos_phi, m_bgi, m_bgf, m_ibgf, m_ibetaf;
     };
 
     /** ShortRF: GPU state plus common host-only metadata */

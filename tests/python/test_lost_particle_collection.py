@@ -93,6 +93,7 @@ def _drift_then(element):
         "programmable_container",
         "hook",
         "absorbing",
+        "shortrf",
     ],
 )
 def test_lost_particle_collection(case):
@@ -108,6 +109,9 @@ def test_lost_particle_collection(case):
     ref.set_species("proton").set_kin_energy_MeV(KIN_ENERGY_MEV)
 
     x, y, t, px, py, pt = _beam(pt_spread=1.0e-3 if case == "absorbing" else 0.0)
+    if case == "shortrf":
+        # some particles have only 30% of the kinetic energy of the reference particle
+        pt[:3] = 0.7 * (ref.gamma - 1.0) / ref.beta_gamma
     if amr.ParallelDescriptor.IOProcessor():
         sim.beam.add_n_particles(
             x, y, t, px, py, pt, QM_EEV, bunch_charge=BUNCH_CHARGE_C
@@ -161,6 +165,11 @@ def test_lost_particle_collection(case):
         sim.particle_bc = "absorbing"
 
         survive = np.all(np.abs(t_at) < half, axis=1)
+    elif case == "shortrf":
+        # takes 40% of the kinetic energy of the reference particle from every particle
+        V = -0.4 * (ref.gamma - 1.0)
+        sim.lattice.extend(_drift_then(elements.ShortRF(V=V, freq=1.0e3, phase=0.0)))
+        survive = pt == 0.0
     else:
         raise ValueError(f"unknown case: {case}")
 
@@ -178,6 +187,23 @@ def test_lost_particle_collection(case):
     assert num_valid == np.count_nonzero(survive)
 
 
+def test_shortrf_stops_reference_particle():
+    """Tracking stops with an error if the reference particle is decelerated to rest."""
+    sim = ImpactX()
+    sim.space_charge = False
+    sim.diagnostics = False
+    sim.init_grids()
+    ref = sim.beam.ref
+    ref.set_species("proton").set_kin_energy_MeV(KIN_ENERGY_MEV)
+    if amr.ParallelDescriptor.IOProcessor():
+        sim.beam.add_n_particles(*_beam(), QM_EEV, bunch_charge=BUNCH_CHARGE_C)
+    V = -1.1 * (ref.gamma - 1.0)
+    sim.lattice.append(elements.ShortRF(V=V, freq=1.0e3, phase=0.0))
+    with pytest.raises(RuntimeError, match="reference particle is decelerated to rest"):
+        sim.track_particles()
+    sim.finalize()
+
+
 if __name__ == "__main__":
     for case in [
         "aperture",
@@ -186,5 +212,6 @@ if __name__ == "__main__":
         "programmable_container",
         "hook",
         "absorbing",
+        "shortrf",
     ]:
         test_lost_particle_collection(case)

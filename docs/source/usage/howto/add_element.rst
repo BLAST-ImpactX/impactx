@@ -118,7 +118,7 @@ As a last step, we expose our C++ beamline elements to Python in `src/python/ele
    .. literalinclude:: ../../../../src/python/elements.cpp
       :language: cpp
       :dedent: 4
-      :start-at: py::class_<Drift, elements::mixin::Named, elements::mixin::Thick, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_Drift(me, "Drift");
+      :start-at: auto py_Drift = bind_element<Drift, mixin::Named, mixin::Thick, mixin::Alignment, mixin::PipeAperture>(me, "Drift");
       :end-at: register_push(py_Drift);
 
 Pull requests that added a new element and can be taken as examples are:

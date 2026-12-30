@@ -149,15 +149,15 @@ endif()
 
 # Python
 if(ImpactX_PYTHON)
-    find_package(Python 3.8 COMPONENTS Interpreter Development.Module REQUIRED)
+    find_package(Python 3.10 COMPONENTS Interpreter Development.Module REQUIRED)
 
     # default installation directories: Python
     impactx_set_default_install_dirs_python()
 
-    # pybind11
-    #   builds pybind11 from git (default), form local source or
+    # nanobind
+    #   builds nanobind from git (default), from local source or
     #   finds an existing install
-    include(${ImpactX_SOURCE_DIR}/cmake/dependencies/pybind11.cmake)
+    include(${ImpactX_SOURCE_DIR}/cmake/dependencies/nanobind.cmake)
 
     # pyAMReX
     include(${ImpactX_SOURCE_DIR}/cmake/dependencies/pyAMReX.cmake)
@@ -215,7 +215,11 @@ endif()
 
 # build Python module (this is always a shared library)
 if(ImpactX_PYTHON)
-    add_library(pyImpactX MODULE src/python/pyImpactX.cpp)
+    #   NOMINSIZE: keep the optimization level of the build type
+    nanobind_add_module(pyImpactX
+        NB_STATIC NB_SUPPRESS_WARNINGS NOMINSIZE
+        src/python/pyImpactX.cpp
+    )
     add_library(ImpactX::pyImpactX ALIAS pyImpactX)
     target_link_libraries(pyImpactX PRIVATE lib)
     set(_BUILDINFO_SRC pyImpactX)
@@ -223,11 +227,11 @@ if(ImpactX_PYTHON)
 
     # set Python module properties
     set_target_properties(pyImpactX PROPERTIES
-        # hide symbols for combining multiple pybind11 modules downstream & for
+        # hide symbols for combining multiple nanobind modules downstream & for
         # reduced binary size
         CXX_VISIBILITY_PRESET "hidden"
         CUDA_VISIBILITY_PRESET "hidden"
-        # name of the pybind-generated python module, which is wrapped in another
+        # historical name of the python module, which is wrapped in another
         # fluffy front-end modules, so we can extend it with pure Python
         ARCHIVE_OUTPUT_NAME impactx_pybind
         LIBRARY_OUTPUT_NAME impactx_pybind
@@ -279,11 +283,6 @@ if(ImpactX_PYTHON)
     if(EMSCRIPTEN)
         set_target_properties(pyImpactX PROPERTIES
             PREFIX "")
-    else()
-        pybind11_extension(pyImpactX)
-    endif()
-    if(NOT MSVC AND NOT ${CMAKE_BUILD_TYPE} MATCHES Debug|RelWithDebInfo)
-        pybind11_strip(pyImpactX)
     endif()
 endif()
 
@@ -311,6 +310,12 @@ set_target_properties(${_ALL_TARGETS} PROPERTIES
     CXX_STANDARD_REQUIRED ON
 )
 
+# CI passes strict warning flags through CXXFLAGS, which also reach the nanobind
+# runtime library. Do not fail on warnings in this third-party code.
+if(TARGET nanobind-static AND NOT MSVC)
+    target_compile_options(nanobind-static PRIVATE -Wno-error)
+endif()
+
 # Interprocedural optimization
 if(ImpactX_IPO)
     impactx_enable_IPO("${_ALL_TARGETS}")
@@ -319,14 +324,11 @@ endif()
 # link dependencies
 target_link_libraries(lib PUBLIC ImpactX::thirdparty::ablastr_3d)
 if(ImpactX_PYTHON)
-    target_link_libraries(pyImpactX PRIVATE pybind11::module pybind11::windows_extras)
     if(ImpactX_PYTHON_IPO)
         if(DEFINED CMAKE_INTERPROCEDURAL_OPTIMIZATION)
             impactx_enable_IPO(pyImpactX)
         else()
-            # conditionally defined target in pybind11
-            # https://github.com/pybind/pybind11/blob/v3.1.0/tools/pybind11Common.cmake#L446-L452
-            target_link_libraries(pyImpactX PRIVATE pybind11::lto)
+            impactx_enable_IPO_default(pyImpactX)
         endif()
     endif()
 endif()

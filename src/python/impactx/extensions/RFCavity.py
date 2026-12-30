@@ -14,7 +14,7 @@ def register_RFCavity_extension(cls):
     Parameters
     ----------
     cls : type
-        The pybind11 ``RFCavity`` class to extend.
+        The bound C++ ``RFCavity`` class to extend.
     """
     _original_init = cls.__init__
 

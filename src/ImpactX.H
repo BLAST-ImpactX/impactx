@@ -55,8 +55,8 @@ namespace impactx
          * AMReX is only shut down if ImpactX initialized it and no other simulation in this
          * process uses it.
          *
-         * Calls @see m_release_lattice_owners after emptying the lattice and before
-         * shutting AMReX down, including when called from the destructor.
+         * The elements are released before shutting AMReX down, including when called from the
+         * destructor: they can own Python objects that hold AMReX-backed data.
          */
         void finalize ();
 
@@ -164,13 +164,6 @@ namespace impactx
          * A share keeps the lattice where it is for as long as anyone refers to it.
          */
         std::shared_ptr<Lattice> m_lattice = std::make_shared<Lattice>();
-
-        /** Release external lattice owners after emptying the lattice, before AMReX teardown.
-         *
-         * The Python bindings install a callback holding only a weak reference to the
-         * lattice view, so it does not prevent garbage collection of the simulation.
-         */
-        std::function<void()> m_release_lattice_owners;
 
         /** Was init_grids already called?
          *

@@ -18,74 +18,73 @@
 #include <string>
 #include <vector>
 
-namespace py = pybind11;
 using namespace impactx;
 
 
-void init_impactxparticlecontainer(py::module& m)
+void init_impactxparticlecontainer(nb::module_& m)
 {
-    py::enum_<CoordSystem>(m, "CoordSystem")
+    nb::enum_<CoordSystem>(m, "CoordSystem")
         .value("s", CoordSystem::s)
         .value("t", CoordSystem::t)
         .export_values();
 
-    py::class_<
+    nb::class_<
         ParIterSoA,
         amrex::ParIterSoA<RealSoA::nattribs, IntSoA::nattribs, amrex::PolymorphicArenaAllocator>
     > py_pariter_soa(m, "ImpactXParIter");
     py_pariter_soa
-        .def(py::init<ParIterSoA::ContainerType&, int>(),
-             py::arg("particle_container"), py::arg("level"))
-        .def(py::init<ParIterSoA::ContainerType&, int, amrex::MFItInfo&>(),
-             py::arg("particle_container"), py::arg("level"), py::arg("info"))
+        .def(nb::init<ParIterSoA::ContainerType&, int>(),
+             nb::arg("particle_container"), nb::arg("level"))
+        .def(nb::init<ParIterSoA::ContainerType&, int, amrex::MFItInfo&>(),
+             nb::arg("particle_container"), nb::arg("level"), nb::arg("info"))
     ;
 
-    py::class_<
+    nb::class_<
         ParConstIterSoA,
         amrex::ParConstIterSoA<RealSoA::nattribs, IntSoA::nattribs, amrex::PolymorphicArenaAllocator>
     > py_parconstiter_soa(m, "ImpactXParConstIter");
     py_parconstiter_soa
-        .def(py::init<ParConstIterSoA::ContainerType&, int>(),
-             py::arg("particle_container"), py::arg("level"))
-        .def(py::init<ParConstIterSoA::ContainerType&, int, amrex::MFItInfo&>(),
-             py::arg("particle_container"), py::arg("level"), py::arg("info"))
+        .def(nb::init<ParConstIterSoA::ContainerType&, int>(),
+             nb::arg("particle_container"), nb::arg("level"))
+        .def(nb::init<ParConstIterSoA::ContainerType&, int, amrex::MFItInfo&>(),
+             nb::arg("particle_container"), nb::arg("level"), nb::arg("info"))
     ;
 
-    py::class_<
+    nb::class_<
         ImpactXParticleContainer,
         amrex::ParticleContainerPureSoA<RealSoA::nattribs, IntSoA::nattribs, amrex::PolymorphicArenaAllocator>
     >(m, "ImpactXParticleContainer")
-        //.def(py::init<>())
+        //.def(nb::init<>())
 
-        .def_property_readonly("coord_system",
+        .def_prop_ro("coord_system",
             &ImpactXParticleContainer::GetCoordSystem,
             "Get the current coordinate system of particles in this container"
         )
 
         // simpler particle iterator loops: return types of this particle box
         // note: overwritten to return ImpactX instead of (py)AMReX iterators
-        .def_property_readonly_static(
+        .def_prop_ro_static(
             "Iterator",
-            [](py::object /* pc */){ return py::type::of<impactx::ParIterSoA>(); },
+            [](nb::handle /* pc */){ return nb::type<impactx::ParIterSoA>(); },
             "ImpactX iterator for particle boxes"
         )
-        .def_property_readonly_static(
+        .def_prop_ro_static(
             "ConstIterator",
-            [](py::object /* pc */){ return py::type::of<impactx::ParConstIterSoA>(); },
+            [](nb::handle /* pc */){ return nb::type<impactx::ParConstIterSoA>(); },
             "ImpactX constant iterator for particle boxes (read-only)"
         )
 
         .def("clear", &ImpactXParticleContainer::clear,
-             py::arg("keep_mass")=false, py::arg("keep_charge")=false,
+             nb::arg("keep_mass")=false, nb::arg("keep_charge")=false,
              "Empty the container and reset the reference particle"
         )
         // internal: there is a high-level Python wrapper that accepts more types
         .def("_add_n_particles",
              &ImpactXParticleContainer::AddNParticles,
-             py::arg("x"), py::arg("y"), py::arg("t"),
-             py::arg("px"), py::arg("py"), py::arg("pt"),
-             py::arg("qm"), py::arg("bunch_charge")=py::none(), py::arg("w")=py::none(),
-             py::arg("sx")=py::none(), py::arg("sy")=py::none(), py::arg("sz")=py::none(),
+             nb::arg("x"), nb::arg("y"), nb::arg("t"),
+             nb::arg("px"), nb::arg("py"), nb::arg("pt"),
+             nb::arg("qm"), nb::arg("bunch_charge")=nb::none(), nb::arg("w")=nb::none(),
+             nb::arg("sx")=nb::none(), nb::arg("sy")=nb::none(), nb::arg("sz")=nb::none(),
              "Add new particles to the container for fixed s.\n\n"
              "Either the total charge (bunch_charge) or the weight of each\n"
              "particle (w) must be provided.\n"
@@ -113,7 +112,7 @@ void init_impactxparticlecontainer(py::module& m)
         // RefPart by reference.
         // A writable property (with assignment) would be ambiguous:
         // alias (Pythonic) or copy-in (safe) for the simulation-owned RefPart.
-        .def_property_readonly("ref",
+        .def_prop_ro("ref",
             [](ImpactXParticleContainer & pc) -> RefPart & {
                 return pc.GetRefParticle();
             },
@@ -121,25 +120,25 @@ void init_impactxparticlecontainer(py::module& m)
         )
         .def("ref_particle",
             [](ImpactXParticleContainer & pc) -> RefPart & {
-                py::warnings::warn(
+                impactx::python::warn(
                     "ref_particle() is deprecated. Use beam.ref instead.",
                     PyExc_DeprecationWarning,
                     2
                 );
                 return pc.GetRefParticle();
             },
-            py::return_value_policy::reference_internal,
+            nb::rv_policy::reference_internal,
             "Access the reference particle.\n\n"
             "Deprecated: use ``beam.ref``."
         )
         .def("set_ref_particle",
              &ImpactXParticleContainer::SetRefParticle,
-             py::arg("refpart"),
+             nb::arg("refpart"),
              "Set reference particle attributes."
         )
         .def("set_bucket_length",
              &ImpactXParticleContainer::SetBucketLength,
-             py::arg("bucket_length"),
+             nb::arg("bucket_length"),
              "Set bucket length for particle boundary condition."
         )
         .def("min_and_max_positions",
@@ -154,7 +153,7 @@ void init_impactxparticlecontainer(py::module& m)
         )
         .def("reduced_beam_characteristics",
              [](ImpactXParticleContainer & pc) {
-                 py::warnings::warn(
+                 impactx::python::warn(
                     "WARNING: reduced_beam_characteristics() is deprecated. "
                     "Use beam_moments() instead.",
                     PyExc_DeprecationWarning,
@@ -189,7 +188,7 @@ void init_impactxparticlecontainer(py::module& m)
              },
              "Reset the history of the beam moments."
         )
-        .def_property("store_beam_moments",
+        .def_prop_rw("store_beam_moments",
             [](ImpactXParticleContainer & pc){ return pc.store_beam_moments; },
             [](ImpactXParticleContainer & pc, bool record){ pc.store_beam_moments = record; },
             "In situ calculate and store the beam moments for every simulation step."
@@ -199,7 +198,7 @@ void init_impactxparticlecontainer(py::module& m)
         /*
         .def("deposit_charge",
              &ImpactXParticleContainer::DepositCharge,
-             py::arg("rho"), py::arg("ref_ratio"),
+             nb::arg("rho"), nb::arg("ref_ratio"),
              "Charge deposition"
         )
         */

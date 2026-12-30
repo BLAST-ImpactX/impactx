@@ -17,9 +17,12 @@ RFCavity, etc.) can be:
 3. Reused across multiple simulations (with AMReX finalize/init cycles)
 """
 
+import gc
+import weakref
+
 import pytest
 
-from impactx import ImpactX, distribution, elements
+from impactx import ImpactX, RefPart, distribution, elements, push
 
 
 def run_minimal_simulation(sim, lattice_elements):
@@ -233,3 +236,76 @@ print("survived")
 
     assert finished.returncode == 0, finished.stdout + finished.stderr[-2000:]
     assert "survived" in finished.stdout
+
+
+@pytest.mark.parametrize("hook", ["push", "beam_particles", "ref_particle"])
+def test_programmable_with_a_hook_that_refers_to_it_is_collected(hook):
+    """A hook often refers back to its element, which must not leak the element."""
+
+    def create():
+        element = elements.Programmable(name="cycle")
+        setattr(element, hook, lambda *args: element.name)
+        return weakref.ref(element)
+
+    element = create()
+    gc.collect()
+    assert element() is None
+
+
+def test_programmable_keeps_its_hooks_while_it_is_in_a_lattice():
+    """The garbage collector must not break up an element that the lattice still holds."""
+    lattice = elements.KnownElementsList()
+
+    def fill():
+        element = elements.Programmable(name="cycle")
+        element.push = lambda *args: element.name
+        lattice.append(element)
+
+    fill()
+    gc.collect()
+    assert lattice[0].push() == "cycle"
+
+
+def test_python_mixin_classes():
+    """Users can combine an element with their own Python classes."""
+
+    class Tagged:
+        tag = "none"
+
+        def describe(self):
+            return f"{self.name}: {self.tag}"
+
+    class TaggedQuad(Tagged, elements.Quad):
+        def __init__(self, tag, **kwargs):
+            super().__init__(**kwargs)
+            self.tag = tag
+
+    lattice = elements.KnownElementsList([TaggedQuad("focus", name="q1", ds=0.1, k=2.0)])
+    gc.collect()
+    assert type(lattice[0]) is TaggedQuad
+    assert lattice[0].describe() == "q1: focus"
+    assert isinstance(lattice[0], elements.mixin.Thick)
+
+
+def test_programmable_hook_modifies_the_reference_particle():
+    """Hooks receive the reference particle of the beam and not a copy of it."""
+    element = elements.Programmable()
+
+    def advance(refpart):
+        refpart.s += 0.5
+
+    element.ref_particle = advance
+    ref = RefPart()
+    push(ref, element)
+    push(ref, element)
+    assert ref.s == 1.0
+
+
+@pytest.mark.parametrize("hook", ["push", "beam_particles", "ref_particle"])
+def test_programmable_hook_can_be_removed(hook):
+    element = elements.Programmable()
+    assert getattr(element, hook) is None
+    setattr(element, hook, print)
+    assert getattr(element, hook) is print
+    setattr(element, hook, None)
+    assert getattr(element, hook) is None

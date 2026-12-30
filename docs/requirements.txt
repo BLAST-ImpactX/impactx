@@ -6,7 +6,6 @@
 
 breathe
 docutils>=0.17.1
-pybind11-stubgen>=3.0.0  # type hints in pyi files
 pybtex
 pygments
 recommonmark

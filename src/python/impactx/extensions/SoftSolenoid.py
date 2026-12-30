@@ -14,7 +14,7 @@ def register_SoftSolenoid_extension(cls):
     Parameters
     ----------
     cls : type
-        The pybind11 ``SoftSolenoid`` class to extend.
+        The bound C++ ``SoftSolenoid`` class to extend.
     """
     _original_init = cls.__init__
 

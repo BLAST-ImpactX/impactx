@@ -1067,7 +1067,7 @@ def from_dicts(self, dicts: list[dict]):
 #
 # No value-based __hash__ is defined: containers are mutable, and elements
 # inside are mutable. The default identity-based hash inherited from ``object``
-# is preserved (KnownElementsList from pybind11; FilteredElementsList from
+# is preserved (KnownElementsList from C++; FilteredElementsList from
 # Python) so the existing weak-reference tracking of selections keeps working.
 # ---------------------------------------------------------------------------
 
@@ -1130,7 +1130,7 @@ def _lattice_isclose(self, other, *, rtol=1e-12, atol=0.0, ignore_attributes=Non
     return True
 
 
-# Apply to FilteredElementsList immediately. The pybind11 KnownElementsList is
+# Apply to FilteredElementsList immediately. The C++ KnownElementsList is
 # patched inside register_KnownElementsList_extension() below, since that is
 # the sole entry point that receives the bound class.
 #

@@ -6,6 +6,7 @@ target_sources(pyImpactX
   PRIVATE
     Config.cpp
     distribution.cpp
+    ElementMixins.cpp
     elements.cpp
     flatten_rho.cpp
     ImpactX.cpp

@@ -25,7 +25,7 @@ _REAL = "float" if Config.precision == "SINGLE" else "double"
 
 def get_constructor_params(element_class):
     """
-    Extract constructor parameter names from pybind11 docstring.
+    Extract constructor parameter names from the docstring of a bound class.
 
     Returns a set of parameter names, or None if parsing fails.
     """
@@ -33,19 +33,11 @@ def get_constructor_params(element_class):
     if not doc:
         return None
 
-    # Find the signature line: __init__(self: ..., param1: type, ...) -> None
-    match = re.search(r"__init__\(self:[^,]+,\s*(.+?)\)\s*->", doc)
+    # Find the signature line: __init__(self, param1: type, ...) -> None
+    match = re.search(r"__init__\(self(?:,\s*(.+?))?\)\s*->", doc)
     if not match:
-        match = re.search(r"__init__\(self:[^,]+,\s*(.+?)\)\s*$", doc, re.MULTILINE)
-    if not match:
-        match = re.search(r"__init__\(self:[^)]+\)", doc)
-        if match:
-            return set()
         return None
-
-    params_str = match.group(1) if match.lastindex else ""
-    if not params_str.strip():
-        return set()
+    params_str = match.group(1) or ""
 
     # Parse individual parameters, handling nested types like dict[str, int]
     params = []
@@ -874,7 +866,7 @@ def test_copy_covers_all_element_types(all_elements):
 
 
 def _require_constructor_signatures():
-    """Skip the calling test if pybind11 docstrings carry no constructor signatures."""
+    """Skip the calling test if the docstrings carry no constructor signatures."""
     if get_constructor_params(elements.Drift) is None:
         pytest.skip("constructor signatures are not in the docstrings of this build")
 

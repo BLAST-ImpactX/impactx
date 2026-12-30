@@ -2,8 +2,13 @@
 // Adapted from synergia/lattice/lattice_pywrap.cc and
 // synergia/foundation/foundation_pywrap.cc
 
-#include <pybind11/pybind11.h>
-#include <pybind11/stl.h>
+#include <nanobind/nanobind.h>
+#include <nanobind/stl/array.h>
+#include <nanobind/stl/list.h>
+#include <nanobind/stl/map.h>
+#include <nanobind/stl/string.h>
+#include <nanobind/stl/string_view.h>
+#include <nanobind/stl/vector.h>
 
 #include "synergia/foundation/four_momentum.h"
 #include "synergia/foundation/physical_constants.h"
@@ -13,45 +18,28 @@
 #include "synergia/lattice/lattice_element_slice.h"
 #include "synergia/lattice/madx_reader.h"
 
-namespace py = pybind11;
-using namespace py::literals;
+namespace nb = nanobind;
+using namespace nb::literals;
 
-// Custom type caster: convert std::list<Lattice_element> to Python tuple
-// (from synergia/utils/container_conversions.h)
-namespace pybind11 { namespace detail {
-    template <typename Type, typename Value>
-    struct py_tuple_caster {
-        using value_conv = make_caster<Value>;
-
-        bool load(handle src, bool convert) { return false; }
-
-        template <typename T>
-        static handle cast(T&& src, return_value_policy policy, handle parent)
+namespace
+{
+    // The elements of a lattice as a Python tuple of references, which keep the lattice alive
+    // (from synergia/utils/container_conversions.h)
+    template <typename Elements>
+    nb::typed<nb::tuple, Lattice_element, nb::ellipsis>
+    elements_tuple (Elements & elements, nb::handle lattice)
+    {
+        nb::list refs;
+        for (auto & element : elements)
         {
-            if (!std::is_lvalue_reference<T>::value)
-                policy = return_value_policy_override<Value>::policy(policy);
-
-            tuple t(src.size());
-            size_t index = 0;
-            for (auto&& value : src) {
-                auto value_ = reinterpret_steal<object>(
-                    value_conv::cast(forward_like<T>(value), policy, parent));
-                if (!value_) return handle();
-                PyTuple_SET_ITEM(t.ptr(), (ssize_t)index++, value_.release().ptr());
-            }
-            return t.release();
+            refs.append(nb::cast(element, nb::rv_policy::reference_internal, lattice));
         }
-
-        PYBIND11_TYPE_CASTER(Type, _("Tuple[") + value_conv::name + _("]"));
-    };
-}} // namespace pybind11::detail
-
-template <>
-struct pybind11::detail::type_caster<std::list<Lattice_element>>
-    : pybind11::detail::py_tuple_caster<std::list<Lattice_element>, Lattice_element> {};
+        return nb::borrow<nb::typed<nb::tuple, Lattice_element, nb::ellipsis>>(nb::tuple(refs));
+    }
+}
 
 
-PYBIND11_MODULE(synmadx_pybind, m)
+NB_MODULE(synmadx_pybind, m)
 {
     m.doc() = "synmadx: standalone MAD-X lattice parser (from Synergia)";
 
@@ -80,12 +68,12 @@ PYBIND11_MODULE(synmadx_pybind, m)
     pc.attr("kg_to_GeV") = pconstants::kg_to_GeV;
 
     // ---- enums ----
-    py::enum_<element_format>(m, "element_format", py::arithmetic())
+    nb::enum_<element_format>(m, "element_format", nb::is_arithmetic())
         .value("mad8", element_format::mad8)
         .value("madx", element_format::madx)
         ;
 
-    py::enum_<element_type>(m, "element_type", py::arithmetic())
+    nb::enum_<element_type>(m, "element_type", nb::is_arithmetic())
         .value("generic",     element_type::generic)
         .value("drift",       element_type::drift)
         .value("rbend",       element_type::rbend)
@@ -112,7 +100,7 @@ PYBIND11_MODULE(synmadx_pybind, m)
         .value("matrix",      element_type::matrix)
         ;
 
-    py::enum_<marker_type>(m, "marker_type", py::arithmetic())
+    nb::enum_<marker_type>(m, "marker_type", nb::is_arithmetic())
         .value("h_tunes_corrector", marker_type::h_tunes_corrector)
         .value("v_tunes_corrector", marker_type::v_tunes_corrector)
         .value("h_chrom_corrector", marker_type::h_chrom_corrector)
@@ -120,28 +108,28 @@ PYBIND11_MODULE(synmadx_pybind, m)
         ;
 
     // ---- latt_func_t ----
-    py::class_<latt_func_t::lf_val_t>(m, "lf_val_t")
-        .def_readwrite("hor", &latt_func_t::lf_val_t::hor)
-        .def_readwrite("ver", &latt_func_t::lf_val_t::ver)
+    nb::class_<latt_func_t::lf_val_t>(m, "lf_val_t")
+        .def_rw("hor", &latt_func_t::lf_val_t::hor)
+        .def_rw("ver", &latt_func_t::lf_val_t::ver)
         ;
 
-    py::class_<latt_func_t>(m, "latt_func_t")
-        .def_readwrite("arcLength",  &latt_func_t::arcLength)
-        .def_readwrite("dispersion", &latt_func_t::dispersion)
-        .def_readwrite("dPrime",     &latt_func_t::dPrime)
-        .def_readwrite("beta",       &latt_func_t::beta)
-        .def_readwrite("alpha",      &latt_func_t::alpha)
-        .def_readwrite("psi",        &latt_func_t::psi)
+    nb::class_<latt_func_t>(m, "latt_func_t")
+        .def_rw("arcLength",  &latt_func_t::arcLength)
+        .def_rw("dispersion", &latt_func_t::dispersion)
+        .def_rw("dPrime",     &latt_func_t::dPrime)
+        .def_rw("beta",       &latt_func_t::beta)
+        .def_rw("alpha",      &latt_func_t::alpha)
+        .def_rw("psi",        &latt_func_t::psi)
         ;
 
     // ---- Four_momentum ----
-    py::class_<Four_momentum>(m, "Four_momentum")
-        .def(py::init<double>(),
+    nb::class_<Four_momentum>(m, "Four_momentum")
+        .def(nb::init<double>(),
              "Construct a Four_momentum in the rest frame."
              "\n\tparam: mass in GeV/c^2",
              "mass"_a)
 
-        .def(py::init<double, double>(),
+        .def(nb::init<double, double>(),
              "Construct a Four_momentum with the given total energy."
              "\n\tparam: mass in GeV/c^2"
              "\n\tparam: total_energy in GeV",
@@ -203,19 +191,19 @@ PYBIND11_MODULE(synmadx_pybind, m)
         ;
 
     // ---- Reference_particle ----
-    py::class_<Reference_particle>(m, "Reference_particle")
-        .def(py::init<int, double, double>(),
+    nb::class_<Reference_particle>(m, "Reference_particle")
+        .def(nb::init<int, double, double>(),
              "Construct a Reference_particle with a given mass and total energy."
              "\n\tparam: charge in units of e"
              "\n\tparam: mass in GeV/c^2"
              "\n\tparam: total_energy in GeV in the lab frame",
              "charge"_a, "mass"_a, "total_energy"_a)
 
-        .def(py::init<int, Four_momentum const&>(),
+        .def(nb::init<int, Four_momentum const&>(),
              "Construct a Reference_particle with a given four momentum",
              "charge"_a, "four_momentum"_a)
 
-        .def(py::init<int, Four_momentum const&, std::array<double, 6> const&>(),
+        .def(nb::init<int, Four_momentum const&, std::array<double, 6> const&>(),
              "Construct a Reference_particle with a given four momentum and state",
              "charge"_a, "four_momentum"_a, "state"_a)
 
@@ -333,11 +321,11 @@ PYBIND11_MODULE(synmadx_pybind, m)
         ;
 
     // ---- Lattice_element ----
-    py::class_<Lattice_element>(m, "Lattice_element")
-        .def(py::init<>(),
+    nb::class_<Lattice_element>(m, "Lattice_element")
+        .def(nb::init<>(),
              "Construct a generic lattice element")
 
-        .def(py::init<std::string const&, std::string const&, element_format>(),
+        .def(nb::init<std::string const&, std::string const&, element_format>(),
              "Construct a lattice element with type, name, and format",
              "type"_a, "name"_a, "format"_a = element_format::madx)
 
@@ -507,7 +495,7 @@ PYBIND11_MODULE(synmadx_pybind, m)
         .def_static("get_all_type_names",
              &Lattice_element::get_all_type_names)
 
-        .def_readwrite("lf",
+        .def_rw("lf",
              &Lattice_element::lf)
 
         .def("print_",
@@ -524,12 +512,12 @@ PYBIND11_MODULE(synmadx_pybind, m)
         ;
 
     // ---- Lattice_element_slice ----
-    py::class_<Lattice_element_slice>(m, "Lattice_element_slice")
-        .def(py::init<Lattice_element const&>(),
+    nb::class_<Lattice_element_slice>(m, "Lattice_element_slice")
+        .def(nb::init<Lattice_element const&>(),
              "Construct a lattice element slice from an entire element",
              "element"_a)
 
-        .def(py::init<Lattice_element const&, double, double>(),
+        .def(nb::init<Lattice_element const&, double, double>(),
              "Construct a lattice element slice with left and right from an element",
              "element"_a, "left"_a, "right"_a)
 
@@ -571,7 +559,7 @@ PYBIND11_MODULE(synmadx_pybind, m)
     using lattice_tree_set_element_attribute_2 =
         void (Lattice_tree::*)(std::string const&, std::string const&, std::string const&);
 
-    py::class_<Lattice_tree>(m, "Lattice_tree")
+    nb::class_<Lattice_tree>(m, "Lattice_tree")
         .def("set_variable",
              (void (Lattice_tree::*)(std::string const&, double))
                  &Lattice_tree::set_variable,
@@ -597,26 +585,26 @@ PYBIND11_MODULE(synmadx_pybind, m)
         ;
 
     // ---- Lattice ----
-    py::class_<Lattice>(m, "Lattice")
-        .def(py::init<>(),
+    nb::class_<Lattice>(m, "Lattice")
+        .def(nb::init<>(),
              "Construct an unnamed empty lattice")
 
-        .def(py::init<std::string const&>(),
+        .def(nb::init<std::string const&>(),
              "Construct an empty lattice",
              "name"_a)
 
-        .def(py::init<Lattice const&>(),
+        .def(nb::init<Lattice const&>(),
              "Construct a copy of a lattice")
 
-        .def(py::init<std::string const&, Reference_particle const&>(),
+        .def(nb::init<std::string const&, Reference_particle const&>(),
              "Construct an empty lattice with given reference particle",
              "name"_a, "refpart"_a)
 
-        .def(py::init<std::string const&, Lattice_tree const&>(),
+        .def(nb::init<std::string const&, Lattice_tree const&>(),
              "Construct a dynamic lattice with given tree",
              "name"_a, "tree"_a)
 
-        .def(py::init<Lsexpr const&>(),
+        .def(nb::init<Lsexpr const&>(),
              "Construct from the Lsexpr representation",
              "lsexpr"_a)
 
@@ -631,7 +619,7 @@ PYBIND11_MODULE(synmadx_pybind, m)
 
         .def("get_reference_particle",
              (Reference_particle& (Lattice::*)()) &Lattice::get_reference_particle,
-             py::return_value_policy::reference_internal,
+             nb::rv_policy::reference_internal,
              "Get the lattice reference particle")
 
         .def("set_reference_particle",
@@ -647,15 +635,15 @@ PYBIND11_MODULE(synmadx_pybind, m)
              "energy"_a)
 
         .def("get_elements",
-             (std::list<Lattice_element>& (Lattice::*)())
-                 &Lattice::get_elements,
-             py::return_value_policy::reference_internal,
+             [](nb::handle_t<Lattice> self) {
+                 return elements_tuple(nb::cast<Lattice&>(self).get_elements(), self);
+             },
              "Get the list of all lattice elements")
 
         .def("get_lattice_tree",
              (Lattice_tree& (Lattice::*)())
                  &Lattice::get_lattice_tree,
-             py::return_value_policy::reference_internal,
+             nb::rv_policy::reference_internal,
              "Get the Lattice_tree object for variable manipulation")
 
         .def("set_lattice_tree",
@@ -688,8 +676,9 @@ PYBIND11_MODULE(synmadx_pybind, m)
              "Get the total angle in radians subtended by all elements in the lattice")
 
         .def("get_elements_const",
-             (std::list<Lattice_element> const& (Lattice::*)() const) &Lattice::get_elements,
-             py::return_value_policy::reference_internal,
+             [](nb::handle_t<Lattice> self) {
+                 return elements_tuple(nb::cast<Lattice const&>(self).get_elements(), self);
+             },
              "Get the list of all lattice elements (const)")
 
         .def("set_all_double_attribute",
@@ -721,8 +710,8 @@ PYBIND11_MODULE(synmadx_pybind, m)
     using madx_reader_get_lattice_2 =
         Lattice (MadX_reader::*)(std::string const&, std::string const&);
 
-    py::class_<MadX_reader>(m, "MadX_reader")
-        .def(py::init<>(), "Construct a MadX_reader")
+    nb::class_<MadX_reader>(m, "MadX_reader")
+        .def(nb::init<>(), "Construct a MadX_reader")
 
         .def("get_lattice",
              (madx_reader_get_lattice_1) &MadX_reader::get_lattice,

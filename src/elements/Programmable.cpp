@@ -44,7 +44,7 @@ namespace impactx::elements
             // TODO: only if verbose mode is set
             amrex::AllPrint() << "Programmable element - all particles: NO HOOK\n";
         else
-            m_beam_particles(&pti, ref_part);
+            m_beam_particles(&pti, &ref_part);
     }
 
     void
@@ -54,7 +54,7 @@ namespace impactx::elements
             // TODO: only if verbose mode is set
             amrex::AllPrint() << "Programmable element - ref particles: NO HOOK\n";
         else
-            m_ref_particle(ref_part);
+            m_ref_particle(&ref_part);
     }
 
     void

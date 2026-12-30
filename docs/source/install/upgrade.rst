@@ -7,6 +7,44 @@ This guide covers the changes that need attention when moving an existing script
 build to a newer ImpactX version: changed behavior, replaced APIs, and raised
 requirements. Newest release first.
 
+27.01
+-----
+
+Python bindings use nanobind
+""""""""""""""""""""""""""""
+
+The Python bindings of ImpactX and pyAMReX are now written with `nanobind <https://nanobind.readthedocs.io>`__ instead of pybind11.
+nanobind converts arguments more strictly:
+
+- Options that are on or off accept only ``True`` and ``False``, and raise a ``TypeError`` for numbers, ``None`` and ``numpy.bool_``.
+- Integer parameters no longer accept ``numpy.float32`` and ``numpy.bool_``.
+- :py:class:`impactx.CoordSystem` is a regular Python ``enum.Enum`` and does not convert to an integer.
+- To remove a hook from ``sim.hook``, use ``del`` instead of assigning ``None``.
+
+**What to check in your scripts:** look for options set to ``0`` or ``1``, and for options set from a NumPy comparison:
+
+.. code-block:: python
+
+   # before
+   sim.space_charge = 0
+   sim.diagnostics = 1
+   monitor = elements.BeamMonitor("monitor", particles=(turns == last)[i])
+   int(CoordSystem.s)
+   sim.hook["before_step"] = None
+
+   # now
+   sim.space_charge = False
+   sim.diagnostics = True
+   monitor = elements.BeamMonitor("monitor", particles=bool((turns == last)[i]))
+   CoordSystem.s.value
+   del sim.hook["before_step"]
+
+**What to check in your builds:**
+
+- The CMake options ``ImpactX_pybind11_*`` are now called ``ImpactX_nanobind_*``.
+- ImpactX needs a version of pyAMReX that also uses nanobind.
+- Your own C++ extension modules that exchange ImpactX or AMReX types with Python need to use nanobind, too.
+
 26.12
 -----
 

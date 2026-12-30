@@ -517,10 +517,10 @@ CMake Option                  Default & Values                               Des
 ``ImpactX_pyamrex_branch``    *we set and maintain a compatible commit*      Repository branch for ``ImpactX_pyamrex_repo``
 ``ImpactX_pyamrex_internal``  **ON**/OFF                                     Needs a pre-installed pyAMReX module if set to ``OFF``
 ``ImpactX_PYTHON_IPO``        **ON**/OFF                                     Build Python w/ interprocedural/link optimization (IPO/LTO)
-``ImpactX_pybind11_src``      *None*                                         Path to pybind11 source directory (preferred if set)
-``ImpactX_pybind11_repo``     ``https://github.com/pybind/pybind11.git``     Repository URI to pull and build pybind11 from
-``ImpactX_pybind11_branch``   *we set and maintain a compatible commit*      Repository branch for ``ImpactX_pybind11_repo``
-``ImpactX_pybind11_internal`` **ON**/OFF                                     Needs a pre-installed pybind11 library if set to ``OFF``
+``ImpactX_nanobind_src``      *None*                                         Path to nanobind source directory (preferred if set)
+``ImpactX_nanobind_repo``     ``https://github.com/wjakob/nanobind.git``     Repository URI to pull and build nanobind from
+``ImpactX_nanobind_branch``   *we set and maintain a compatible commit*      Repository branch for ``ImpactX_nanobind_repo``
+``ImpactX_nanobind_internal`` **ON**/OFF                                     Needs a pre-installed nanobind library if set to ``OFF``
 ``ImpactX_TEST_CLEANUP``      ON/**OFF**                                     Clean up automated test directories
 ============================= ============================================== ===========================================================
 
@@ -574,7 +574,7 @@ Environment Variable          Default & Values                             Descr
 Note that we currently change the ``IMPACTX_MPI`` default intentionally to ``OFF``, to simplify a first install from source.
 
 Additional CMake options can be passed through ``pip`` using variables of the form ``IMPACTX_CMAKE_<NAME>=<VALUE>``, which will be forwarded as ``-D<NAME>=<VALUE>`` to CMake.
-Use this to control, e.g., ABLASTR or pybind11 source/repo/branch selection when building via ``pip``.
+Use this to control, e.g., ABLASTR or nanobind source/repo/branch selection when building via ``pip``.
 Note that Windows upper-cases environment variable names while CMake variables are case-sensitive, so mixed-case CMake options (e.g. ``ImpactX_openpmd_internal``) cannot be passed this way on Windows -- use the dedicated all-caps variables above.
 
 Some hints and workflows follow.

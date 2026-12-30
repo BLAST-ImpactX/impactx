@@ -1,6 +1,6 @@
 # Preamble ####################################################################
 #
-cmake_minimum_required(VERSION 3.25.0)
+cmake_minimum_required(VERSION 3.26.0)
 project(ImpactX VERSION 26.11)
 
 include(${ImpactX_SOURCE_DIR}/cmake/ImpactXFunctions.cmake)
@@ -149,7 +149,7 @@ endif()
 
 # Python
 if(ImpactX_PYTHON)
-    find_package(Python 3.10 COMPONENTS Interpreter Development.Module REQUIRED)
+    find_package(Python 3.12 COMPONENTS Interpreter Development.Module REQUIRED)
 
     # default installation directories: Python
     impactx_set_default_install_dirs_python()

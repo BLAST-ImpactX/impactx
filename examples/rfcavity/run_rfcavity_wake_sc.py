@@ -72,7 +72,7 @@ ncoef = 25
 # access RF cavity short-range structure wake data from an external file (option 1)
 # wake_data_in = np.loadtxt("wake_data.in")
 # z_wake = wake_data_in[:, 0]
-# wake_z_data = wake_data_in[:, 3]
+# wake_z = wake_data_in[:, 3]
 
 # specify the RF cavity short-range structure wake data using an expression (option 2)
 zmin = (
@@ -85,7 +85,7 @@ nz = 5000  # number of longitudinal separation sampling points to be used
 K0 = 4.30355e13  # first fitted parameter
 s0 = 0.00175  # second fitted parameter (in meters)
 z_wake = np.linspace(zmin, zmax, nz)
-wake_z_data = (
+wake_z = (
     K0 * np.exp(-np.sqrt(z_wake / s0))
 )  # This analytical functional form is fitted to the tabulated single-particle wake for a TESLA, 9-cell 1.3 GHz cavity as it appears in (https://github.com/impact-lbl/IMPACT-Z/tree/master/examples/Example3).
 
@@ -99,8 +99,8 @@ rf = elements.RFCavity(
     escale=62.0,
     z=z,
     field_on_axis=ez_onaxis,
-    z_data=z_wake,
-    wake_z_data=wake_z_data,
+    wake_separation=z_wake,
+    wake_z=wake_z,
     ncoef=ncoef,
     freq=1.3e9,
     phase=85.5,

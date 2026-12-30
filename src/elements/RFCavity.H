@@ -530,14 +530,14 @@ namespace impactx::elements
          * @param phase RF driven phase in deg
          * @param cos_coef TODO
          * @param sin_coef TODO
-         * @param z_data Optional longitudinal positions of the single-particle wake function in m,
-         *               ascending from 0 in uniform steps
-         * @param wake_x_data Optional horizontal single-particle wake function data: not yet
-         *                    implemented, has to be absent or empty
-         * @param wake_y_data Optional vertical single-particle wake function data: not yet
-         *                    implemented, has to be absent or empty
-         * @param wake_z_data Optional longitudinal single-particle wake function data in V/(C m),
-         *                    positive where it decelerates a trailing particle
+         * @param wake_separation Optional separations between the source and the test particle in m
+         *                        at which the wake function is tabulated, strictly increasing
+         * @param wake_x Optional horizontal single-particle wake function data: not yet
+         *               implemented, has to be absent or empty
+         * @param wake_y Optional vertical single-particle wake function data: not yet
+         *               implemented, has to be absent or empty
+         * @param wake_z Optional longitudinal single-particle wake function data in V/(C m),
+         *               positive where it decelerates a trailing particle
          * @param dx horizontal translation error in m
          * @param dy vertical translation error in m
          * @param rotation_degree rotation error in the transverse plane [degrees]
@@ -554,10 +554,10 @@ namespace impactx::elements
             amrex::ParticleReal phase,
             std::vector<amrex::ParticleReal> cos_coef,
             std::vector<amrex::ParticleReal> sin_coef,
-            std::optional<std::vector<amrex::ParticleReal>> z_data,
-            std::optional<std::vector<amrex::ParticleReal>> wake_x_data,
-            std::optional<std::vector<amrex::ParticleReal>> wake_y_data,
-            std::optional<std::vector<amrex::ParticleReal>> wake_z_data,
+            std::optional<std::vector<amrex::ParticleReal>> wake_separation,
+            std::optional<std::vector<amrex::ParticleReal>> wake_x,
+            std::optional<std::vector<amrex::ParticleReal>> wake_y,
+            std::optional<std::vector<amrex::ParticleReal>> wake_z,
             amrex::ParticleReal dx = DEFAULT_dx,
             amrex::ParticleReal dy = DEFAULT_dy,
             amrex::ParticleReal rotation_degree = DEFAULT_rotation_degree,
@@ -567,8 +567,8 @@ namespace impactx::elements
             int nslice = DEFAULT_nslice
         )
           : RFCavityPusher(ds, escale, freq, phase, dx, dy, rotation_degree, aperture_x, aperture_y, mapsteps, nslice),
-            ShortRangeWake(std::move(z_data), std::move(wake_x_data),
-                           std::move(wake_y_data), std::move(wake_z_data)),
+            ShortRangeWake(std::move(wake_separation), std::move(wake_x),
+                           std::move(wake_y), std::move(wake_z)),
             m_coefficients{std::move(cos_coef), std::move(sin_coef)}
         {
             require_array_pair(m_coefficients.cos, m_coefficients.sin,

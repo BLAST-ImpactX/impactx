@@ -255,6 +255,8 @@ Collective Effects & Overall Simulation Parameters
 
       The number of bins along the longitudinal direction used for the CSR calculations, at least ``2`` (default: ``150``).
 
+      CSR and short-range wakefields bin the beam separately: in an element with both, the short-range wakefield uses :py:attr:`~wake_bins` bins.
+
    .. py:property:: short_range_wakefields
 
       Enable (``True``) or disable (``False``) Short-range wakefield calculations (default: ``False``).
@@ -263,7 +265,7 @@ Collective Effects & Overall Simulation Parameters
 
       .. note::
 
-         Short-range wakefield effects are only calculated for ``RFCavity`` elements, and only for the longitudinal wake.
+         Short-range wakefield effects are currently only calculated for ``RFCavity`` and ``ExactCFbend`` elements, and only for the longitudinal wake.
 
          Short-range wakefield effects are only supported with particle tracking: ``track_envelope`` and ``track_reference`` raise a ``RuntimeError``.
 
@@ -275,6 +277,8 @@ Collective Effects & Overall Simulation Parameters
 
       The wakefield is sampled on the bin edges only, so a bin has to be short against the shortest length scale of the wakefield, which is not checked.
       Coarser bins overestimate the kick of a wakefield that decays with the separation.
+
+      CSR and short-range wakefields bin the beam separately: in an element with both, CSR uses :py:attr:`~csr_bins` bins.
 
    .. py:property:: isr
 
@@ -2194,7 +2198,7 @@ The aperture is disabled entirely only if both planes are zero or less, which is
    :param aperture_y: vertical half-aperture (elliptical) in m
    :param name: an optional name for the element
 
-.. py:class:: impactx.elements.ExactCFbend(*, ds, k_normal, k_skew, unit=0, dx=0, dy=0, rotation=0, aperture_x=0, aperture_y=0, int_order=2, mapsteps=10, nslice=1, name=None)
+.. py:class:: impactx.elements.ExactCFbend(*, ds, k_normal, k_skew, wake_separation=None, wake_x=None, wake_y=None, wake_z=None, unit=0, dx=0, dy=0, rotation=0, aperture_x=0, aperture_y=0, int_order=2, mapsteps=10, nslice=1, name=None)
 
    A thick combined-function dipole magnet using the exact relativistic Hamiltonian, including all kinematic nonlinearities.
    The user must provide arrays containing normal and skew multipole coefficients, which can be specified up to decapole order (m=5).
@@ -2216,6 +2220,10 @@ The aperture is disabled entirely only if both planes are zero or less, which is
    :param ds: Segment length in m.
    :param k_normal: Array of normal multipole coefficients (in meter^(-m) OR in T/meter^(m-1) for m=1,2,3,..)
    :param k_skew: Array of skew multipole coefficients (in meter^(-m) OR in T/meter^(m-1) for m=1,2,3,...)
+   :param wake_separation: optional separations between the source and the test particle in m at which the single-particle wake function is tabulated, strictly increasing, else a ``ValueError`` is raised; the wake function is interpolated linearly between the separations and is zero below the first and beyond the last separation
+   :param wake_x: optional horizontal single-particle wake function data; not yet implemented, anything but ``None`` or an empty array raises a ``RuntimeError``
+   :param wake_y: optional vertical single-particle wake function data; not yet implemented, anything but ``None`` or an empty array raises a ``RuntimeError``
+   :param wake_z: optional longitudinal single-particle wake function data in V/(C m), positive where it decelerates a trailing particle
    :param unit: specification of units for multipole coefficients (by default, these are normalized by magnetic rigidity)
    :param dx: horizontal translation error in m
    :param dy: vertical translation error in m
@@ -2652,7 +2660,7 @@ The aperture is disabled entirely only if both planes are zero or less, which is
 
       magnetic field strength in 1/m
 
-.. py:class:: impactx.elements.RFCavity(*, ds, escale, freq, phase, cos_coefficients=None, sin_coefficients=None, z=None, field_on_axis=None, ncoef=None, z_data=None, wake_x_data=None, wake_y_data=None, wake_z_data=None, dx=0, dy=0, rotation=0, aperture_x=0, aperture_y=0, mapsteps=10, nslice=1, name=None)
+.. py:class:: impactx.elements.RFCavity(*, ds, escale, freq, phase, cos_coefficients=None, sin_coefficients=None, z=None, field_on_axis=None, ncoef=None, wake_separation=None, wake_x=None, wake_y=None, wake_z=None, dx=0, dy=0, rotation=0, aperture_x=0, aperture_y=0, mapsteps=10, nslice=1, name=None)
 
    A radiofrequency cavity.  See :ref:`Models of Soft-Edge Elements <theory-softedge-elements>`.
 
@@ -2677,10 +2685,10 @@ The aperture is disabled entirely only if both planes are zero or less, which is
    :param z: array of longitudinal positions in m, covering the element from entry (``min(z)``) to exit (``max(z)``); the range is scaled to ``ds`` (alternative to Fourier coefficients)
    :param field_on_axis: array of on-axis electric field Ez values, typically normalized to a peak absolute value of 1; multiplied by ``escale`` (alternative to Fourier coefficients)
    :param ncoef: number of Fourier coefficients to compute (alternative to Fourier coefficients)
-   :param z_data: optional longitudinal positions of the single-particle wake function in m, ascending from 0 in uniform steps; other positions are not yet implemented and raise a ``RuntimeError``; the wake function is zero beyond the last position
-   :param wake_x_data: optional horizontal single-particle wake function data; not yet implemented, anything but ``None`` or an empty array raises a ``RuntimeError``
-   :param wake_y_data: optional vertical single-particle wake function data; not yet implemented, anything but ``None`` or an empty array raises a ``RuntimeError``
-   :param wake_z_data: optional longitudinal single-particle wake function data in V/(C m), positive where it decelerates a trailing particle
+   :param wake_separation: optional separations between the source and the test particle in m at which the single-particle wake function is tabulated, strictly increasing, else a ``ValueError`` is raised; the wake function is interpolated linearly between the separations and is zero below the first and beyond the last separation
+   :param wake_x: optional horizontal single-particle wake function data; not yet implemented, anything but ``None`` or an empty array raises a ``RuntimeError``
+   :param wake_y: optional vertical single-particle wake function data; not yet implemented, anything but ``None`` or an empty array raises a ``RuntimeError``
+   :param wake_z: optional longitudinal single-particle wake function data in V/(C m), positive where it decelerates a trailing particle
    :param dx: horizontal translation error in m
    :param dy: vertical translation error in m
    :param rotation: rotation error in the transverse plane [degrees]

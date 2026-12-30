@@ -622,6 +622,34 @@ This element is defined via ``<cfbend_exact_name>.type = cfbend_exact`` and requ
 
     Array of skew multipole coefficients (in meters^(-m) OR in T/meters^(m-1) for :math:`m=1,2,3,...`).
 
+.. pp:param:: <cfbend_exact_name>.wake_separation
+    :type: ``array of float``
+    :optional:
+
+    Tabulated array of strictly increasing values of the separation z_source - z_observation at which the user-defined single-particle wakefield data is defined (units of m).
+    The wakefield is interpolated linearly between these values and is zero below the first and beyond the last value.
+
+.. pp:param:: <cfbend_exact_name>.wake_x
+    :type: ``array of float``
+    :optional:
+
+    Tabulated array of user-defined values of the single-particle wakefield W_x, evaluated at the separation values specified by ``wake_separation`` (units of V/C/m).
+    Transverse wakefields are not yet implemented: setting this parameter raises an error.
+
+.. pp:param:: <cfbend_exact_name>.wake_y
+    :type: ``array of float``
+    :optional:
+
+    Tabulated array of user-defined values of the single-particle wakefield W_y, evaluated at the separation values specified by ``wake_separation`` (units of V/C/m).
+    Transverse wakefields are not yet implemented: setting this parameter raises an error.
+
+.. pp:param:: <cfbend_exact_name>.wake_z
+    :type: ``array of float``
+    :optional:
+
+    Tabulated array of user-defined values of the single-particle wakefield W_z, evaluated at the separation values specified by ``wake_separation`` (units of V/C/m).
+    Positive values decelerate a trailing particle.
+
 .. pp:param:: <cfbend_exact_name>.unit
     :type: ``integer``
     :default: ``0``
@@ -1889,33 +1917,32 @@ This element is defined via ``<rfcavity_name>.type = rfcavity`` and requires the
     Sine coefficients in Fourier expansion of on-axis electric field Ez.
     Default is a 9-cell TESLA superconducting cavity model from `DOI:10.1103/PhysRevSTAB.3.092001 <https://doi.org/10.1103/PhysRevSTAB.3.092001>`__.
 
-.. pp:param:: <rfcavity_name>.z_data
+.. pp:param:: <rfcavity_name>.wake_separation
     :type: ``array of float``
     :optional:
 
-    Tabulated array of uniformly-spaced values of the separation z_source - z_observation at which the user-defined single-particle wakefield data is defined (units of m).
-    The values must ascend from 0 in uniform steps; other tabulations are not yet implemented and raise an error.
-    The wakefield is zero beyond the last value.
+    Tabulated array of strictly increasing values of the separation z_source - z_observation at which the user-defined single-particle wakefield data is defined (units of m).
+    The wakefield is interpolated linearly between these values and is zero below the first and beyond the last value.
 
-.. pp:param:: <rfcavity_name>.wake_x_data
+.. pp:param:: <rfcavity_name>.wake_x
     :type: ``array of float``
     :optional:
 
-    Tabulated array of user-defined values of the single-particle wakefield W_x, evaluated at the separation values specified by z_data (units of V/C/m).
+    Tabulated array of user-defined values of the single-particle wakefield W_x, evaluated at the separation values specified by ``wake_separation`` (units of V/C/m).
     Transverse wakefields are not yet implemented: setting this parameter raises an error.
 
-.. pp:param:: <rfcavity_name>.wake_y_data
+.. pp:param:: <rfcavity_name>.wake_y
     :type: ``array of float``
     :optional:
 
-    Tabulated array of user-defined values of the single-particle wakefield W_y, evaluated at the separation values specified by z_data (units of V/C/m).
+    Tabulated array of user-defined values of the single-particle wakefield W_y, evaluated at the separation values specified by ``wake_separation`` (units of V/C/m).
     Transverse wakefields are not yet implemented: setting this parameter raises an error.
 
-.. pp:param:: <rfcavity_name>.wake_z_data
+.. pp:param:: <rfcavity_name>.wake_z
     :type: ``array of float``
     :optional:
 
-    Tabulated array of user-defined values of the single-particle wakefield W_z, evaluated at the separation values specified by z_data (units of V/C/m).
+    Tabulated array of user-defined values of the single-particle wakefield W_z, evaluated at the separation values specified by ``wake_separation`` (units of V/C/m).
     Positive values decelerate a trailing particle.
 
 .. pp:param:: <rfcavity_name>.dx/dy
@@ -2891,6 +2918,7 @@ Transient wakefield effects are not yet supported.
     :default: ``150``
 
     The number of bins used for the CSR calculations along the longitudinal direction, at least ``2``. Increasing the number of bins can lead to more accurate wakefield resolution at the cost of higher computational expense.
+    CSR and short-range wakefields bin the beam separately: in an element with both, the short-range wakefield uses :pp:param:`algo.wake_bins` bins.
 
 .. note::
 
@@ -2947,10 +2975,10 @@ However, a Taylor expansion is used to evaluate the dependence on the quantum pa
 Short-Range Wakefields
 ^^^^^^^^^^^^^^^^^^^^^^
 
-Short-range wakefield effects can currently be included in the simulation for ``RFCavity`` elements.
+Short-range wakefield effects can currently be included in the simulation for ``RFCavity`` and ``ExactCFbend`` elements.
 
 These effects are important for accurately modeling the interaction of particles in a bunch with the wakefields generated by the (same) bunch due to the presence of the conducting vacuum chamber.
-Currently, the data used to specify the short-range wakefield is attached to the element.  (See ``RFCavity`` for details.)
+Currently, the data used to specify the short-range wakefield is attached to the element.  (See ``RFCavity`` or ``ExactCFbend`` for details.)
 
 .. pp:param:: algo.short_range_wakefields
     :type: ``boolean``
@@ -2967,12 +2995,13 @@ Currently, the data used to specify the short-range wakefield is attached to the
     The number of longitudinal bins used for the short-range wakefield calculation, at least ``2``.
     The wakefield is sampled on the bin edges only, so a bin has to be short against the shortest length scale of the wakefield, which is not checked.
     Coarser bins overestimate the kick of a wakefield that decays with the separation.
+    CSR and short-range wakefields bin the beam separately: in an element with both, CSR uses :pp:param:`algo.csr_bins` bins.
 
 .. note::
 
-   Short-range wakefield effects are currently only calculated for ``RFCavity`` elements.  Support for additional elements will be added.
+   Short-range wakefield effects are currently only calculated for ``RFCavity`` and ``ExactCFbend`` elements.  Support for additional elements will be added.
 
-   Only the longitudinal wakefield is implemented.  Setting ``wake_x_data`` or ``wake_y_data`` raises an error.
+   Only the longitudinal wakefield is implemented.  Setting ``wake_x`` or ``wake_y`` raises an error.
 
    Short-range wakefield effects are only supported with particle tracking.  Requesting them for envelope or reference particle tracking raises an error.
 

@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -119,6 +120,40 @@ namespace detail
                 {"aperture_x", aperture_x},
                 {"aperture_y", aperture_y}
         };
+
+        return values;
+    }
+
+    /** Read the tabulated wake function of an element from inputs
+     *
+     * @see elements::mixin::ShortRangeWake
+     *
+     * @param pp_element the element being read
+     * @return key-value pairs for wake_separation, wake_x, wake_y and wake_z, empty if not set
+     * @throws std::runtime_error for the parameter names of ImpactX 26.11
+     */
+    std::map<std::string, std::vector<amrex::ParticleReal>>
+    query_short_range_wake (amrex::ParmParse& pp_element)
+    {
+        // Unknown parameters are ignored: with the old names, the wake would be missing
+        std::map<std::string, std::string> const renamed = {
+                {"z_data", "wake_separation"},
+                {"wake_x_data", "wake_x"},
+                {"wake_y_data", "wake_y"},
+                {"wake_z_data", "wake_z"}
+        };
+        for (auto const & [old_name, new_name] : renamed) {
+            if (pp_element.contains(old_name.c_str())) {
+                std::string const prefix = pp_element.getPrefix() + ".";
+                throw std::runtime_error(
+                    prefix + old_name + " was renamed. Use " + prefix + new_name + " instead.");
+            }
+        }
+
+        std::map<std::string, std::vector<amrex::ParticleReal>> values;
+        for (char const * name : {"wake_separation", "wake_x", "wake_y", "wake_z"}) {
+            queryAddResize(pp_element, name, values[name]);
+        }
 
         return values;
     }
@@ -301,28 +336,21 @@ namespace detail
             auto const [ds, nslice] = detail::query_ds(pp_element, nslice_default);
             auto a = detail::query_alignment<RFCavity>(pp_element);
             auto b = detail::query_aperture<RFCavity>(pp_element);
+            auto w = detail::query_short_range_wake(pp_element);
 
             amrex::ParticleReal escale, freq, phase;
             int mapsteps = RFCavity::DEFAULT_mapsteps;
             RF_field_data const ez;
             std::vector<amrex::ParticleReal> cos_coef = ez.default_cos_coef;
             std::vector<amrex::ParticleReal> sin_coef = ez.default_sin_coef;
-            std::vector<amrex::ParticleReal> z_data;
-            std::vector<amrex::ParticleReal> wake_x_data;
-            std::vector<amrex::ParticleReal> wake_y_data;
-            std::vector<amrex::ParticleReal> wake_z_data;
             pp_element.getWithParser("escale", escale);
             pp_element.getWithParser("freq", freq);
             pp_element.getWithParser("phase", phase);
             pp_element.queryAddWithParser("mapsteps", mapsteps);
             detail::queryAddResize(pp_element, "cos_coefficients", cos_coef);
             detail::queryAddResize(pp_element, "sin_coefficients", sin_coef);
-            detail::queryAddResize(pp_element, "z_data", z_data);
-            detail::queryAddResize(pp_element, "wake_x_data", wake_x_data);
-            detail::queryAddResize(pp_element, "wake_y_data", wake_y_data);
-            detail::queryAddResize(pp_element, "wake_z_data", wake_z_data);
 
-            m_lattice.emplace_back( RFCavity(ds, escale, freq, phase, cos_coef, sin_coef, z_data, wake_x_data, wake_y_data, wake_z_data, a["dx"], a["dy"], a["rotation_degree"], b["aperture_x"], b["aperture_y"], mapsteps, nslice, element_name) );
+            m_lattice.emplace_back( RFCavity(ds, escale, freq, phase, cos_coef, sin_coef, w["wake_separation"], w["wake_x"], w["wake_y"], w["wake_z"], a["dx"], a["dy"], a["rotation_degree"], b["aperture_x"], b["aperture_y"], mapsteps, nslice, element_name) );
         } else if (element_type == "solenoid")
         {
             auto const [ds, nslice] = detail::query_ds(pp_element, nslice_default);
@@ -494,6 +522,7 @@ element_name) );
             auto const [ds, nslice] = detail::query_ds(pp_element, nslice_default);
             auto a = detail::query_alignment<ExactCFbend>(pp_element);
             auto b = detail::query_aperture<ExactCFbend>(pp_element);
+            auto w = detail::query_short_range_wake(pp_element);
 
             std::vector<amrex::ParticleReal> k_normal = {0.0};
             std::vector<amrex::ParticleReal> k_skew = {0.0};
@@ -506,7 +535,7 @@ element_name) );
             detail::queryAddResize(pp_element, "k_normal", k_normal);
             detail::queryAddResize(pp_element, "k_skew", k_skew);
 
-            m_lattice.emplace_back( ExactCFbend(ds, k_normal, k_skew, units, a["dx"], a["dy"], a["rotation_degree"], b["aperture_x"], b["aperture_y"], int_order, mapsteps, nslice, element_name) );
+            m_lattice.emplace_back( ExactCFbend(ds, k_normal, k_skew, w["wake_separation"], w["wake_x"], w["wake_y"], w["wake_z"], units, a["dx"], a["dy"], a["rotation_degree"], b["aperture_x"], b["aperture_y"], int_order, mapsteps, nslice, element_name) );
         } else if (element_type == "sbend_exact")
         {
             auto const [ds, nslice] = detail::query_ds(pp_element, nslice_default);

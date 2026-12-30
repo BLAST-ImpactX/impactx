@@ -21,6 +21,7 @@
 #include "mixin/synchrotronradiation.H"
 #include "mixin/nofinalize.H"
 #include "helper/Kinematics.H"
+#include "helper/Mask.H"
 
 #include <AMReX_Extension.H>
 #include <AMReX_Math.H>
@@ -147,26 +148,24 @@ namespace impactx::elements
          * @param px particle momentum in x
          * @param py particle momentum in y
          * @param pt particle momentum in t
-         * @param idcpu particle global index
          * @param refpart reference particle (unused)
+         * @return true where the particle stays in the beam, false where it is lost
          */
-        template<typename T_Real=amrex::ParticleReal, typename T_IdCpu=uint64_t>
-        AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-        void operator() (
+        template<typename T_Real=amrex::ParticleReal>
+        [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+        Mask<T_Real> operator() (
             T_Real & AMREX_RESTRICT x,
             T_Real & AMREX_RESTRICT y,
             T_Real & AMREX_RESTRICT t,
             T_Real & AMREX_RESTRICT px,
             T_Real const & AMREX_RESTRICT py,
             T_Real const & AMREX_RESTRICT pt,
-            T_IdCpu & AMREX_RESTRICT idcpu,
             [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart
         ) const
         {
             using namespace amrex::literals; // for _rt and _prt
             using amrex::Math::powi;
             using namespace std; // for cmath(float)
-            namespace stdx = amrex::simd::stdx;
 
             // access position data
             T_Real const xout = x;
@@ -196,6 +195,8 @@ namespace impactx::elements
                // py = pyout;
                // pt = ptout;
 
+               return Mask<T_Real>(true);
+
             } else {
 
                // assign intermediate quantities
@@ -203,7 +204,6 @@ namespace impactx::elements
                T_Real const px2 = powi<2>(px);
                // determine if particle lies within the domain of map definition
                auto const mask = pperp2 <= px2;
-               amrex::ParticleIDWrapper<T_IdCpu>{idcpu}.make_invalid(mask);
                {
                    T_Real const pperp = sqrt(pperp2);
                    T_Real const pzi = sqrt(powi<2>(pperp) - powi<2>(px));
@@ -218,7 +218,6 @@ namespace impactx::elements
                    T_Real const px2f = powi<2>(pxout);
                    // determine if particle lies within domain of map definition
                    auto const mask2 = pperp2 <= px2f;
-                   amrex::ParticleIDWrapper<T_IdCpu>{idcpu}.make_invalid(mask2);
                    {
                        T_Real const pzf = sqrt(powi<2>(pperp)-powi<2>(pxout));
                        T_Real const theta = m_slice_phi + asin(px/pperp) - asin(pxout/pperp);
@@ -233,6 +232,7 @@ namespace impactx::elements
                        // py = pyout;
                        // pt = ptout;
                    }
+                   return !(mask || mask2);
                }
             }
         }
@@ -369,12 +369,12 @@ namespace impactx::elements
          * @param sx particle spin x-component
          * @param sy particle spin y-component
          * @param sz particle spin z-component
-         * @param idcpu particle global index
          * @param refpart reference particle
+         * @return true where the particle stays in the beam, false where it is lost
          */
-        template<typename T_Real=amrex::ParticleReal, typename T_IdCpu=uint64_t>
-        AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-        void spin_and_phasespace_push (
+        template<typename T_Real=amrex::ParticleReal>
+        [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+        Mask<T_Real> spin_and_phasespace_push (
             T_Real & AMREX_RESTRICT x,
             T_Real & AMREX_RESTRICT y,
             T_Real & AMREX_RESTRICT t,
@@ -384,7 +384,6 @@ namespace impactx::elements
             T_Real & AMREX_RESTRICT sx,
             T_Real & AMREX_RESTRICT sy,
             T_Real & AMREX_RESTRICT sz,
-            T_IdCpu & AMREX_RESTRICT idcpu,
             RefPart const & AMREX_RESTRICT refpart
         ) const
         {
@@ -393,8 +392,7 @@ namespace impactx::elements
 
             // special case of zero field: exact drift, spin is unaffected
             if (m_phi == 0_prt && m_B == 0_prt) {
-                (*this)(x, y, t, px, py, pt, idcpu, refpart);
-                return;
+                return (*this)(x, y, t, px, py, pt, refpart);
             }
 
             // initialize the three components of the axis-angle vector
@@ -415,7 +413,7 @@ namespace impactx::elements
             // space push is applied first, in order to obtain the change in t.
 
             // phase space push
-            (*this)(x, y, t, px, py, pt, idcpu, refpart);
+            auto const kept = (*this)(x, y, t, px, py, pt, refpart);
 
             // particle transit time through the slice
             T_Real const dt = t - ti + m_slice_phi * m_rc * m_ibeta;
@@ -437,6 +435,7 @@ namespace impactx::elements
             // push the spin vector using the generator just determined (second factor)
             rotate_spin(lambdax,lambday,lambdaz,sx,sy,sz);
 
+            return kept;
         }
 
 

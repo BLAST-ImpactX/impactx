@@ -16,12 +16,15 @@
 #include "traits.H"
 
 #include "particles/ImpactXParticleContainer.H"
+#include "particles/LossFlag.H"
 #include "particles/PushAll.H"
 
 #include <AMReX_Extension.H> // for AMREX_RESTRICT
 #include <AMReX_REAL.H>
 #include <AMReX_SIMD.H>
 
+#include <algorithm>
+#include <cstdint>
 #include <type_traits>
 #include <utility>
 
@@ -180,55 +183,100 @@ namespace detail
         amrex::ignore_unused(val, ptr, i);
     }
 
-    /** Store the particle index back to memory, if anything can have changed it
+    /** Push one particle or one SIMD pack of particles and mark the lost ones
      *
-     * Unlike the phase space slots, idcpu is only ever modified when a particle
-     * is lost. If the push method itself does not write it, the only writer left
-     * is \see PipeAperture::apply_aperture - which is a no-op unless an aperture
-     * is actually set on this element. That is a runtime property, so guard the
-     * write-back with it: an unset aperture then costs neither the store nor,
-     * once the compiler sinks it into the branch, the load.
+     * Losses are rare: this neither loads nor stores idcpu, unless a particle is lost.
      *
-     * @tparam P_Method the push method of the element, to inspect argument constness
-     * @tparam N the argument position of idcpu in the push method
-     * @tparam T_HasAperture whether the element carries the \see PipeAperture mixin
-     * @tparam T_Element This can be a \see Drift, \see Quad, \see Sbend, etc.
-     * @tparam IndexType int or SIMD index
-     * @tparam ValType the type of the value to store
-     * @param val the value to store
-     * @param ptr pointer to the SoA data
-     * @param i index or SIMD index
-     * @param element the beamline element that was pushed through
+     * @tparam F a push that returns which particles stay in the beam, @see PushSingleParticle
      */
-    template <auto P_Method, int N, bool T_HasAperture,
-              typename T, typename IndexType, typename ValType, typename T_Element>
-    AMREX_GPU_DEVICE AMREX_FORCE_INLINE
-    void store_idcpu (
-        ValType const & AMREX_RESTRICT val,
-        T * const AMREX_RESTRICT ptr,
-        IndexType const i,
-        [[maybe_unused]] T_Element const & AMREX_RESTRICT element
-    )
+    template <typename F>
+    struct PushAndMarkLost
     {
+        F m_push;
+        uint64_t * AMREX_RESTRICT m_part_idcpu;
+        LossFlag m_loss;
+
+        /** Push and mark
+         *
+         * @param i index or SIMD index
+         */
+        template <typename IndexType>
+        AMREX_GPU_DEVICE AMREX_FORCE_INLINE
+        void operator() (IndexType const i) const
+        {
+            auto const lost = !m_push(i);
+            if (amrex::simd::stdx::any_of(lost)) [[unlikely]] {
+                decltype(auto) idcpu = load_pdata(m_part_idcpu, i);
+                amrex::ParticleIDWrapper<std::decay_t<decltype(idcpu)>>{idcpu}.make_invalid(lost);
 #ifdef AMREX_USE_SIMD
-        // the push method writes idcpu itself: always store, as before
-        if constexpr (amrex::simd::is_nth_arg_non_const(P_Method, N)) {
-            store_pdata<P_Method, N, true>(val, ptr, i);
-        } else if constexpr (T_HasAperture) {
-            // only apply_aperture can have written idcpu, and only if it is set
-            if (element.aperture_active()) {
-                store_pdata<P_Method, N, true>(val, ptr, i);
+                if constexpr (!std::is_integral_v<IndexType>) {
+                    idcpu.copy_to(&m_part_idcpu[i.index], amrex::simd::stdx::element_aligned);
+                }
+#endif
+                m_loss.set();
             }
         }
+    };
+
+    /** Push all particles of a tile and mark the lost ones
+     *
+     * @tparam T_Element This can be a \see Drift, \see Quad, \see Sbend, etc.
+     * @tparam UseSimd whether this push is vectorized with SIMD types, @see push_simd_ps
+     * @tparam F a push that returns which particles stay in the beam, @see PushSingleParticle
+     * @param np number of particles
+     * @param push the push of a single particle (or SIMD pack)
+     * @param part_idcpu the array to the particle global index
+     * @param loss records if a particle is lost
+     */
+    template <typename T_Element, bool UseSimd, typename F>
+    void push_and_mark_lost (int np, F const & push, uint64_t * part_idcpu, LossFlag loss)
+    {
+#ifdef AMREX_USE_SIMD
+        constexpr bool simd_types = UseSimd && amrex::simd::is_vectorized<T_Element>;
+#else
+        constexpr bool simd_types = false;
 #endif
-        amrex::ignore_unused(val, ptr, i);
+#ifndef AMREX_USE_GPU
+        if constexpr (!simd_types) {
+            // Push blocks of particles and then look at the losses of the block. This keeps the
+            // rare writes out of the push loop, so that the compiler can vectorize it.
+            constexpr int block = 128;
+            // as wide as a particle coordinate, for the same number of vector lanes
+            using Flag = std::conditional_t<sizeof(amrex::ParticleReal) == 4, int32_t, int64_t>;
+            Flag lost[block];
+
+            for (int start = 0; start < np; start += block) {
+                int const n = std::min(block, np - start);
+                AMREX_PRAGMA_SIMD
+                for (int j = 0; j < n; ++j) {
+                    lost[j] = push(start + j) ? 0 : 1;
+                }
+                Flag any = 0;
+                for (int j = 0; j < n; ++j) {
+                    any |= lost[j];
+                }
+                if (any) [[unlikely]] {
+                    AMREX_PRAGMA_SIMD
+                    for (int j = 0; j < n; ++j) {
+                        uint64_t idcpu = part_idcpu[start + j];
+                        amrex::ParticleIDWrapper{idcpu}.make_invalid(bool(lost[j]));
+                        part_idcpu[start + j] = idcpu;
+                    }
+                    loss.set();
+                }
+            }
+        } else
+#endif
+        {
+            impactx::ParallelFor<T_Element, UseSimd>(
+                np, PushAndMarkLost<F>{push, part_idcpu, loss});
+        }
     }
 
     /** Positions of the particle slots in the arguments of a push
      *
      * The phase space push (`operator()`) and the spin push (`spin_and_phasespace_push`) of an
-     * element take the real-valued slots in this order, followed by idcpu and the reference
-     * particle.
+     * element take the real-valued slots in this order, followed by the reference particle.
      */
     struct Slot
     {
@@ -246,7 +294,7 @@ namespace detail
     /** Calls the phase space push of an element, @see push_only_reads */
     struct PhaseSpacePushCall
     {
-        /** number of real-valued slots, which precede idcpu */
+        /** number of real-valued slots */
         static constexpr int n_real = Slot::pt + 1;
 
         template <typename T_Element, typename... Args>
@@ -257,7 +305,7 @@ namespace detail
     /** Calls the spin and phase space push of an element, @see push_only_reads */
     struct SpinPushCall
     {
-        /** number of real-valued slots, which precede idcpu */
+        /** number of real-valued slots */
         static constexpr int n_real = Slot::sz + 1;
 
         template <typename T_Element, typename... Args>
@@ -266,7 +314,7 @@ namespace detail
     };
 
     /** Implementation of @see push_only_reads */
-    template <typename T_PushCall, typename T_Element, typename T_Real, typename T_IdCpu,
+    template <typename T_PushCall, typename T_Element, typename T_Real,
               int N0, int N1, int... I>
     AMREX_GPU_HOST_DEVICE
     constexpr bool push_only_reads_impl (std::integer_sequence<int, I...>)
@@ -275,7 +323,6 @@ namespace detail
             T_PushCall,
             T_Element const &,
             std::conditional_t<I == N0 || I == N1, T_Real, T_Real &>...,
-            T_IdCpu &,
             RefPart const &
         >;
     }
@@ -295,59 +342,60 @@ namespace detail
      * @tparam T_PushCall @see PhaseSpacePushCall or @see SpinPushCall
      * @tparam T_Element This can be a \see Drift, \see Quad, \see Sbend, etc.
      * @tparam T_Real amrex::ParticleReal or a SIMD register of it
-     * @tparam T_IdCpu uint64_t or a SIMD register of it
      * @tparam N0 the position of the first slot of the pair, @see Slot
      * @tparam N1 the position of the second slot of the pair
      * @return true if the push only reads both slots
      */
-    template <typename T_PushCall, typename T_Element, typename T_Real, typename T_IdCpu,
-              int N0, int N1>
+    template <typename T_PushCall, typename T_Element, typename T_Real, int N0, int N1>
     AMREX_GPU_HOST_DEVICE
     constexpr bool push_only_reads ()
     {
         static_assert(N0 < T_PushCall::n_real && N1 < T_PushCall::n_real,
                       "push_only_reads: the slot pair is not an argument of this push");
-        return push_only_reads_impl<T_PushCall, T_Element, T_Real, T_IdCpu, N0, N1>(
+        return push_only_reads_impl<T_PushCall, T_Element, T_Real, N0, N1>(
             std::make_integer_sequence<int, T_PushCall::n_real>{});
     }
 
-    /** Implementation of @see push_can_mark_lost */
+    /** Implementation of @see push_can_lose: a call that is not possible counts as one that can */
+    template <typename T_Void, typename T_Call, typename... T_Args>
+    struct call_returns : std::true_type {};
+    template <typename T_Call, typename... T_Args>
+    struct call_returns<std::void_t<std::invoke_result_t<T_Call, T_Args...>>, T_Call, T_Args...>
+        : std::bool_constant<!std::is_void_v<std::invoke_result_t<T_Call, T_Args...>>> {};
+
+    /** Implementation of @see push_can_lose */
     template <typename T_PushCall, typename T_Element, int... I>
-    constexpr bool push_can_mark_lost_impl (std::integer_sequence<int, I...>)
+    AMREX_GPU_HOST_DEVICE
+    constexpr bool push_can_lose_impl (std::integer_sequence<int, I...>)
     {
         // every real-valued slot as an lvalue, which any slot parameter accepts
         //   The condition only makes the type depend on I, so that it expands with the
         //   pack: NVCC resolves a type that does not depend on I, e.g. an alias template
         //   that ignores its parameter, and leaves the expansion without a pack.
-        return !std::is_invocable_v<
+        return call_returns<
+            void,
             T_PushCall,
             T_Element const &,
             std::conditional_t<(I >= 0), amrex::ParticleReal &, void>...,
-            uint64_t,
             RefPart const &
-        >;
+        >::value;
     }
 
-    /** Whether the push of an element can mark particles lost
+    /** Whether the push of an element can lose particles
      *
-     * A push marks a particle lost through its idcpu (@see amrex::ParticleIDWrapper), which
-     * needs idcpu as a non-const reference. Like @see push_only_reads for the real-valued
-     * slots, this tests whether the push accepts idcpu as an rvalue: `T_IdCpu const &` and a
-     * by-value parameter bind to it, a non-const lvalue reference does not.
-     *
-     * A push that does not accept idcpu as an rvalue counts as one that can mark particles
-     * lost, and so does an element without this push. A push must not take idcpu as a
-     * forwarding reference (`auto &&`): it would accept an rvalue, although it can change
-     * idcpu.
+     * A push that can lose particles returns which ones stay in the beam (@see
+     * elements::Mask), any other push returns void. An element without this push counts as
+     * one that can lose particles.
      *
      * @tparam T_PushCall @see PhaseSpacePushCall or @see SpinPushCall
      * @tparam T_Element This can be a \see Drift, \see Quad, \see Sbend, etc.
-     * @return true if the push can mark particles lost
+     * @return true if the push can lose particles
      */
     template <typename T_PushCall, typename T_Element>
-    constexpr bool push_can_mark_lost ()
+    AMREX_GPU_HOST_DEVICE
+    constexpr bool push_can_lose ()
     {
-        return push_can_mark_lost_impl<T_PushCall, T_Element>(
+        return push_can_lose_impl<T_PushCall, T_Element>(
             std::make_integer_sequence<int, T_PushCall::n_real>{});
     }
 
@@ -360,11 +408,9 @@ namespace detail
      * @tparam T_PushCall @see PhaseSpacePushCall or @see SpinPushCall
      * @tparam T_Element This can be a \see Drift, \see Quad, \see Sbend, etc.
      * @tparam T_Real amrex::ParticleReal or a SIMD register of it
-     * @tparam T_IdCpu uint64_t or a SIMD register of it
      * @tparam T_Align whether the alignment transforms run
      */
-    template <typename T_PushCall, typename T_Element, typename T_Real, typename T_IdCpu,
-              bool T_Align>
+    template <typename T_PushCall, typename T_Element, typename T_Real, bool T_Align>
     struct AlignmentFrame
     {
         /** A pair of slots in the alignment-error frame
@@ -382,7 +428,7 @@ namespace detail
         {
             /** the push only reads the pair: it goes through the frame in local copies */
             static constexpr bool copy = T_Align &&
-                push_only_reads<T_PushCall, T_Element, T_Real, T_IdCpu, N0, N1>();
+                push_only_reads<T_PushCall, T_Element, T_Real, N0, N1>();
 
             /** the transform back out changes the pair: store it, even if the push
              *  takes a slot of it as const (SIMD, @see store_pdata) */
@@ -467,7 +513,6 @@ namespace detail
          * @param part_sx the array to the particle spin (x)
          * @param part_sy the array to the particle spin (y)
          * @param part_sz the array to the particle spin (z)
-         * @param part_idcpu the array to the particle global index
          * @param ref_part the struct containing the reference particle
          */
         PushSingleParticleSpin (T_Element element,
@@ -480,13 +525,11 @@ namespace detail
                             amrex::ParticleReal* AMREX_RESTRICT part_sx,
                             amrex::ParticleReal* AMREX_RESTRICT part_sy,
                             amrex::ParticleReal* AMREX_RESTRICT part_sz,
-                            uint64_t* AMREX_RESTRICT part_idcpu,
                             RefPart ref_part)
             : m_element(std::move(element)),
               m_part_x(part_x), m_part_y(part_y), m_part_t(part_t),
               m_part_px(part_px), m_part_py(part_py), m_part_pt(part_pt),
               m_part_sx(part_sx), m_part_sy(part_sy), m_part_sz(part_sz),
-              m_part_idcpu(part_idcpu),
               m_ref_part(std::move(ref_part))
         {
             // Note: the element arrives already prepared. Preparation happens exactly
@@ -503,10 +546,12 @@ namespace detail
         /** Push a single particle through an element
          *
          * @param i particle index in the current box
+         * @return true where the particle stays in the beam, @see elements::Mask; void if the
+         *         element can never lose particles
          */
         template <typename IndexType>
         AMREX_GPU_DEVICE AMREX_FORCE_INLINE
-        void
+        auto
         operator() (IndexType i) const
         {
             using namespace amrex::simd;
@@ -522,10 +567,8 @@ namespace detail
             decltype(auto) sx = load_pdata(m_part_sx, i);
             decltype(auto) sy = load_pdata(m_part_sy, i);
             decltype(auto) sz = load_pdata(m_part_sz, i);
-            decltype(auto) idcpu = load_pdata(m_part_idcpu, i);
 
             using RealType = std::decay_t<decltype(x)>;
-            using IdCpuType = std::decay_t<decltype(idcpu)>;
 
 #ifdef AMREX_USE_SIMD
             // a non-integral index means a SIMD lane-batch was loaded into registers
@@ -538,7 +581,7 @@ namespace detail
 
             // slot pairs in the alignment-error frame, @see AlignmentFrame
             using PushCall = SpinPushCall;
-            using Frame = AlignmentFrame<PushCall, T_Element, RealType, IdCpuType, has_alignment>;
+            using Frame = AlignmentFrame<PushCall, T_Element, RealType, has_alignment>;
             using XY = typename Frame::XY;
             using PxPy = typename Frame::PxPy;
             using SxSy = typename Frame::SxSy;
@@ -556,12 +599,20 @@ namespace detail
             SxSy::move_in(m_element, sxe, sye);
 
             // push spin & phase space through element
-            m_element.spin_and_phasespace_push(
-                xe, ye, t, pxe, pye, pt, sxe, sye, sz, idcpu, m_ref_part);
+            [[maybe_unused]] Mask<RealType> kept(true);
+            if constexpr (push_can_lose<PushCall, T_Element>()) {
+                kept = m_element.spin_and_phasespace_push(
+                    xe, ye, t, pxe, pye, pt, sxe, sye, sz, m_ref_part);
+            } else {
+                m_element.spin_and_phasespace_push(
+                    xe, ye, t, pxe, pye, pt, sxe, sye, sz, m_ref_part);
+            }
 
             // apply transverse aperture in the element-local frame (compile-time gated)
+            //   Without a branch on aperture_active: all particles are inside of an aperture
+            //   that is not set, and the loop without losses does not use this at all.
             if constexpr (has_aperture) {
-                m_element.apply_aperture(xe, ye, idcpu);
+                kept = kept && m_element.inside_aperture(xe, ye);
             }
 
             // shift back to the lab frame (compile-time gated): pairs the push can change
@@ -573,11 +624,10 @@ namespace detail
 #ifdef AMREX_USE_SIMD
             if constexpr (is_simd)
             {
-                constexpr auto P_Method = &T_Element::template spin_and_phasespace_push<RealType, IdCpuType>;
+                constexpr auto P_Method = &T_Element::template spin_and_phasespace_push<RealType>;
 
-                // move_out writes the pairs that were not copied; apply_aperture writes idcpu.
-                // These wrapper-modified slots must be stored regardless of the push
-                // method's argument constness.
+                // move_out writes the pairs that were not copied. These wrapper-modified
+                // slots must be stored regardless of the push method's argument constness.
                 store_pdata<P_Method, Slot::x,  XY::writeback>  (x,  m_part_x,  i);
                 store_pdata<P_Method, Slot::y,  XY::writeback>  (y,  m_part_y,  i);
                 store_pdata<P_Method, Slot::t>                  (t,  m_part_t,  i);
@@ -587,10 +637,12 @@ namespace detail
                 store_pdata<P_Method, Slot::sx, SxSy::writeback>(sx, m_part_sx, i);
                 store_pdata<P_Method, Slot::sy, SxSy::writeback>(sy, m_part_sy, i);
                 store_pdata<P_Method, Slot::sz>                 (sz, m_part_sz, i);
-                store_idcpu<P_Method, PushCall::n_real, has_aperture>(
-                    idcpu, m_part_idcpu, i, m_element);
             }
 #endif
+
+            if constexpr (push_can_lose<PushCall, T_Element>() || has_aperture) {
+                return kept;
+            }
         }
 
     private:
@@ -604,7 +656,6 @@ namespace detail
         amrex::ParticleReal* const AMREX_RESTRICT m_part_sx;
         amrex::ParticleReal* const AMREX_RESTRICT m_part_sy;
         amrex::ParticleReal* const AMREX_RESTRICT m_part_sz;
-        uint64_t* const AMREX_RESTRICT m_part_idcpu;
         RefPart m_ref_part;
     };
 
@@ -637,7 +688,6 @@ namespace detail
          * @param part_px the array to the particle momentum (x)
          * @param part_py the array to the particle momentum (y)
          * @param part_pt the array to the particle momentum (t)
-         * @param part_idcpu the array to the particle global index
          * @param ref_part the struct containing the reference particle
          */
         PushSingleParticle (T_Element element,
@@ -647,12 +697,10 @@ namespace detail
                             amrex::ParticleReal* AMREX_RESTRICT part_px,
                             amrex::ParticleReal* AMREX_RESTRICT part_py,
                             amrex::ParticleReal* AMREX_RESTRICT part_pt,
-                            uint64_t* AMREX_RESTRICT part_idcpu,
                             RefPart ref_part)
             : m_element(std::move(element)),
               m_part_x(part_x), m_part_y(part_y), m_part_t(part_t),
               m_part_px(part_px), m_part_py(part_py), m_part_pt(part_pt),
-              m_part_idcpu(part_idcpu),
               m_ref_part(std::move(ref_part))
         {
             // Note: the element arrives already prepared, @see PushSingleParticleSpin.
@@ -666,10 +714,12 @@ namespace detail
         /** Push a single particle through an element
          *
          * @param i particle index in the current box
+         * @return true where the particle stays in the beam, @see elements::Mask; void if the
+         *         element can never lose particles
          */
         template <typename IndexType>
         AMREX_GPU_DEVICE AMREX_FORCE_INLINE
-        void
+        auto
         operator() (IndexType i) const
         {
             using namespace amrex::simd;
@@ -682,10 +732,8 @@ namespace detail
             decltype(auto) px = load_pdata(m_part_px, i);
             decltype(auto) py = load_pdata(m_part_py, i);
             decltype(auto) pt = load_pdata(m_part_pt, i);
-            decltype(auto) idcpu = load_pdata(m_part_idcpu, i);
 
             using RealType = std::decay_t<decltype(x)>;
-            using IdCpuType = std::decay_t<decltype(idcpu)>;
 
 #ifdef AMREX_USE_SIMD
             // a non-integral index means a SIMD lane-batch was loaded into registers
@@ -698,7 +746,7 @@ namespace detail
 
             // slot pairs in the alignment-error frame, @see AlignmentFrame
             using PushCall = PhaseSpacePushCall;
-            using Frame = AlignmentFrame<PushCall, T_Element, RealType, IdCpuType, has_alignment>;
+            using Frame = AlignmentFrame<PushCall, T_Element, RealType, has_alignment>;
             using XY = typename Frame::XY;
             using PxPy = typename Frame::PxPy;
 
@@ -712,11 +760,18 @@ namespace detail
             PxPy::move_in(m_element, pxe, pye);
 
             // push through element
-            m_element(xe, ye, t, pxe, pye, pt, idcpu, m_ref_part);
+            [[maybe_unused]] Mask<RealType> kept(true);
+            if constexpr (push_can_lose<PushCall, T_Element>()) {
+                kept = m_element(xe, ye, t, pxe, pye, pt, m_ref_part);
+            } else {
+                m_element(xe, ye, t, pxe, pye, pt, m_ref_part);
+            }
 
             // apply transverse aperture in the element-local frame (compile-time gated)
+            //   Without a branch on aperture_active: all particles are inside of an aperture
+            //   that is not set, and the loop without losses does not use this at all.
             if constexpr (has_aperture) {
-                m_element.apply_aperture(xe, ye, idcpu);
+                kept = kept && m_element.inside_aperture(xe, ye);
             }
 
             // shift back to the lab frame (compile-time gated): pairs the push can change
@@ -727,21 +782,22 @@ namespace detail
 #ifdef AMREX_USE_SIMD
             if constexpr (is_simd)
             {
-                constexpr auto P_Method = &T_Element::template operator()<RealType, IdCpuType>;
+                constexpr auto P_Method = &T_Element::template operator()<RealType>;
 
-                // move_out writes the pairs that were not copied; apply_aperture writes idcpu.
-                // These wrapper-modified slots must be stored regardless of the push
-                // method's argument constness.
+                // move_out writes the pairs that were not copied. These wrapper-modified
+                // slots must be stored regardless of the push method's argument constness.
                 store_pdata<P_Method, Slot::x,  XY::writeback>  (x,  m_part_x,  i);
                 store_pdata<P_Method, Slot::y,  XY::writeback>  (y,  m_part_y,  i);
                 store_pdata<P_Method, Slot::t>                  (t,  m_part_t,  i);
                 store_pdata<P_Method, Slot::px, PxPy::writeback>(px, m_part_px, i);
                 store_pdata<P_Method, Slot::py, PxPy::writeback>(py, m_part_py, i);
                 store_pdata<P_Method, Slot::pt>                 (pt, m_part_pt, i);
-                store_idcpu<P_Method, PushCall::n_real, has_aperture>(
-                    idcpu, m_part_idcpu, i, m_element);
             }
 #endif
+
+            if constexpr (push_can_lose<PushCall, T_Element>() || has_aperture) {
+                return kept;
+            }
         }
 
     private:
@@ -752,7 +808,6 @@ namespace detail
         amrex::ParticleReal* const AMREX_RESTRICT m_part_px;
         amrex::ParticleReal* const AMREX_RESTRICT m_part_py;
         amrex::ParticleReal* const AMREX_RESTRICT m_part_pt;
-        uint64_t* const AMREX_RESTRICT m_part_idcpu;
         RefPart m_ref_part;
     };
 
@@ -782,6 +837,39 @@ namespace detail
         }
     }
 
+} // namespace detail
+
+    /** Can pushing particles through this element slice mark particles lost?
+     *
+     * This mirrors @see detail::push_all_particles: true if the push it calls can lose
+     * particles (@see detail::push_can_lose), or if the element has a transverse aperture
+     * that is set (@see PipeAperture).
+     *
+     * @tparam T_Pusher a prepared pusher, @see impactx::elements::make_particle_pusher
+     * @param pusher the prepared pusher of the element slice
+     * @param spin whether spin tracking is on
+     * @return true if pushing particles through this pusher can mark particles lost
+     */
+    template<typename T_Pusher>
+    bool can_lose_particles (T_Pusher const & pusher, bool spin)
+    {
+        // known at compile time: whether the pushes can lose particles
+        constexpr bool phase_space_push_can = detail::push_can_lose<
+            detail::PhaseSpacePushCall, T_Pusher>();
+        constexpr bool spin_push_can = detail::push_can_lose<
+            detail::SpinPushCall, T_Pusher>();
+
+        // known at run time: which push runs, and whether an aperture is set
+        bool lose = spin ? spin_push_can : phase_space_push_can;
+        if constexpr (has_pipe_aperture_v<T_Pusher>) {
+            lose = lose || pusher.aperture_active();
+        }
+
+        return lose;
+    }
+
+namespace detail
+{
     /** This pushes all particles on a particle iterator tile/box
      *
      * @param[in,out] pti the particle iterator, pointing at the tile/box to push
@@ -789,15 +877,26 @@ namespace detail
      * @param[in] element an already prepared pusher,
      *                    @see impactx::elements::make_particle_pusher
      * @param[in] spin whether to perform spin tracking
+     * @param[in] loss records if a particle is lost
      */
     template< typename T_Element >
     void push_all_particles (
         ImpactXParticleContainer::iterator & pti,
         RefPart & AMREX_RESTRICT ref_part,
         T_Element const & element,
-        bool spin /* = false */
+        bool spin,
+        LossFlag loss
     ) {
         const int np = pti.numParticles();
+
+        // whether to look for lost particles
+        //   GPU: always, if it is possible for this element at all. An aperture that is not set
+        //   costs nothing measurable there, and this compiles a single kernel per push.
+#ifdef AMREX_USE_GPU
+        [[maybe_unused]] constexpr bool can_lose = true;
+#else
+        [[maybe_unused]] bool const can_lose = can_lose_particles(element, spin);
+#endif
 
         // preparing access to particle data: SoA of Reals
         auto& soa = pti.GetStructOfArrays();
@@ -820,8 +919,19 @@ namespace detail
                 // loop over beam particles in the box
                 dispatch_misalignment(element, [&](auto do_alignment) {
                     detail::PushSingleParticleSpin<T_Element, decltype(do_alignment)::value> const pushSingleParticle(
-                        element, part_x, part_y, part_t, part_px, part_py, part_pt, part_sx, part_sy, part_sz, part_idcpu, ref_part);
-                    impactx::ParallelFor<T_Element, detail::push_simd_spin<T_Element>::value>(np, pushSingleParticle);
+                        element, part_x, part_y, part_t, part_px, part_py, part_pt,
+                        part_sx, part_sy, part_sz, ref_part);
+                    constexpr bool use_simd = detail::push_simd_spin<T_Element>::value;
+                    if constexpr (push_can_lose<SpinPushCall, T_Element>() ||
+                                  has_pipe_aperture_v<T_Element>)
+                    {
+                        if (can_lose) {
+                            push_and_mark_lost<T_Element, use_simd>(
+                                np, pushSingleParticle, part_idcpu, loss);
+                            return;
+                        }
+                    }
+                    impactx::ParallelFor<T_Element, use_simd>(np, pushSingleParticle);
                 });
             } else {
                 throw std::runtime_error("Spin transport requested but element does not implement the `SpinTransport` interface class!");
@@ -831,41 +941,22 @@ namespace detail
             // loop over beam particles in the box
             dispatch_misalignment(element, [&](auto do_alignment) {
                 detail::PushSingleParticle<T_Element, decltype(do_alignment)::value> const pushSingleParticle(
-                    element, part_x, part_y, part_t, part_px, part_py, part_pt, part_idcpu, ref_part);
-                impactx::ParallelFor<T_Element, detail::push_simd_ps<T_Element>::value>(np, pushSingleParticle);
+                    element, part_x, part_y, part_t, part_px, part_py, part_pt, ref_part);
+                constexpr bool use_simd = detail::push_simd_ps<T_Element>::value;
+                if constexpr (push_can_lose<PhaseSpacePushCall, T_Element>() ||
+                              has_pipe_aperture_v<T_Element>)
+                {
+                    if (can_lose) {
+                        push_and_mark_lost<T_Element, use_simd>(
+                            np, pushSingleParticle, part_idcpu, loss);
+                        return;
+                    }
+                }
+                impactx::ParallelFor<T_Element, use_simd>(np, pushSingleParticle);
             });
         }
     }
 } // namespace detail
-
-    /** Can pushing particles through this element slice mark particles lost?
-     *
-     * This mirrors @see detail::push_all_particles: true if the push it calls can mark
-     * particles lost (@see detail::push_can_mark_lost), or if the element has a transverse
-     * aperture that is set (@see PipeAperture).
-     *
-     * @tparam T_Pusher a prepared pusher, @see impactx::elements::make_particle_pusher
-     * @param pusher the prepared pusher of the element slice
-     * @param spin whether spin tracking is on
-     * @return true if pushing particles through this pusher can mark particles lost
-     */
-    template<typename T_Pusher>
-    bool can_lose_particles (T_Pusher const & pusher, bool spin)
-    {
-        // known at compile time: whether the pushes can write idcpu
-        constexpr bool phase_space_push_can = detail::push_can_mark_lost<
-            detail::PhaseSpacePushCall, T_Pusher>();
-        constexpr bool spin_push_can = detail::push_can_mark_lost<
-            detail::SpinPushCall, T_Pusher>();
-
-        // known at run time: which push runs, and whether an aperture is set
-        bool lose = spin ? spin_push_can : phase_space_push_can;
-        if constexpr (has_pipe_aperture_v<T_Pusher>) {
-            lose = lose || pusher.aperture_active();
-        }
-
-        return lose;
-    }
 
     /** Push beam particles on one tile, relative to the reference particle.
      *
@@ -888,11 +979,13 @@ namespace detail
          * @param[in] pti particle iterator for a current tile or box.
          * @param[in] ref_part reference particle
          * @param[in] spin whether to perform spin tracking
+         * @param[in] loss records if a particle is lost
          */
          void operator() (
             ImpactXParticleContainer::iterator & pti,
             RefPart & AMREX_RESTRICT ref_part,
-            bool spin
+            bool spin,
+            LossFlag loss = {}
          ) const
          {
             static_assert(
@@ -903,7 +996,7 @@ namespace detail
             // Note: *this must already be a prepared pusher here,
             // @see impactx::elements::make_particle_pusher and impactx::push_all.
             T_Element const & element = *static_cast<T_Element const *>(this);
-            detail::push_all_particles<T_Element>(pti, ref_part, element, spin);
+            detail::push_all_particles<T_Element>(pti, ref_part, element, spin, loss);
          }
     };
 

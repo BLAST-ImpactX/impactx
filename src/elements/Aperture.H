@@ -19,6 +19,7 @@
 #include "mixin/spintransport.H"
 #include "mixin/nofinalize.H"
 #include "mixin/repeatedmask.H"
+#include "helper/Mask.H"
 
 #include <AMReX_Enum.H>
 #include <AMReX_Extension.H>
@@ -129,19 +130,18 @@ namespace impactx::elements
          * @param px particle momentum in x
          * @param py particle momentum in y
          * @param pt particle momentum in t (unused)
-         * @param idcpu particle global index
          * @param refpart reference particle (unused)
+         * @return true where the particle stays in the beam, false where it is lost
          */
-        template<typename T_Real=amrex::ParticleReal, typename T_IdCpu=uint64_t>
-        AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-        void operator() (
+        template<typename T_Real=amrex::ParticleReal>
+        [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+        Mask<T_Real> operator() (
             T_Real const & AMREX_RESTRICT x,
             T_Real const & AMREX_RESTRICT y,
             [[maybe_unused]] T_Real const & AMREX_RESTRICT t,
             [[maybe_unused]] T_Real const & AMREX_RESTRICT px,
             [[maybe_unused]] T_Real const & AMREX_RESTRICT py,
             [[maybe_unused]] T_Real const & AMREX_RESTRICT pt,
-            T_IdCpu & AMREX_RESTRICT idcpu,
             [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart
         ) const
         {
@@ -165,7 +165,7 @@ namespace impactx::elements
             // For transmit (default): invalidate if outside aperture
             // For absorb: invalidate if inside aperture
             auto const invalid_mask = m_action == Action::transmit ? !inside_aperture : inside_aperture;
-            amrex::ParticleIDWrapper<T_IdCpu>{idcpu}.make_invalid(invalid_mask);
+            return !invalid_mask;
         }
 
         /** Is a position inside the aperture shape centred on the origin?
@@ -223,12 +223,12 @@ namespace impactx::elements
          * @param sx particle spin x-component (unused)
          * @param sy particle spin y-component (unused)
          * @param sz particle spin z-component (unused)
-         * @param idcpu particle global index
          * @param refpart reference particle (unused)
+         * @return true where the particle stays in the beam, false where it is lost
          */
-        template<typename T_Real=amrex::ParticleReal, typename T_IdCpu=uint64_t>
-        AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
-        void spin_and_phasespace_push (
+        template<typename T_Real=amrex::ParticleReal>
+        [[nodiscard]] AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+        Mask<T_Real> spin_and_phasespace_push (
             T_Real const & AMREX_RESTRICT x,
             T_Real const & AMREX_RESTRICT y,
             T_Real const & AMREX_RESTRICT t,
@@ -238,14 +238,13 @@ namespace impactx::elements
             [[maybe_unused]] T_Real const & AMREX_RESTRICT sx,
             [[maybe_unused]] T_Real const & AMREX_RESTRICT sy,
             [[maybe_unused]] T_Real const & AMREX_RESTRICT sz,
-            T_IdCpu & AMREX_RESTRICT idcpu,
             RefPart const & AMREX_RESTRICT refpart
         ) const
         {
             // spin is unaffected
 
             // phase space push
-            (*this)(x, y, t, px, py, pt, idcpu, refpart);
+            return (*this)(x, y, t, px, py, pt, refpart);
         }
 
         /** This pushes the covariance matrix. */

@@ -19,6 +19,19 @@ add_test(NAME ${pytest_name}
     WORKING_DIRECTORY ${pytest_rundir}
 )
 
+#    run with more than one MPI rank
+if(ImpactX_MPI)
+    add_test(NAME ${pytest_name}.MPI
+        COMMAND ${MPI_TEST_EXE} ${Python_EXECUTABLE} -m pytest -s -vvvv -p no:cacheprovider
+            ${ImpactX_SOURCE_DIR}/tests/python/test_lost_particle_collection.py
+        WORKING_DIRECTORY ${pytest_rundir}
+    )
+    # an error on one rank can leave the others waiting
+    set_property(TEST ${pytest_name}.MPI PROPERTY TIMEOUT 300)
+    set_property(TEST ${pytest_name}.MPI APPEND PROPERTY ENVIRONMENT "OMP_NUM_THREADS=1")
+    impactx_test_set_pythonpath(${pytest_name}.MPI)
+endif()
+
 #    run dashboard-specific test
 set(dashboard_test_name ${pytest_name}.dashboard)
 add_test(NAME ${dashboard_test_name}

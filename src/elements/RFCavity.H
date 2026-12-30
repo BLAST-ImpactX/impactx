@@ -175,10 +175,9 @@ namespace impactx::elements
          * @param px particle momentum in x
          * @param py particle momentum in y
          * @param pt particle momentum in t
-         * @param idcpu particle global index
          * @param refpart reference particle
          */
-        template<typename T_Real=amrex::ParticleReal, typename T_IdCpu=uint64_t>
+        template<typename T_Real=amrex::ParticleReal>
         AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
         void operator() (
             T_Real & AMREX_RESTRICT x,
@@ -187,7 +186,6 @@ namespace impactx::elements
             T_Real & AMREX_RESTRICT px,
             T_Real & AMREX_RESTRICT py,
             T_Real & AMREX_RESTRICT pt,
-            [[maybe_unused]] T_IdCpu const & AMREX_RESTRICT idcpu,
             [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart
         ) const
         {
@@ -226,10 +224,9 @@ namespace impactx::elements
          * @param sx particle spin x-component
          * @param sy particle spin y-component
          * @param sz particle spin z-component
-         * @param idcpu particle global index
          * @param refpart reference particle
          */
-        template<typename T_Real=amrex::ParticleReal, typename T_IdCpu=uint64_t>
+        template<typename T_Real=amrex::ParticleReal>
         AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
         void spin_and_phasespace_push (
             T_Real & AMREX_RESTRICT x,
@@ -241,7 +238,6 @@ namespace impactx::elements
             T_Real & AMREX_RESTRICT sx,
             T_Real & AMREX_RESTRICT sy,
             T_Real & AMREX_RESTRICT sz,
-            T_IdCpu const & AMREX_RESTRICT idcpu,
             RefPart const & AMREX_RESTRICT refpart
         ) const
         {
@@ -270,7 +266,7 @@ namespace impactx::elements
             rotate_spin(lambdax,lambday,lambdaz,sx,sy,sz);
 
             // phase space push
-            (*this)(x, y, t, px, py, pt, idcpu, refpart);
+            (*this)(x, y, t, px, py, pt, refpart);
         }
 
         /** This evaluates the on-axis RF electric field at a fixed location

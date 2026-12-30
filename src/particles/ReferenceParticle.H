@@ -347,15 +347,17 @@ namespace impactx
         amrex::ParticleReal
         radius_classical_m () const
         {
-            using namespace amrex::literals;
             using amrex::Math::powi;
 
-            amrex::ParticleReal const E_rest_SI = mass * powi<2>(ablastr::constant::SI::c);
-            constexpr amrex::ParticleReal inv_4pieps = 1.0_prt / (
-                4.0_prt * ablastr::constant::math::pi_v<amrex::ParticleReal> *
-                ablastr::constant::SI::epsilon_0_v<amrex::ParticleReal>);
-            amrex::ParticleReal const radius = inv_4pieps * powi<2>(charge) / E_rest_SI;
-            return radius;
+            // always in double precision: products of these SI constants, e.g.
+            // (charge / c)^2 / (4 pi epsilon_0) = 2.6e-45, underflow in single precision
+            double const E_rest_SI = static_cast<double>(mass) *
+                powi<2>(ablastr::constant::SI::c_v<double>);
+            constexpr double inv_4pieps = 1.0 / (
+                4.0 * ablastr::constant::math::pi_v<double> *
+                ablastr::constant::SI::epsilon_0_v<double>);
+            double const radius = inv_4pieps * powi<2>(static_cast<double>(charge)) / E_rest_SI;
+            return static_cast<amrex::ParticleReal>(radius);
         }
 
     };

@@ -16,6 +16,7 @@ m_e_MeV = constants.physical_constants["electron mass energy equivalent in MeV"]
 m_p_MeV = constants.physical_constants["proton mass energy equivalent in MeV"][0]
 
 # CODATA editions of SciPy and ABLASTR may differ at the 1e-9 level
+# (abs=0.0 below: the default absolute tolerance of 1e-12 is larger than the radii)
 rel = 1.0e-5 if Config.precision == "SINGLE" else 1.0e-8
 
 
@@ -32,7 +33,7 @@ def test_radius_classical_species(species, r_c):
     ref = RefPart()
     ref.set_species(species)
 
-    assert ref.radius_classical_m == pytest.approx(r_c, rel=rel)
+    assert ref.radius_classical_m == pytest.approx(r_c, rel=rel, abs=0.0)
 
 
 def test_radius_classical_scaling():
@@ -40,4 +41,4 @@ def test_radius_classical_scaling():
     ref = RefPart()
     ref.set_charge_qe(-2.0).set_mass_MeV(3.0 * m_e_MeV)
 
-    assert ref.radius_classical_m == pytest.approx(r_e * 2.0**2 / 3.0, rel=rel)
+    assert ref.radius_classical_m == pytest.approx(r_e * 2.0**2 / 3.0, rel=rel, abs=0.0)

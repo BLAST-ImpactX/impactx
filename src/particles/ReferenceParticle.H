@@ -347,15 +347,17 @@ namespace impactx
         amrex::ParticleReal
         radius_classical_m () const
         {
-            using namespace amrex::literals;
-            using amrex::Math::powi;
+            // mu_0 / (4 pi) = 1 / (4 pi epsilon_0 c^2), evaluated at compile time
+            constexpr auto mu0_over_4pi = static_cast<amrex::ParticleReal>(1.0 / (
+                4.0 * ablastr::constant::math::pi_v<double> *
+                ablastr::constant::SI::epsilon_0_v<double> *
+                ablastr::constant::SI::c2_v<double>));
 
-            amrex::ParticleReal const E_rest_SI = mass * powi<2>(ablastr::constant::SI::c);
-            constexpr amrex::ParticleReal inv_4pieps = 1.0_prt / (
-                4.0_prt * ablastr::constant::math::pi_v<amrex::ParticleReal> *
-                ablastr::constant::SI::epsilon_0_v<amrex::ParticleReal>);
-            amrex::ParticleReal const radius = inv_4pieps * powi<2>(charge) / E_rest_SI;
-            return radius;
+            // volatile: with fast-math, the compiler could otherwise regroup the product
+            // into mu_0 / (4 pi) * charge^2 = 2.6e-45, which underflows in single precision
+            amrex::ParticleReal const volatile q_over_m = qm_ratio_SI();
+
+            return mu0_over_4pi * charge * q_over_m;
         }
 
     };

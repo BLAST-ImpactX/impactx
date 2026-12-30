@@ -165,7 +165,10 @@ namespace impactx::elements
             // For transmit (default): invalidate if outside aperture
             // For absorb: invalidate if inside aperture
             auto const invalid_mask = m_action == Action::transmit ? !inside_aperture : inside_aperture;
-            amrex::ParticleIDWrapper<T_IdCpu>{idcpu}.make_invalid(invalid_mask);
+            // losses are rare, thus only touch idcpu if needed
+            if (amrex::simd::stdx::any_of(invalid_mask)) {
+                amrex::ParticleIDWrapper<T_IdCpu>{idcpu}.make_invalid(invalid_mask);
+            }
         }
 
         /** Is a position inside the aperture shape centred on the origin?

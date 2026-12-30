@@ -89,7 +89,10 @@ namespace impactx::elements::mixin
 
                 // compare against the aperture boundary
                 auto const mask = u*u + v*v > 1_prt;
-                amrex::ParticleIDWrapper<T_IdCpu>{idcpu}.make_invalid(mask);
+                // losses are rare, thus only touch idcpu if needed
+                if (stdx::any_of(mask)) {
+                    amrex::ParticleIDWrapper<T_IdCpu>{idcpu}.make_invalid(mask);
+                }
             }
         }
 

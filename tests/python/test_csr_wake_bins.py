@@ -27,6 +27,9 @@ pytestmark = pytest.mark.skipif(
 ds = 1.0  # element length in m
 rc = 10.0  # radius of curvature of the bends in m
 
+# beam energy of the tests with ISR: the energy loss of 2e-5 is resolved in single precision
+isr_energy_MeV = 5.0e3
+
 # a short-range wake K0 exp(-sqrt(z / s0)) in V/(C m), tabulated from 0 to 1 cm
 wake_separation = np.linspace(0.0, 0.01, 501)
 wake_z = 4.30355e13 * np.exp(-np.sqrt(wake_separation / 1.75e-3))
@@ -46,6 +49,7 @@ def _kicks(
     short_range_wakefields=False,
     csr_bins=150,
     wake_bins=150,
+    kin_energy_MeV=230.0,
 ):
     """Final pt of each particle, after one slice of an element
 
@@ -69,7 +73,7 @@ def _kicks(
         sim.init_grids()
 
         ref = sim.beam.ref
-        ref.set_species("electron").set_kin_energy_MeV(230.0)
+        ref.set_species("electron").set_kin_energy_MeV(kin_energy_MeV)
         qm_eev = -1.0 / (ref.mass_MeV * 1.0e6)
 
         # a parabolic line density, 1e-10 C in total, on the reference orbit
@@ -124,11 +128,13 @@ def test_exactcfbend_csr(sign, unit, csr):
 
 
 def test_exactcfbend_isr():
-    """ISR acts in an ExactCFbend that bends the reference orbit"""
-    pt = _kicks(_exact_cfbend(1.0 / rc), isr=True)
+    """ISR in an ExactCFbend acts like ISR in an Sbend of the same radius of curvature"""
+    pt_sbend = _kicks(_sbend(rc), isr=True, kin_energy_MeV=isr_energy_MeV)
+    pt_cfbend = _kicks(_exact_cfbend(1.0 / rc), isr=True, kin_energy_MeV=isr_energy_MeV)
 
-    assert np.all(np.isfinite(pt))
-    assert np.any(pt != 0.0)
+    # 4000 particles with a relative spread of 0.6: statistical error of 1% each
+    assert np.mean(pt_sbend) > 0.0
+    assert np.mean(pt_cfbend) == pytest.approx(np.mean(pt_sbend), rel=0.05)
 
 
 def test_exactcfbend_straight():
@@ -139,7 +145,9 @@ def test_exactcfbend_straight():
             ds=ds, k_normal=[0.0, 0.5], k_skew=[0.0, 0.0], nslice=1
         )
 
-    pt = _kicks(make_element, csr="Ultrarelativistic", isr=True)
+    pt = _kicks(
+        make_element, csr="Ultrarelativistic", isr=True, kin_energy_MeV=isr_energy_MeV
+    )
 
     assert np.all(pt == 0.0)
 

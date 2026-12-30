@@ -118,7 +118,7 @@ namespace impactx::elements
             T_Real const & AMREX_RESTRICT px,
             T_Real const & AMREX_RESTRICT py,
             T_Real const & AMREX_RESTRICT pt,
-            [[maybe_unused]] T_IdCpu const & AMREX_RESTRICT idcpu,
+            T_IdCpu & AMREX_RESTRICT idcpu,
             [[maybe_unused]] RefPart const & AMREX_RESTRICT refpart
         ) const
         {
@@ -137,6 +137,17 @@ namespace impactx::elements
 
             // kinematic terms of the exact drift
             auto const kin = kinematic_terms(px, py, pt, m_ibeta);
+
+            // A particle whose transverse momentum exceeds its total momentum has no real
+            // longitudinal momentum (pz^2 <= 0): it lies outside the domain of the exact drift
+            // map. Flag it invalid at the source, mirroring the exact bend (ExactSbend), instead
+            // of the otherwise unguarded sqrt(<0) = NaN poisoning the whole-beam moments. The
+            // mask is a comparison, so it survives -ffast-math.
+            auto const outside = kin.pz2 <= 0_prt;
+            // losses are rare, thus only touch idcpu if needed
+            if (amrex::simd::stdx::any_of(outside)) {
+                amrex::ParticleIDWrapper<T_IdCpu>{idcpu}.make_invalid(outside);
+            }
 
             // advance position and momentum (exact drift)
             x = xout + m_slice_ds * px * kin.inv_pz;
@@ -215,7 +226,7 @@ namespace impactx::elements
             [[maybe_unused]] T_Real const & AMREX_RESTRICT sx,
             [[maybe_unused]] T_Real const & AMREX_RESTRICT sy,
             [[maybe_unused]] T_Real const & AMREX_RESTRICT sz,
-            T_IdCpu const & AMREX_RESTRICT idcpu,
+            T_IdCpu & AMREX_RESTRICT idcpu,
             RefPart const & AMREX_RESTRICT refpart
         ) const
         {

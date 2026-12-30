@@ -41,7 +41,7 @@ install(TARGETS synmadx
 # Python bindings
 if(ImpactX_PYTHON)
     nanobind_add_module(pysynmadx
-        NB_STATIC NB_SUPPRESS_WARNINGS NOMINSIZE
+        ${_ImpactX_NB_ARGS} NB_SUPPRESS_WARNINGS NOMINSIZE
         ${ImpactX_SOURCE_DIR}/src/python/synmadx.cpp
     )
     target_link_libraries(pysynmadx PRIVATE synmadx)
@@ -50,6 +50,7 @@ if(ImpactX_PYTHON)
         CXX_VISIBILITY_PRESET "hidden"
         LIBRARY_OUTPUT_DIRECTORY ${CMAKE_PYTHON_OUTPUT_DIRECTORY}/impactx/synmadx
     )
+    impactx_remove_other_abi_module(pysynmadx synmadx_pybind)
     if(ImpactX_PYTHON_IPO)
         impactx_enable_IPO_default(pysynmadx)
     endif()

@@ -50,7 +50,7 @@ class CopyPreBuild(build):
 
 class CMakeExtension(Extension):
     def __init__(self, name, sourcedir=""):
-        Extension.__init__(self, name, sources=[])
+        Extension.__init__(self, name, sources=[], py_limited_api=bool(PY_LIMITED_API))
         self.sourcedir = os.path.abspath(sourcedir)
 
 
@@ -119,6 +119,7 @@ class CMakeBuild(build_ext):
             "-DImpactX_PRECISION=" + ImpactX_PRECISION,
             #'-DImpactX_PARTICLES_PRECISION=' + ImpactX_PARTICLES_PRECISION,
             "-DImpactX_PYTHON:BOOL=ON",
+            "-DImpactX_PYTHON_ABI=" + IMPACTX_PYTHON_ABI,
             "-DImpactX_SIMD=" + ImpactX_SIMD,
             ## dependency control (developers & package managers)
             "-DImpactX_amrex_internal=" + ImpactX_amrex_internal,
@@ -217,6 +218,17 @@ ImpactX_FFT = os.environ.get("IMPACTX_FFT", "OFF")
 ImpactX_MPI = os.environ.get("IMPACTX_MPI", "OFF")
 ImpactX_PRECISION = os.environ.get("IMPACTX_PRECISION", "DOUBLE")
 ImpactX_SIMD = os.environ.get("IMPACTX_SIMD", "OFF")
+
+# Python ABI of the extension modules (see CMake option ImpactX_PYTHON_ABI)
+#   STABLE:  one wheel for Python 3.12 and newer
+#   VERSION: only for the Python version of the build
+IMPACTX_PYTHON_ABI = os.environ.get("IMPACTX_PYTHON_ABI", "STABLE").upper()
+#   STABLE is not available for free-threaded Python and WebAssembly (Pyodide)
+is_wasm = sysconfig.get_platform().startswith("emscripten")
+if is_wasm or sysconfig.get_config_var("Py_GIL_DISABLED"):
+    IMPACTX_PYTHON_ABI = "VERSION"
+PY_LIMITED_API = "cp312" if IMPACTX_PYTHON_ABI == "STABLE" else False
+
 #   already prepared as a list 1;2;3
 ImpactX_SPACEDIM = os.environ.get("IMPACTX_SPACEDIM", "3")
 BUILD_SHARED_LIBS = os.environ.get("IMPACTX_BUILD_SHARED_LIBS", "OFF")
@@ -307,6 +319,7 @@ setup(
     # CMake: self-built as extension module
     ext_modules=cxx_modules,
     cmdclass=cmdclass,
+    options={"bdist_wheel": {"py_limited_api": PY_LIMITED_API}},
     zip_safe=False,
     python_requires=">=3.12",
     tests_require=["numpy", "pandas", "pytest", "pytest-benchmark", "scipy"],

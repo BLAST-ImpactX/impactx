@@ -33,6 +33,17 @@ NB_MODULE(impactx_pybind, m) {
     // make sure AMReX types are known
     auto amr = nb::module_::import_("amrex.space3d");
 
+    // nanobind shares types only between modules that were built with the same Python ABI, a
+    // compatible nanobind version and C++ standard library. Otherwise, it would abort the
+    // Python interpreter below.
+    if (!nb::type<amrex::IntVect>().is_valid()) {
+        throw nb::import_error(
+            "The installed pyAMReX (amrex) was built with an incompatible Python ABI, version of "
+            "nanobind or C++ standard library. Build pyAMReX and ImpactX with the same "
+            "pyAMReX_PYTHON_ABI and ImpactX_PYTHON_ABI, nanobind version and compiler."
+        );
+    }
+
     m.doc() = R"pbdoc(
             impactx_pybind
             --------------

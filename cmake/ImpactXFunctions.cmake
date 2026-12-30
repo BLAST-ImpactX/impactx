@@ -384,6 +384,22 @@ function(get_source_version NAME SOURCE_DIR)
 endfunction ()
 
 
+# Remove a Python module that an earlier build with the other Python ABI left in the output
+# directory. Python would load the outdated file, because it prefers modules that are built
+# for exactly its version, or it would become part of a wheel.
+#
+function(impactx_remove_other_abi_module target module_name)
+    get_target_property(MODULE_DIR ${target} LIBRARY_OUTPUT_DIRECTORY)
+    get_target_property(MODULE_SUFFIX ${target} SUFFIX)
+    # set by nanobind: file name endings for one Python version and for the stable ABI
+    foreach(OTHER_SUFFIX IN ITEMS "${NB_SUFFIX}" "${NB_SUFFIX_S}")
+        if(OTHER_SUFFIX AND NOT OTHER_SUFFIX STREQUAL MODULE_SUFFIX)
+            file(REMOVE "${MODULE_DIR}/${module_name}${OTHER_SUFFIX}")
+        endif()
+    endforeach()
+endfunction()
+
+
 # Prints a summary of ImpactX options at the end of the CMake configuration
 #
 function(impactx_print_summary)
@@ -437,6 +453,9 @@ function(impactx_print_summary)
     message("    OPTIMIZE_ALIGNMENT: ${ImpactX_OPTIMIZE_ALIGNMENT}")
     message("    PRECISION: ${ImpactX_PRECISION}")
     message("    PYTHON: ${ImpactX_PYTHON}")
+    if(ImpactX_PYTHON)
+        message("    PYTHON ABI: ${ImpactX_PYTHON_ABI}")
+    endif()
     message("    OPENPMD: ${ImpactX_OPENPMD}")
     #message("    SENSEI: ${ImpactX_SENSEI}")
     message("")

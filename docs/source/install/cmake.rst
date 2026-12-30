@@ -516,6 +516,7 @@ CMake Option                  Default & Values                               Des
 ``ImpactX_pyamrex_repo``      ``https://github.com/AMReX-Codes/pyamrex.git`` Repository URI to pull and build pyAMReX from
 ``ImpactX_pyamrex_branch``    *we set and maintain a compatible commit*      Repository branch for ``ImpactX_pyamrex_repo``
 ``ImpactX_pyamrex_internal``  **ON**/OFF                                     Needs a pre-installed pyAMReX module if set to ``OFF``
+``ImpactX_PYTHON_ABI``        **STABLE**/VERSION                             Python bindings for Python 3.12+ or only for this Python version
 ``ImpactX_PYTHON_IPO``        **ON**/OFF                                     Build Python w/ interprocedural/link optimization (IPO/LTO)
 ``ImpactX_nanobind_src``      *None*                                         Path to nanobind source directory (preferred if set)
 ``ImpactX_nanobind_repo``     ``https://github.com/wjakob/nanobind.git``     Repository URI to pull and build nanobind from
@@ -564,6 +565,7 @@ Environment Variable          Default & Values                             Descr
 ``IMPACTX_PYAMREX_REPO``      *None (uses cmake default)*                  Repository URI to pull and build pyAMReX from
 ``IMPACTX_PYAMREX_BRANCH``    *None (uses cmake default)*                  Repository branch for ``IMPACTX_PYAMREX_REPO``
 ``IMPACTX_PYAMREX_INTERNAL``  **ON**/OFF                                   Needs a pre-installed pyAMReX library if set to ``OFF``
+``IMPACTX_PYTHON_ABI``        **STABLE**/VERSION                           Python bindings for Python 3.12+ or only for this Python version
 ``IMPACTX_OPENPMD_SRC``       *None*                                       Absolute path to openPMD-api source directory (preferred if set)
 ``IMPACTX_OPENPMD_REPO``      *None (uses cmake default)*                  Repository URI to pull and build openPMD-api from
 ``IMPACTX_OPENPMD_BRANCH``    *None (uses cmake default)*                  Repository branch for ``IMPACTX_OPENPMD_REPO``

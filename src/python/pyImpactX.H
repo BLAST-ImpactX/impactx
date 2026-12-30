@@ -53,23 +53,48 @@ namespace impactx::python
         if (PyErr_WarnEx(category, message, stack_level) != 0) { throw nb::python_error(); }
     }
 
+    /** Position of the attribute dictionary inside the Python objects of a bound class
+     *
+     * Zero if the class has no such dictionary. Python classes that derive from T inherit it.
+     *
+     * @tparam T the bound C++ class
+     */
+    template<typename T>
+    inline Py_ssize_t attributes_offset = 0;
+
+    /** Store the position of the attribute dictionary for the garbage collector hooks of a class
+     *
+     * Call this once after binding a class that uses visit_attributes and clear_attributes. The
+     * stable Python ABI does not give access to this value from C, and the hooks themselves must
+     * not call into Python.
+     */
+    template<typename T_PyClass>
+    void register_attributes (T_PyClass const & cl)
+    {
+        attributes_offset<typename T_PyClass::Type> = nb::cast<Py_ssize_t>(cl.attr("__dictoffset__"));
+    }
+
     /** Show the cyclic garbage collector the type and the attributes of a Python object
      *
      * A class with its own ``Py_tp_traverse`` slot calls this first and then visits the Python
      * objects that its C++ members hold, if ``nb::inst_ready``.
+     *
+     * @tparam T the bound C++ class, @see register_attributes
      */
-    inline int visit_attributes (PyObject * self, visitproc visit, void * arg)
+    template<typename T>
+    int visit_attributes (PyObject * self, visitproc visit, void * arg)
     {
         Py_VISIT(Py_TYPE(self));
-        Py_ssize_t const offset = Py_TYPE(self)->tp_dictoffset;
+        Py_ssize_t const offset = attributes_offset<T>;
         if (offset > 0) { Py_VISIT(*reinterpret_cast<PyObject **>(reinterpret_cast<char *>(self) + offset)); }
         return 0;
     }
 
     /** Remove the attributes of a Python object to break a reference cycle, @see visit_attributes */
-    inline void clear_attributes (PyObject * self)
+    template<typename T>
+    void clear_attributes (PyObject * self)
     {
-        Py_ssize_t const offset = Py_TYPE(self)->tp_dictoffset;
+        Py_ssize_t const offset = attributes_offset<T>;
         if (offset > 0) { Py_CLEAR(*reinterpret_cast<PyObject **>(reinterpret_cast<char *>(self) + offset)); }
     }
 

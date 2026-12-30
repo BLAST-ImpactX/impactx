@@ -72,7 +72,7 @@ namespace
     /** Show the cyclic garbage collector the user-defined hooks, which can refer to the simulation */
     int traverse_impactx (PyObject * self, visitproc visit, void * arg)
     {
-        if (int const stop = impactx::python::visit_attributes(self, visit, arg)) { return stop; }
+        if (int const stop = impactx::python::visit_attributes<ImpactX>(self, visit, arg)) { return stop; }
 
         // also called for objects that are not constructed yet
         if (!nb::inst_ready(self)) { return 0; }
@@ -86,7 +86,7 @@ namespace
     /** Break the reference cycles of an unreachable simulation */
     int clear_impactx (PyObject * self)
     {
-        impactx::python::clear_attributes(self);
+        impactx::python::clear_attributes<ImpactX>(self);
         if (nb::inst_ready(self)) { nb::inst_ptr<ImpactX>(self)->m_hook.clear(); }
         return 0;
     }
@@ -104,6 +104,7 @@ void init_ImpactX (nb::module_& m)
         m, "ImpactX",
         nb::dynamic_attr(), nb::is_weak_referenceable(), nb::type_slots(impactx_slots)
     );
+    impactx::python::register_attributes(impactx);
 
     nb::bind_map<ImpactXHooks>(m, "UnorderedMap");
 

@@ -306,7 +306,7 @@ namespace
      */
     int traverse_programmable (PyObject * self, visitproc visit, void * arg)
     {
-        if (int const stop = impactx::python::visit_attributes(self, visit, arg)) { return stop; }
+        if (int const stop = impactx::python::visit_attributes<elements::Programmable>(self, visit, arg)) { return stop; }
 
         // also called for objects that are not constructed yet
         if (!nb::inst_ready(self)) { return 0; }
@@ -320,7 +320,7 @@ namespace
     /** Break the reference cycles of an unreachable Programmable element */
     int clear_programmable (PyObject * self)
     {
-        impactx::python::clear_attributes(self);
+        impactx::python::clear_attributes<elements::Programmable>(self);
         if (!nb::inst_ready(self)) { return 0; }
         auto & el = *nb::inst_ptr<elements::Programmable>(self);
         el.m_push = nullptr;
@@ -2166,6 +2166,7 @@ void init_elements(nb::module_& m)
     register_copy(py_PolygonAperture);
 
     auto py_Programmable = bind_element<Programmable, mixin::Named>(me, "Programmable", nb::dynamic_attr(), nb::type_slots(programmable_slots));
+    impactx::python::register_attributes(py_Programmable);
     py_Programmable
         .def("__repr__",
              [](Programmable const & prg) {

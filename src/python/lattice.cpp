@@ -107,7 +107,7 @@ namespace
      */
     int traverse_lattice (PyObject * self, visitproc visit, void * arg)
     {
-        if (int const stop = impactx::python::visit_attributes(self, visit, arg)) { return stop; }
+        if (int const stop = impactx::python::visit_attributes<Lattice>(self, visit, arg)) { return stop; }
 
         // also called for objects that are not constructed yet
         if (!nb::inst_ready(self)) { return 0; }
@@ -127,7 +127,7 @@ namespace
      */
     int clear_lattice (PyObject * self)
     {
-        impactx::python::clear_attributes(self);
+        impactx::python::clear_attributes<Lattice>(self);
         return 0;
     }
 
@@ -194,6 +194,7 @@ void init_lattice(nb::module_& me)
         me, "KnownElementsList",
         nb::dynamic_attr(), nb::is_weak_referenceable(), nb::type_slots(lattice_slots)
     );
+    impactx::python::register_attributes(kel);
 
     /** The element a Python object refers to, as an identity key
      *

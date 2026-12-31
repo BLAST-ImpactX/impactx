@@ -288,6 +288,8 @@ add_impactx_test(FODO-exact.py
 
 # Python: FODO Cell w/ programmed element for the Drifts ######################
 #
+# The script keeps no variable for sim.beam.ref on purpose: the analysis checks
+# via s_ref that hooks modify the reference particle of the beam and not a copy.
 add_impactx_test(FODO.programmable.py
     examples/fodo_programmable/run_fodo_programmable.py
     OFF  # ImpactX MPI-parallel

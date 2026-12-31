@@ -86,10 +86,10 @@ set(ImpactX_pyamrex_src ""
 
 # Git fetcher
 option(ImpactX_pyamrex_internal "Download & build pyAMReX" ON)
-set(ImpactX_pyamrex_repo "https://github.com/AMReX-Codes/pyamrex.git"
+set(ImpactX_pyamrex_repo "https://github.com/BenWibking/pyamrex.git"
     CACHE STRING
     "Repository URI to pull and build pyamrex from if(ImpactX_pyamrex_internal)")
-set(ImpactX_pyamrex_branch "26.11"
+set(ImpactX_pyamrex_branch "7d939a31fcc653d422797da7ccb8c2723c15bbec"
     CACHE STRING
     "Repository branch for ImpactX_pyamrex_repo if(ImpactX_pyamrex_internal)")
 

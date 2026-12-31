@@ -541,15 +541,15 @@ element_name) );
 
             m_lattice.emplace_back( ThinDipole(theta, rc, a["dx"], a["dy"], a["rotation_degree"], b["aperture_x"], b["aperture_y"], element_name) );
 
-        } else if (element_type == "magnetostatic_vector_potential")
+        } else if (element_type == "applied_field")
         {
             auto const [ds, nslice] = detail::query_ds(pp_element, nslice_default);
-            auto a = detail::query_alignment<MagnetostaticVectorPotential>(pp_element);
-            auto b = detail::query_aperture<MagnetostaticVectorPotential>(pp_element);
+            auto a = detail::query_alignment<AppliedField>(pp_element);
+            auto b = detail::query_aperture<AppliedField>(pp_element);
 
-            int unit = MagnetostaticVectorPotential::DEFAULT_unit;
-            int int_order = MagnetostaticVectorPotential::DEFAULT_int_order;
-            int mapsteps = MagnetostaticVectorPotential::DEFAULT_mapsteps;
+            int unit = AppliedField::DEFAULT_unit;
+            int int_order = AppliedField::DEFAULT_int_order;
+            int mapsteps = AppliedField::DEFAULT_mapsteps;
             pp_element.queryAddWithParser("unit", unit);
             pp_element.queryAddWithParser("int_order", int_order);
             pp_element.queryAddWithParser("mapsteps", mapsteps);
@@ -561,7 +561,7 @@ element_name) );
                 return f;
             };
 
-            m_lattice.emplace_back(MagnetostaticVectorPotential(
+            m_lattice.emplace_back(AppliedField(
                 ds,
                 unit,
                 formula("A_x(x,y,z)"),

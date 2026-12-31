@@ -81,8 +81,8 @@ def create_soft_quadrupole(name="quad"):
 
 
 def create_vector_potential(name="vp"):
-    """Create a MagnetostaticVectorPotential element with a quadrupole potential."""
-    return elements.MagnetostaticVectorPotential(
+    """Create a AppliedField element with a quadrupole potential."""
+    return elements.AppliedField(
         name=name,
         ds=0.5,
         unit=0,
@@ -301,7 +301,7 @@ def push(sim, el):
 
 
 def quad():
-    return elements.MagnetostaticVectorPotential(
+    return elements.AppliedField(
         ds=0.5, dazdx="-g*x", dazdy="g*y", mapsteps=4
     )
 

@@ -7,8 +7,8 @@
  * Authors: Chad Mitchell, Axel Huebl
  * License: BSD-3-Clause-LBNL
  */
-#ifndef IMPACTX_MAGNETOSTATIC_VECTOR_POTENTIAL_H
-#define IMPACTX_MAGNETOSTATIC_VECTOR_POTENTIAL_H
+#ifndef IMPACTX_APPLIED_FIELD_H
+#define IMPACTX_APPLIED_FIELD_H
 
 #include "particles/ImpactXParticleContainer.H"
 #include "mixin/gpuelement.H"
@@ -41,16 +41,16 @@ namespace impactx::elements
      *
      * This is what a particle-push kernel is handed. It owns nothing: the user-defined
      * formulas reach it as compiled, non-owning executors, prepared by
-     * @see MagnetostaticVectorPotentialGPU::make_particle_pusher for the lifetime of one
+     * @see AppliedFieldGPU::make_particle_pusher for the lifetime of one
      * element slice.
      */
-    struct MagnetostaticVectorPotentialPusher
-    : public mixin::ParticlePush<MagnetostaticVectorPotentialPusher>,
+    struct AppliedFieldPusher
+    : public mixin::ParticlePush<AppliedFieldPusher>,
       public mixin::Thick,
       public mixin::Alignment,
       public mixin::PipeAperture
     {
-        static constexpr auto type = "MagnetostaticVectorPotential";
+        static constexpr auto type = "AppliedField";
         using PType = ImpactXParticleContainer::ParticleType;
 
         static constexpr int DEFAULT_unit = 0;
@@ -73,7 +73,7 @@ namespace impactx::elements
          *        particle push in the applied fields
          * @param nslice number of slices used for the application of space charge
          */
-        MagnetostaticVectorPotentialPusher (
+        AppliedFieldPusher (
             amrex::ParticleReal ds,
             int unit,
             amrex::ParticleReal dx,
@@ -101,7 +101,7 @@ namespace impactx::elements
         void reverse () { Thick::reverse(); }
 
         /** Push all particles on a tile */
-        using mixin::ParticlePush<MagnetostaticVectorPotentialPusher>::operator();
+        using mixin::ParticlePush<AppliedFieldPusher>::operator();
 
         /** Compute and cache the constants for the push.
          *
@@ -331,12 +331,12 @@ namespace impactx::elements
     /** A user-defined magnetostatic vector potential: the canonical element that owns its formulas.
      *
      * The reference-particle push, serialization and finalization run here on the host.
-     * Particle pushes run against @see MagnetostaticVectorPotentialPusher.
+     * Particle pushes run against @see AppliedFieldPusher.
      */
-    struct MagnetostaticVectorPotentialGPU
-    : public mixin::BeamOptic<MagnetostaticVectorPotentialGPU>,
-      public mixin::LinearTransport<MagnetostaticVectorPotentialGPU, false>,
-      public MagnetostaticVectorPotentialPusher
+    struct AppliedFieldGPU
+    : public mixin::BeamOptic<AppliedFieldGPU>,
+      public mixin::LinearTransport<AppliedFieldGPU, false>,
+      public AppliedFieldPusher
     {
         /** Symplectic integration in a user-defined magnetostatic vector
          *  potential, using the exact Hamiltonian, which includes all
@@ -375,7 +375,7 @@ namespace impactx::elements
          *        particle push in the applied fields
          * @param nslice number of slices used for the application of space charge
          */
-        MagnetostaticVectorPotentialGPU (
+        AppliedFieldGPU (
             amrex::ParticleReal ds,
             int unit = DEFAULT_unit,
             std::string str_ax = "0",
@@ -395,7 +395,7 @@ namespace impactx::elements
             int mapsteps = DEFAULT_mapsteps,
             int nslice = DEFAULT_nslice
         )
-          : MagnetostaticVectorPotentialPusher(ds, unit, dx, dy, rotation_degree,
+          : AppliedFieldPusher(ds, unit, dx, dy, rotation_degree,
                                                aperture_x, aperture_y, int_order, mapsteps, nslice),
             m_potential{
                 {std::move(str_ax),    variables()},
@@ -420,21 +420,21 @@ namespace impactx::elements
         static void check (int unit, int int_order, int mapsteps)
         {
             if (unit != 0 && unit != 1)
-                throw std::invalid_argument("MagnetostaticVectorPotential: unit must be 0 or 1.");
+                throw std::invalid_argument("AppliedField: unit must be 0 or 1.");
             if (int_order != 2 && int_order != 4 && int_order != 6)
-                throw std::invalid_argument("MagnetostaticVectorPotential: The order used for symplectic integration must be 2, 4 or 6.");
+                throw std::invalid_argument("AppliedField: The order used for symplectic integration must be 2, 4 or 6.");
             if (mapsteps <= 0)
-                throw std::invalid_argument("MagnetostaticVectorPotential: mapsteps must be > 0!");
+                throw std::invalid_argument("AppliedField: mapsteps must be > 0!");
         }
 
         /** The variables of the user-defined formulas */
         static amrex::Vector<std::string> variables () { return {"x", "y", "z"}; }
 
         /** Push all particles */
-        using mixin::BeamOptic<MagnetostaticVectorPotentialGPU>::operator();
+        using mixin::BeamOptic<AppliedFieldGPU>::operator();
 
         /** This pushes the covariance matrix. */
-        using mixin::LinearTransport<MagnetostaticVectorPotentialGPU, false>::operator();
+        using mixin::LinearTransport<AppliedFieldGPU, false>::operator();
 
         /** This pushes the reference particle.
          *
@@ -480,9 +480,9 @@ namespace impactx::elements
          * @param refpart reference particle, already advanced for this slice
          * @return a resource-free pusher holding compiled views of the formulas
          */
-        [[nodiscard]] MagnetostaticVectorPotentialPusher make_particle_pusher (RefPart const & refpart) const
+        [[nodiscard]] AppliedFieldPusher make_particle_pusher (RefPart const & refpart) const
         {
-            MagnetostaticVectorPotentialPusher pusher = *this;
+            AppliedFieldPusher pusher = *this;
             pusher.compute_constants(refpart);
             pusher.m_ax    = m_potential.ax.executor();
             pusher.m_ay    = m_potential.ay.executor();
@@ -512,11 +512,11 @@ namespace impactx::elements
         VectorPotentialFormulas m_potential;
     };
 
-    /** MagnetostaticVectorPotential: GPU state plus common host-only metadata */
-    using MagnetostaticVectorPotential = Element<MagnetostaticVectorPotentialGPU>;
+    /** AppliedField: GPU state plus common host-only metadata */
+    using AppliedField = Element<AppliedFieldGPU>;
 
 } // namespace impactx::elements
 
-IMPACTX_PUSH_EXTERN_TEMPLATE(impactx::elements::MagnetostaticVectorPotentialGPU)
+IMPACTX_PUSH_EXTERN_TEMPLATE(impactx::elements::AppliedFieldGPU)
 
-#endif // IMPACTX_MAGNETOSTATIC_VECTOR_POTENTIAL_H
+#endif // IMPACTX_APPLIED_FIELD_H

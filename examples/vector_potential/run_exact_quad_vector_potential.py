@@ -64,7 +64,7 @@ monitor1 = elements.BeamMonitor("monitor", backend="h5")
 # element names consistent with HTU_base_lattice_matched.lte Elegant input
 
 drift1 = elements.ExactDrift(name="drift1", ds=0.046, nslice=ns)
-quad1 = elements.MagnetostaticVectorPotential(
+quad1 = elements.AppliedField(
     name="quad1",
     ds=0.02903,
     dazdx="-207.0*x",
@@ -73,7 +73,7 @@ quad1 = elements.MagnetostaticVectorPotential(
     mapsteps=5,
     nslice=ns,
 )
-quad2 = elements.MagnetostaticVectorPotential(
+quad2 = elements.AppliedField(
     name="quad2",
     ds=0.02903,
     dazdx="207.0*x",

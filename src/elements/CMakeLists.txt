@@ -1,6 +1,7 @@
 target_sources(lib
   PRIVATE
     Aperture.cpp
+    AppliedField.cpp
     Buncher.cpp
     CFbend.cpp
     ChrDrift.cpp
@@ -18,7 +19,6 @@ target_sources(lib
     ExactSbend.cpp
     Kicker.cpp
     LinearMap.cpp
-    MagnetostaticVectorPotential.cpp
     Multipole.cpp
     NonlinearLens.cpp
     PlaneXYRot.cpp

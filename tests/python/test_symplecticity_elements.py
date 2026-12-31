@@ -367,9 +367,9 @@ VECTOR_POTENTIALS = {
 
 @pytest.mark.parametrize("int_order", [2, 4, 6])
 @pytest.mark.parametrize("potential", list(VECTOR_POTENTIALS))
-def test_MagnetostaticVectorPotential(sim, potential, int_order):
+def test_AppliedField(sim, potential, int_order):
     check_symplectic(
-        elements.MagnetostaticVectorPotential(
+        elements.AppliedField(
             int_order=int_order,
             nslice=nslice,
             **VECTOR_POTENTIALS[potential],

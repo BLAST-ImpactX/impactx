@@ -402,7 +402,7 @@ def all_elements():
     )
 
     lattice.append(
-        elements.MagnetostaticVectorPotential(
+        elements.AppliedField(
             ds=0.5,
             unit=1,
             ax="-0.05*y",
@@ -421,7 +421,7 @@ def all_elements():
             int_order=4,
             mapsteps=3,
             nslice=2,
-            name="test_magnetostaticvectorpotential",
+            name="test_appliedfield",
         )
     )
 

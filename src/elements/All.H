@@ -11,6 +11,7 @@
 #define IMPACTX_ELEMENTS_ALL_H
 
 #include "Aperture.H"
+#include "AppliedField.H"
 #include "Buncher.H"
 #include "CFbend.H"
 #include "ChrDrift.H"
@@ -29,7 +30,6 @@
 #include "ExactSbend.H"
 #include "Kicker.H"
 #include "LinearMap.H"
-#include "MagnetostaticVectorPotential.H"
 #include "Marker.H"
 #include "Multipole.H"
 #include "NonlinearLens.H"
@@ -58,6 +58,7 @@ namespace impactx::elements
     using KnownElements = std::variant<
         Empty, /* must be first, so KnownElements creates a default constructor */
         Aperture,
+        AppliedField,
         Buncher,
         CFbend,
         ChrAcc,
@@ -76,7 +77,6 @@ namespace impactx::elements
         ExactSbend,
         Kicker,
         LinearMap,
-        MagnetostaticVectorPotential,
         Marker,
         Multipole,
         NonlinearLens,

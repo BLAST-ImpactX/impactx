@@ -1122,7 +1122,7 @@ This element is defined via ``<linear_map_name>.type = linear_map`` and requires
     Horizontal / vertical half-aperture (elliptical).
 
 
-``magnetostatic_vector_potential``
+``applied_field``
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 Symplectic integration in a user-defined magnetostatic vector potential, using the exact Hamiltonian, which includes all
@@ -1137,15 +1137,15 @@ Here, ``z`` is measured from the center of the element: it runs from ``-ds/2`` a
 A formula that is not set is zero.
 The reference particle moves on a straight line through the element.
 
-This element is defined via ``<magnetostatic_vector_potential_name>.type = magnetostatic_vector_potential`` and requires these additional parameters:
+This element is defined via ``<applied_field_name>.type = applied_field`` and requires these additional parameters:
 
-.. pp:param:: <magnetostatic_vector_potential_name>.ds
+.. pp:param:: <applied_field_name>.ds
     :type: ``float``
     :unit: m
 
     The segment length.
 
-.. pp:param:: <magnetostatic_vector_potential_name>.unit
+.. pp:param:: <applied_field_name>.unit
     :type: ``integer``
     :default: ``0``
 
@@ -1153,95 +1153,95 @@ This element is defined via ``<magnetostatic_vector_potential_name>.type = magne
     By default (``0``), the vector potential is normalized by the magnetic rigidity of the reference particle.
     Use ``1`` to specify it in SI units.
 
-.. pp:param:: <magnetostatic_vector_potential_name>.A_x(x,y,z)
+.. pp:param:: <applied_field_name>.A_x(x,y,z)
     :type: ``string``
     :unit: dimensionless OR T-m
     :default: ``0``
 
     Formula for the horizontal component of the vector potential.
 
-.. pp:param:: <magnetostatic_vector_potential_name>.A_y(x,y,z)
+.. pp:param:: <applied_field_name>.A_y(x,y,z)
     :type: ``string``
     :unit: dimensionless OR T-m
     :default: ``0``
 
     Formula for the vertical component of the vector potential.
 
-.. pp:param:: <magnetostatic_vector_potential_name>.dA_x/dx(x,y,z)
+.. pp:param:: <applied_field_name>.dA_x/dx(x,y,z)
     :type: ``string``
     :unit: 1/m OR T
     :default: ``0``
 
     Formula for the x-derivative of the horizontal component of the vector potential.
 
-.. pp:param:: <magnetostatic_vector_potential_name>.dA_x/dy(x,y,z)
+.. pp:param:: <applied_field_name>.dA_x/dy(x,y,z)
     :type: ``string``
     :unit: 1/m OR T
     :default: ``0``
 
     Formula for the y-derivative of the horizontal component of the vector potential.
 
-.. pp:param:: <magnetostatic_vector_potential_name>.dA_y/dx(x,y,z)
+.. pp:param:: <applied_field_name>.dA_y/dx(x,y,z)
     :type: ``string``
     :unit: 1/m OR T
     :default: ``0``
 
     Formula for the x-derivative of the vertical component of the vector potential.
 
-.. pp:param:: <magnetostatic_vector_potential_name>.dA_y/dy(x,y,z)
+.. pp:param:: <applied_field_name>.dA_y/dy(x,y,z)
     :type: ``string``
     :unit: 1/m OR T
     :default: ``0``
 
     Formula for the y-derivative of the vertical component of the vector potential.
 
-.. pp:param:: <magnetostatic_vector_potential_name>.dA_z/dx(x,y,z)
+.. pp:param:: <applied_field_name>.dA_z/dx(x,y,z)
     :type: ``string``
     :unit: 1/m OR T
     :default: ``0``
 
     Formula for the x-derivative of the longitudinal component of the vector potential.
 
-.. pp:param:: <magnetostatic_vector_potential_name>.dA_z/dy(x,y,z)
+.. pp:param:: <applied_field_name>.dA_z/dy(x,y,z)
     :type: ``string``
     :unit: 1/m OR T
     :default: ``0``
 
     Formula for the y-derivative of the longitudinal component of the vector potential.
 
-.. pp:param:: <magnetostatic_vector_potential_name>.dx/dy
-    :link_aliases: <magnetostatic_vector_potential_name>.dx <magnetostatic_vector_potential_name>.dy
+.. pp:param:: <applied_field_name>.dx/dy
+    :link_aliases: <applied_field_name>.dx <applied_field_name>.dy
     :type: ``float``
     :unit: m
 
     Horizontal / vertical translation error.
 
-.. pp:param:: <magnetostatic_vector_potential_name>.rotation
+.. pp:param:: <applied_field_name>.rotation
     :type: ``float``
     :unit: degree
 
     Rotation error in the transverse plane.
 
-.. pp:param:: <magnetostatic_vector_potential_name>.aperture_x/y
-    :link_aliases: <magnetostatic_vector_potential_name>.aperture_x <magnetostatic_vector_potential_name>.aperture_y
+.. pp:param:: <applied_field_name>.aperture_x/y
+    :link_aliases: <applied_field_name>.aperture_x <applied_field_name>.aperture_y
     :type: ``float``
     :unit: m
 
     Horizontal / vertical half-aperture (elliptical).
 
-.. pp:param:: <magnetostatic_vector_potential_name>.int_order
+.. pp:param:: <applied_field_name>.int_order
     :type: ``integer``
     :default: ``2``
 
     The order used for symplectic integration (2, 4, or 6).
 
-.. pp:param:: <magnetostatic_vector_potential_name>.mapsteps
+.. pp:param:: <applied_field_name>.mapsteps
     :type: ``integer``
     :default: ``10``
 
     Number of integration steps per slice used for symplectic integration.
 
-.. pp:param:: <magnetostatic_vector_potential_name>.nslice
+.. pp:param:: <applied_field_name>.nslice
     :type: ``integer``
     :default: ``1``
 

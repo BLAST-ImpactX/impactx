@@ -288,8 +288,8 @@ def test_LinearMap(benchmark, sim):
 
 
 # Note: has no spin support
-def test_MagnetostaticVectorPotential(benchmark, sim):
-    el = elements.MagnetostaticVectorPotential(
+def test_AppliedField(benchmark, sim):
+    el = elements.AppliedField(
         name="quad1",
         ds=1.0,
         unit=0,

@@ -278,7 +278,7 @@ with open("./requirements.txt") as f:
 setup(
     name="impactx",
     # note PEP-440 syntax: x.y.zaN but x.y.z.devN
-    version="26.10",
+    version="26.11",
     packages=["impactx"],
     # Python sources:
     package_dir={"": "src/python"},
@@ -288,7 +288,7 @@ setup(
     # wheel/pypi packages:
     maintainer="Axel Huebl, Chad Mitchell, Ji Qiang",
     maintainer_email="axelhuebl@lbl.gov, chadmitchell@lbl.gov, jqiang@lbl.gov",
-    description="ImpactX: the next generation of the IMPACT-Z beam dynamics code",
+    description="High-performance modeling of beam dynamics in particle accelerators with collective effects.",
     long_description=long_description,
     long_description_content_type="text/markdown",
     keywords=(
@@ -330,6 +330,7 @@ setup(
         "Programming Language :: Python :: 3.12",
         "Programming Language :: Python :: 3.13",
         "Programming Language :: Python :: 3.14",
+        "Programming Language :: Python :: 3.15",
         (
             "License :: OSI Approved :: BSD License"
         ),  # TODO: use real SPDX: BSD-3-Clause-LBNL

@@ -7,6 +7,105 @@ This guide covers the changes that need attention when moving an existing script
 build to a newer ImpactX version: changed behavior, replaced APIs, and raised
 requirements. Newest release first.
 
+26.12
+-----
+
+ISR for all particle species
+""""""""""""""""""""""""""""
+
+Incoherent synchrotron radiation (:py:attr:`sim.isr <impactx.ImpactX.isr>`) now supports particles that are not electrons or positrons.
+The energy loss and energy spread use the classical radius :math:`q^2 / (4 \pi \varepsilon_0 m c^2)` of the reference particle instead of the classical electron radius.
+
+**What to check in your scripts:** simulations with ISR of other species, e.g., protons, muons or ions, give different results.
+No change is needed for electrons and positrons.
+
+CSR model selected by name
+""""""""""""""""""""""""""
+
+:py:attr:`sim.csr <impactx.ImpactX.csr>` now selects the model for coherent synchrotron radiation (CSR) by name: ``"Ultrarelativistic"``, the only model so far, or the new ``"SteadyState"`` model for finite :math:`\gamma`.
+``sim.csr = True`` still selects ``"Ultrarelativistic"``, but is deprecated and emits a ``DeprecationWarning``.
+Reading ``sim.csr`` returns the name of the model if CSR is on, instead of ``True``, and ``False`` if it is off.
+
+**What to check in your scripts:** look for ``sim.csr = True`` and select the model by name.
+The results do not change:
+
+.. code-block:: python
+
+   # before
+   sim.csr = True
+
+   # now
+   sim.csr = "Ultrarelativistic"
+
+Also look for comparisons such as ``sim.csr is True`` or ``sim.csr == True``, which are no longer true, and use ``if sim.csr:`` instead.
+
+In inputs files, look for :pp:param:`algo.csr` ``= true`` or ``1``, which are deprecated as well and emit a warning, and select the model by name, too:
+
+.. code-block:: text
+
+   # before
+   algo.csr = true
+
+   # now
+   algo.csr = "Ultrarelativistic"
+
+To turn CSR off, use ``algo.csr = false`` instead of ``0``, which is also deprecated.
+
+``sim.space_charge`` reads back as ``False`` if off
+"""""""""""""""""""""""""""""""""""""""""""""""""""
+
+Reading :py:attr:`sim.space_charge <impactx.ImpactX.space_charge>` now returns ``False`` if space charge is off, instead of the string ``"false"``.
+
+**What to check in your scripts:** look for comparisons such as ``sim.space_charge != "false"``, and use ``if sim.space_charge:`` instead.
+
+``finalize()`` only finalizes AMReX if ImpactX initialized it
+"""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""
+
+:py:meth:`~impactx.ImpactX.finalize` leaves AMReX initialized if the script initialized it, e.g., with ``amrex.space3d.initialize()``.
+Previously, it always finalized AMReX, also for the rest of the script.
+
+**What to check in your scripts:** look for calls to ``amrex.space3d.initialize()``.
+Often, you can remove the calls that initialize and finalize AMReX and let ImpactX manage it.
+Set AMReX options on the simulation instead, before :py:meth:`~impactx.ImpactX.init_grids`:
+
+.. code-block:: python
+
+   # before
+   amr.initialize(["amrex.omp_threads=4", "tiny_profiler.enabled=0"])
+   sim = ImpactX()
+
+   # now
+   sim = ImpactX()
+   sim.omp_threads = 4
+   sim.tiny_profiler = False
+
+If your script still needs to initialize AMReX itself, e.g., for an option that ImpactX does not expose, then it also has to finalize AMReX:
+
+.. code-block:: python
+
+   sim.finalize()
+   amr.finalize()  # add this
+
+``2p5D`` space charge: corrected length scale of the longitudinal kick
+""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""
+
+The longitudinal kick of the ``2p5D`` space charge model depends on a length scale, which is now set by :py:attr:`~impactx.ImpactX.space_charge_gauss_long_scale`, as for ``Gauss2p5D``.
+It defaults to :math:`1.103 \cdot \gamma \cdot \sigma_z` of the current bunch, the typical value for a long bunch in open space.
+Previously, the length scale was fixed to 1 m for all beams, which gave a wrong longitudinal kick unless :math:`\gamma \sigma_z` was close to 1 m.
+The transverse kicks are unchanged.
+
+**What to check in your scripts:** look for ``sim.space_charge = "2p5D"``.
+
+- Rerun these simulations if you rely on the energy spread or the longitudinal phase space, unless the longitudinal kick is disabled.
+- For a long bunch in a conducting pipe, with :math:`\gamma \sigma_z` significantly larger than the pipe radius, set the length scale to the pipe radius:
+
+  .. code-block:: python
+
+     sim.space_charge = "2p5D"
+     sim.space_charge_gauss_long_scale = 25.0e-3  # add this: pipe radius in m
+
+- A value of ``space_charge_gauss_long_scale`` that is already set was ignored by ``2p5D`` and is now used.
+
 26.11
 -----
 

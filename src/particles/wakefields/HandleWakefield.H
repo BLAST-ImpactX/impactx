@@ -11,6 +11,7 @@
 #define HANDLE_WAKEFIELD_H
 
 #include "particles/ImpactXParticleContainer.H"
+#include "initialization/Algorithms.H"
 #include "ChargeBinning.H"
 #include "BendRadius.H"
 #include "ShortRangeWakeElement.H"
@@ -53,11 +54,9 @@ namespace impactx::particles::wakefields
 
         using namespace amrex::literals;
 
+        auto csr = get_csr_algo();
+
         amrex::ParmParse pp_algo("algo");
-
-        bool csr = false;
-        pp_algo.queryAdd("csr", csr);
-
         bool short_range_wakefields = false;
         pp_algo.queryAdd("short_range_wakefields", short_range_wakefields);
 
@@ -70,7 +69,7 @@ namespace impactx::particles::wakefields
             impactx::particles::wakefields::ShortRangeWakeElement(element_variant) : std::nullopt;
 
         // Which effect applies to this very element?
-        bool const apply_csr = csr && rc.has_value();
+        bool const apply_csr = !(csr == CSR_Algo::False) && rc.has_value();
         bool const apply_short_range_wake = short_range_wake.has_value();
 
         // Enter loop if wakefields are turned on
@@ -154,14 +153,18 @@ namespace impactx::particles::wakefields
             }
 
             // The slopes and the wake live on the bin edges bin_min + k * bin_size, k = 0..num_bins.
+            // Exception: the SteadyState CSR wake lives on the bin centers, half a bin above them.
             int const num_edges = num_bins + 1;
+            bool const wake_at_bin_centers = apply_csr && csr == CSR_Algo::SteadyState;
+            amrex::Real const wake_min =
+                wake_at_bin_centers ? bin_min + 0.5_rt * bin_size : bin_min;
 
             // Pre-size on every rank to the (global) wake length.  On the IO
             // processor this is overwritten by the convolution result of the
             // same length.
             amrex::Gpu::DeviceVector<amrex::Real> convolved_wakefield(num_edges, 0.0);
             if (amrex::ParallelDescriptor::IOProcessor()) {
-                if (apply_csr){
+                if (apply_csr && csr == CSR_Algo::Ultrarelativistic){
                     // Slopes of the charge density at the bin edges, with zero charge density below
                     // bin_min: edge k lies between bin k-1 and bin k, edge 0 is the rising edge of bin 0
                     // The CSR wake function is the one between two elementary charges: the force
@@ -200,6 +203,43 @@ namespace impactx::particles::wakefields
 
                     // Call convolution function
                     convolved_wakefield = impactx::particles::wakefields::convolve_fft(slopes, wake_function, bin_size);
+                }
+                if (apply_csr && csr == CSR_Algo::SteadyState){
+                    // The wake function w_l_csr_caseB is the one between two elementary charges and
+                    // positive where it decelerates: the longitudinal force on a particle of
+                    // charge q is -(q/e)^2 times its convolution with the number density, i.e.,
+                    // -(q/e) / e times the one with the deposited line density q w.
+
+                    // Construct the wake function on 2N support
+                    amrex::Gpu::DeviceVector<amrex::Real> wake_function(num_edges*2, 0.0);
+                    amrex::Real *const dptr_wake_function = wake_function.data();
+                    auto const dR = *rc;  // for NVCC capture; set, since CSR applies
+                    amrex::Real const gamma = particle_container.GetRefParticle().gamma();
+                    amrex::Real const charge_factor = particle_container.GetRefParticle().charge_qe()
+                                 / ablastr::constant::SI::q_e;
+
+                    // The wake depends on the separation z = beta * c * dt along the beam, while the
+                    // bins are in the coordinate t = c * dt.
+                    amrex::Real const bin_size_z =
+                        particle_container.GetRefParticle().beta() * bin_size;
+
+                    // Integrated Green function: value i is the wake at the center of a bin from
+                    // the charge in the bin that is i bins closer to the tail, integrated over the
+                    // separations (i-1/2) * bin_size_z to (i+1/2) * bin_size_z. Value 0 is the
+                    // self-wake of a bin. The convolution with the line density in t, multiplied
+                    // with bin_size in convolve_fft, sums over the charge of the bins: we divide by
+                    // bin_size_z for the line density in z.
+                    // CSR acts from tail to head, and the tail is at larger t: the source bin has
+                    // the larger index. These are the negative lags -i, at the indices
+                    // 2 * num_edges - i. The positive lags stay zero.
+                    amrex::ParallelFor(num_edges, [=] AMREX_GPU_DEVICE(int i) {
+                        amrex::Real const s_center = (static_cast<amrex::Real>(i)) * bin_size_z;
+                        int const fft_index = (i == 0) ? 0 : 2 * num_edges - i;
+                        dptr_wake_function[fft_index] = -charge_factor / bin_size_z *
+                              w_l_csr_caseB(s_center, dR, gamma, bin_size_z);
+                    });
+                    // Call convolution function
+                    convolved_wakefield = impactx::particles::wakefields::convolve_fft(charge_distribution, wake_function, bin_size);
                 }
                 if (apply_short_range_wake){
                     // Construct wake function on 2N support: it only acts on trailing particles,
@@ -256,7 +296,7 @@ namespace impactx::particles::wakefields
                 int count = 0;
                 amrex::Real zlocal = 0.0;
                 for (amrex::Real const val : h_wakefield) {
-                    zlocal = bin_min + count*bin_size;
+                    zlocal = wake_min + count*bin_size;
                     std::cout << zlocal << " " << val << " ";
                     outfile << zlocal << " " << val << "\n";
                     count = count + 1;
@@ -266,7 +306,7 @@ namespace impactx::particles::wakefields
             }
 
             // Call function to kick particles with wake
-            impactx::particles::wakefields::WakePush(particle_container, convolved_wakefield, slice_ds, bin_size, t_min);
+            impactx::particles::wakefields::WakePush(particle_container, convolved_wakefield, slice_ds, bin_size, wake_min);
         }
     }
 

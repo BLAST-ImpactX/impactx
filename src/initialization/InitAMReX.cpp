@@ -24,6 +24,12 @@ using amrex::mpidatatypes::MPI_COMM_WORLD;
 
 namespace impactx::initialization
 {
+namespace
+{
+    /** Is AMReX currently initialized, and was it initialized by ImpactX? */
+    bool owns_amrex = false;
+}
+
     void
     default_init_AMReX (int argc, char* argv[])
     {
@@ -37,6 +43,11 @@ namespace impactx::initialization
                     MPI_COMM_WORLD,
                     impactx::initialization::overwrite_amrex_parser_defaults
             );
+
+            // Reset in a callback, because others can finalize our AMReX, too. If they then
+            // initialize AMReX again, that one is not ours.
+            owns_amrex = true;
+            amrex::ExecOnFinalize([]() { owns_amrex = false; });
         }
     }
 
@@ -44,5 +55,14 @@ namespace impactx::initialization
     default_init_AMReX ()
     {
         default_init_AMReX(0, nullptr);
+    }
+
+    void
+    default_finalize_AMReX ()
+    {
+        if (owns_amrex)
+        {
+            amrex::Finalize();
+        }
     }
 } // namespace impactx::initialization

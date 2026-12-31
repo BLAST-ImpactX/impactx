@@ -12,6 +12,7 @@
 #include "initialization/Algorithms.H"
 
 #include <AMReX_BLProfiler.H>
+#include <AMReX_MFIter.H>
 #include <AMReX_REAL.H>       // for Real
 #include <AMReX_SPACE.H>      // for AMREX_D_DECL
 
@@ -47,9 +48,10 @@ namespace impactx::particles::spacecharge
 #ifdef AMREX_USE_OMP
 #pragma omp parallel if (amrex::Gpu::notInLaunchRegion())
 #endif
-            for (amrex::MFIter mfi(phi.at(lev)); mfi.isValid(); ++mfi) {
+            // tiles let the OpenMP threads share a single box
+            for (amrex::MFIter mfi(phi.at(lev), amrex::TilingIfNotGPU()); mfi.isValid(); ++mfi) {
 
-                amrex::Box const bx = mfi.validbox();
+                amrex::Box const bx = mfi.tilebox();
                 auto const phi_arr = (phi.at(lev))[mfi].const_array();
 
                 auto scf_arr_x = space_charge_field[lev]["x"][mfi].array();

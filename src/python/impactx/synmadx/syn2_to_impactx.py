@@ -12,6 +12,7 @@
 # This probably has to be called after all the ImpactX initialization with
 # the reference particle.
 
+import warnings
 from enum import Enum
 
 import numpy as np
@@ -37,6 +38,7 @@ ET = synmadx.element_type
 # nslice_by_elem_type = {
 #     "drift": 1,
 #     "sbend": 6,
+#     "rbend": 6,
 #     "quadrupole": 8,
 #     "sextupole": 1,
 #     "octupole": 1,
@@ -45,6 +47,7 @@ ET = synmadx.element_type
 # }
 nslice_by_elem_type = {
     "drift": 1,
+    "rbend": 1,
     "sbend": 1,
     "quadrupole": 1,
     "sextupole": 1,
@@ -154,45 +157,60 @@ def cnv_sbend(elem, order):
 
     ns = nslice_by_elem_type["sbend"]
     ds = length
+    phi = bendangle * 180 / np.pi
 
-    if not cf:
-        # normal bend, no higher order moments
-        # What kind of screwy program accepts angles in degrees?
-
-        if order == Order.linear:
+    if order == Order.linear and k1s == 0.0:
+        # linear models, the sextupole component is dropped
+        if not cf:
             main_bend_elem = impactx.elements.Sbend(
                 ds=ds, rc=radius_of_curvature, name=nm, nslice=ns, rotation=rot
             )
         else:
-            phi = bendangle * 180 / np.pi
-            main_bend_elem = impactx.elements.ExactSbend(
-                ds=ds, phi=phi, nslice=ns, rotation=rot, name=nm
-            )
-    else:
-        if order == Order.linear:
-            # only do first order bend
             main_bend_elem = impactx.elements.CFbend(
-                ds=ds, rc=radius_of_curvature, k=k1, nslice=ns, name=nm, rotation=rot
+                ds=ds, rc=radius_of_curvature, k=k1, name=nm, nslice=ns, rotation=rot
             )
+    elif not cf:
+        # just a normal bend, use ExactSbend
+        main_bend_elem = impactx.elements.ExactSbend(
+            ds=ds, phi=phi, name=nm, nslice=ns, rotation=rot
+        )
+    else:  # yes cf
+        knormal = []
+        kskew = []
+
+        # is CF, use ExactCFbend
+        if order == Order.linear:
+            # no linear bend model has a skew quadrupole: use moments
+            # up to quadrupole in ExactCFbend
+            warnings.warn(
+                f"{nm}: K1S of a bend needs ExactCFbend, also with Order.linear. "
+                "Its linear map (envelope tracking, transfer maps) ignores K1S.",
+                stacklevel=2,
+            )
+            knormal = [1 / radius_of_curvature, k1]
+            kskew = [0.0, k1s]
         else:
-            # CF bend
+            # all moments
             if k2 == 0.0:
+                # can do first order
                 knormal = [1 / radius_of_curvature, k1]
                 kskew = [0.0, k1s]
             else:
+                # need second order
                 knormal = [1 / radius_of_curvature, k1, k2]
                 kskew = [0.0, k1s, 0.0]
 
-            main_bend_elem = impactx.elements.ExactCFbend(
-                ds=length,
-                k_normal=knormal,
-                k_skew=kskew,
-                int_order=6,
-                mapsteps=6,
-                nslice=ns,
-                name=nm,
-                rotation=rot,
-            )
+        # create bending element
+        main_bend_elem = impactx.elements.ExactCFbend(
+            ds=length,
+            k_normal=knormal,
+            k_skew=kskew,
+            int_order=6,
+            mapsteps=6,
+            nslice=ns,
+            name=nm,
+            rotation=rot,
+        )
 
     # collect the pieces
     ixelem = []
@@ -250,6 +268,7 @@ def cnv_rbend(elem, order):
             rc=radius_of_curvature,
             g=2 * hgap,
             K2=fint,
+            location="entry",
             model=de_model,
             name=nm + "_usedge",
             rotation=rot,
@@ -261,6 +280,7 @@ def cnv_rbend(elem, order):
             rc=radius_of_curvature,
             g=2 * hgap,
             K2=fint,
+            location="exit",
             model=de_model,
             name=nm + "_dsedge",
             rotation=rot,
@@ -271,49 +291,62 @@ def cnv_rbend(elem, order):
     if elem.get_double_attribute("h2", 0.0) != 0.0:
         print("h2 attribute not supported for sbend in ImpactX")
 
-    ns = nslice_by_elem_type["sbend"]
+    ns = nslice_by_elem_type["rbend"]
     ds = length
+    phi = bendangle * 180 / np.pi
 
-    if not cf:
-        # normal bend, no higher order moments
-        # What kind of screwy program accepts angles in degrees?
-
-        if order == Order.linear:
+    if order == Order.linear and k1s == 0.0:
+        # linear models, the sextupole component is dropped
+        if not cf:
             main_bend_elem = impactx.elements.Sbend(
                 ds=ds, rc=radius_of_curvature, name=nm, nslice=ns, rotation=rot
             )
         else:
-            phi = bendangle * 180 / np.pi
-            main_bend_elem = impactx.elements.ExactSbend(
-                ds=ds, phi=phi, nslice=ns, name=nm, rotation=rot
-            )
-
-    else:
-        # CF bend
-
-        if order == Order.linear:
-            # only do linear bend
             main_bend_elem = impactx.elements.CFbend(
-                ds=ds, rc=radius_of_curvature, k=k1, nslice=ns, name=nm
+                ds=ds, rc=radius_of_curvature, k=k1, name=nm, nslice=ns, rotation=rot
             )
+    elif not cf:
+        # just a normal bend, use ExactSbend
+        main_bend_elem = impactx.elements.ExactSbend(
+            ds=ds, phi=phi, name=nm, nslice=ns, rotation=rot
+        )
+    else:  # yes cf
+        knormal = []
+        kskew = []
+
+        # is CF, use ExactCFbend
+        if order == Order.linear:
+            # no linear bend model has a skew quadrupole: use moments
+            # up to quadrupole in ExactCFbend
+            warnings.warn(
+                f"{nm}: K1S of a bend needs ExactCFbend, also with Order.linear. "
+                "Its linear map (envelope tracking, transfer maps) ignores K1S.",
+                stacklevel=2,
+            )
+            knormal = [1 / radius_of_curvature, k1]
+            kskew = [0.0, k1s]
         else:
-            # full CF bend
+            # all moments
             if k2 == 0.0:
+                # can do a first order
                 knormal = [1 / radius_of_curvature, k1]
                 kskew = [0.0, k1s]
             else:
+                # need second order
                 knormal = [1 / radius_of_curvature, k1, k2]
                 kskew = [0.0, k1s, 0.0]
 
-            main_bend_elem = impactx.elements.ExactCFbend(
-                ds=length,
-                k_normal=knormal,
-                k_skew=kskew,
-                int_order=2,
-                nslice=ns,
-                name=nm,
-                rotation=rot,
-            )
+        # create bending element
+        main_bend_elem = impactx.elements.ExactCFbend(
+            ds=length,
+            k_normal=knormal,
+            k_skew=kskew,
+            int_order=6,
+            mapsteps=6,
+            nslice=ns,
+            name=nm,
+            rotation=rot,
+        )
 
     # collect the pieces
     ixelem = []
@@ -378,7 +411,7 @@ def cnv_multipole(elem, order):
     skew_mom[:slen] = kslvect
     elem_list = []
     for i in range(maxlen):
-        # is there anything this order?
+        # is there anything for this order?
         if norm_mom[i] == 0.0 and skew_mom[i] == 0.0:
             pass
         elem_list.append(
@@ -386,7 +419,7 @@ def cnv_multipole(elem, order):
                 multipole=i + 1,
                 K_normal=norm_mom[i],
                 K_skew=skew_mom[i],
-                name=f"{nm}_{order}",
+                name=f"{nm}_{i + 1}",
                 rotation=rot,
             )
         )
@@ -690,21 +723,20 @@ def unroll_impactx_lattice(lattice):
         # drop what the constructor does not take (``type``; ``ds`` of thin elements)
         edict = _filter_kwargs(edict)
 
-        # skipping BeamMonitors for now. They seem to cause trouble
-        if etype == "BeamMonitor":
-            continue
-
         for pname in edict:
             # the name parameter is a string and must be enclosed in quotes,
             # unless the element is unnamed (None).
             # Also location and model parameters on the DipEdge element
             if not firstparm:
                 output_elem = output_elem + ", "
-            if pname == "name" and edict.get(pname) is None:
+            # if the parameter has value None, output it that way
+            if edict.get(pname) is None:
                 output_elem = output_elem + f"{pname}=None"
-            elif pname == "name" or pname == "location" or pname == "model":
-                output_elem = output_elem + f'{pname}="{edict.get(pname)}"'
+            # in general if the type of the parameter is a string, quote and escape it
+            elif type(edict.get(pname)) is str:
+                output_elem = output_elem + f"{pname}={edict.get(pname)!r}"
             else:
+                # just output the parameter and value using the default repr
                 output_elem = output_elem + f"{pname}={edict.get(pname)}"
             firstparm = False
         # close out this element

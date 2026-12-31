@@ -109,7 +109,8 @@ namespace impactx::elements
 
             m_sin_theta = sin_theta;
             m_cos_theta = cos_theta;
-            m_sin_theta_ialpha = sin_theta / alpha;
+            // zero field = drift
+            m_sin_theta_ialpha = alpha != 0.0_prt ? sin_theta / alpha : slice_ds;
             m_neg_alpha_sin_theta = -alpha * sin_theta;
             m_ds_bg2 = slice_ds / betgam2;
 
@@ -326,7 +327,9 @@ namespace impactx::elements
             amrex::ParticleReal const theta = alpha*slice_ds;
             auto const [sin_theta, cos_theta] = amrex::Math::sincos(theta);
 
-            amrex::ParticleReal const sin_theta_ialpha = sin_theta / alpha;
+            // zero field = drift
+            amrex::ParticleReal const sin_theta_ialpha =
+                alpha != 0.0_prt ? sin_theta / alpha : slice_ds;
             amrex::ParticleReal const neg_alpha_sin_theta = -alpha * sin_theta;
             amrex::ParticleReal const ds_bg2 = slice_ds / betgam2;
 

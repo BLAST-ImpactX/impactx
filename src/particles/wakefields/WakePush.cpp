@@ -25,7 +25,7 @@ namespace impactx::particles::wakefields
         amrex::Gpu::DeviceVector<amrex::Real> const & convolved_wakefield,
         amrex::ParticleReal slice_ds,
         amrex::Real bin_size,
-        amrex::Real bin_min
+        amrex::Real wake_min
     )
     {
         BL_PROFILE("impactx::particles::wakefields::WakePush")
@@ -74,17 +74,18 @@ namespace impactx::particles::wakefields
                     amrex::ParticleReal & AMREX_RESTRICT pt = part_pt[i];
 
 #if (defined(AMREX_DEBUG) || defined(DEBUG)) && !defined(AMREX_USE_GPU)
-                    // Position in units of bin_size: the wake value k is at the bin edge v = k
-                    amrex::Real const v = (t - bin_min) * inv_bin_size;
-                    if (v < 0_rt || v > static_cast<amrex::Real>(num_values - 1))
+                    // Position in units of bin_size: the wake value k is at v = k. A wake at the bin
+                    // centers starts half a bin above the lower end of the beam.
+                    amrex::Real const v = (t - wake_min) * inv_bin_size;
+                    if (v < -0.5_rt || v > static_cast<amrex::Real>(num_values - 1))
                     {
                         std::cerr << "Warning: Position out of range for wakefield: " << v << std::endl;
                     }
 #endif
 
-                    // Update longitudinal momentum: interpolate the wake between the bin edges
+                    // Update longitudinal momentum: interpolate the wake between its values
                     amrex::ParticleReal const F_L = InterpolateLinear1D(
-                        t, wakefield_ptr, num_values, bin_min, inv_bin_size);
+                        t, wakefield_ptr, num_values, wake_min, inv_bin_size);
 
 #if (defined(AMREX_DEBUG) || defined(DEBUG)) && !defined(AMREX_USE_GPU)
                     // Check if the force (convolution) values are within a reasonable range

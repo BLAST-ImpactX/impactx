@@ -51,6 +51,11 @@ namespace impactx::particles {
         amrex::ParticleReal const bucket_duration = (ref_beta != 0.0_prt) ? bucket_length / ref_beta : 0.0_prt;
         amrex::ParticleReal const bucket_half_duration = bucket_duration * 0.5_prt;
 
+        // an absorbing boundary marks particles lost
+        if (particle_bc == ParticleBC::absorbing) {
+            pc.set_may_have_lost_particles(true);
+        }
+
         // Loop over refinement levels
         int const nLevel = pc.finestLevel();
         for (int lev = 0; lev <= nLevel; ++lev)

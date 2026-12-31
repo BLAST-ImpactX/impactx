@@ -137,8 +137,12 @@ def test_a_hook_referring_to_its_simulation_is_collected():
     assert observed_sim() is None
 
 
+@pytest.mark.manages_amrex
 def test_finalize_releases_the_hooks_while_amrex_is_up(sim):
-    """Hooks can hold AMReX-backed data; releasing one can register another."""
+    """Hooks can hold AMReX-backed data; releasing one can register another.
+
+    ImpactX initializes AMReX here, so that ``finalize()`` also shuts it down.
+    """
 
     released_with_amrex = []
 

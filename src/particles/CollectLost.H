@@ -21,6 +21,10 @@ namespace impactx
      * will move them to another particle container, store their position when
      * lost and stop pushing them in the beamline.
      *
+     * This looks for lost particles only if the source container records that
+     * particles may have been marked lost since the last collection, and then
+     * clears that record, @see ImpactXParticleContainer::may_have_lost_particles.
+     *
      * @param source the beam particle container that might loose particles
      */
     void collect_lost_particles (ImpactXParticleContainer& source);

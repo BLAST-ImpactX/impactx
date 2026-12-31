@@ -21,6 +21,7 @@ def insert_element_every_ds(
     | impactx.impactx_pybind.elements.ChrDrift
     | impactx.impactx_pybind.elements.ChrPlasmaLens
     | impactx.impactx_pybind.elements.ChrQuad
+    | impactx.impactx_pybind.elements.ChrSoftQuadrupole
     | impactx.impactx_pybind.elements.ConstF
     | impactx.impactx_pybind.elements.BeamMonitor
     | impactx.impactx_pybind.elements.DipEdge

@@ -271,15 +271,95 @@ void init_ImpactX (py::module& m)
             "Compose the collective effect kicks and the element transport in a "
             "second-order, time-symmetric Strang split (default: enabled) or to first order."
         )
-        .def_property("csr",
+        .def_property("sort_intervals",
             [](ImpactX & /* ix */) {
-                return detail::get_or_throw<bool>("algo", "csr");
+                return detail::get_or_throw<int>("algo", "sort_intervals");
+            },
+            [](ImpactX & /* ix */, int const sort_intervals) {
+                amrex::ParmParse pp_algo("algo");
+                pp_algo.add("sort_intervals", sort_intervals);
+            },
+            "Sort particles before charge deposition every this many slice steps; "
+            "do not sort if <= 0 (default: 4 for the CUDA and HIP backends, otherwise -1)."
+        )
+        .def_property("sort_particles_for_deposition",
+            [](ImpactX & /* ix */) {
+                return detail::get_or_throw<bool>("algo", "sort_particles_for_deposition");
             },
             [](ImpactX & /* ix */, bool const enable) {
                 amrex::ParmParse pp_algo("algo");
-                pp_algo.add("csr", enable);
+                pp_algo.add("sort_particles_for_deposition", enable);
             },
-            "Enable or disable Coherent Synchrotron Radiation (CSR) calculations (default: disabled)."
+            "Sort particles by cell (x -> y -> z -> ppc) for deposition (``True``) or in "
+            "bins of ``sort_bin_size`` cells (``False``). ``True`` is only available for "
+            "CUDA and HIP, where it is the default; otherwise ``False``."
+        )
+        .def_property("sort_idx_type",
+            [](ImpactX & /* ix */) {
+                amrex::ParmParse const pp_algo("algo");
+                std::vector<int> idx_type;
+                if (!pp_algo.queryarr("sort_idx_type", idx_type)) {
+                    throw std::runtime_error("algo.sort_idx_type is not set yet");
+                }
+                return idx_type;
+            },
+            [](ImpactX & /* ix */, std::vector<int> const & idx_type) {
+                amrex::ParmParse pp_algo("algo");
+                pp_algo.addarr("sort_idx_type", idx_type);
+            },
+            "Grid type per direction used to sort particles for deposition: "
+            "0 cell-centered, 1 nodal, 2 in between (default: [0, 0, 0])."
+        )
+        .def_property("sort_bin_size",
+            [](ImpactX & /* ix */) {
+                amrex::ParmParse const pp_algo("algo");
+                std::vector<int> bin_size;
+                if (!pp_algo.queryarr("sort_bin_size", bin_size)) {
+                    throw std::runtime_error("algo.sort_bin_size is not set yet");
+                }
+                return bin_size;
+            },
+            [](ImpactX & /* ix */, std::vector<int> const & bin_size) {
+                amrex::ParmParse pp_algo("algo");
+                pp_algo.addarr("sort_bin_size", bin_size);
+            },
+            "Size of the sorting bins, in cells per direction, used if "
+            "``sort_particles_for_deposition`` is ``False`` (default: [1, 1, 1])."
+        )
+        .def_property("csr",
+            [](ImpactX & /* ix */) -> std::variant<bool, std::string> {
+                detail::get_or_throw<std::string>("algo", "csr");  // throws if not set yet
+                CSR_Algo const csr = get_csr_algo();
+                if (csr == CSR_Algo::False) { return false; }
+                return to_string(csr);
+            },
+            [](ImpactX & /* ix */, std::variant<bool, std::string> csr_v) {
+                if (std::holds_alternative<bool>(csr_v)) {
+                    amrex::ParmParse pp_algo("algo");
+                    if (std::get<bool>(csr_v)) {
+                        // TODO: boolean True is deprecated, remove some time after
+                        py::warnings::warn(
+                            "sim.csr = True is deprecated, please use sim.csr = \"Ultrarelativistic\"",
+                            PyExc_DeprecationWarning,
+                            1  // the line that sets the property: a C++ setter has no Python frame
+                        );
+                        pp_algo.add("csr", std::string("Ultrarelativistic"));
+                    } else {
+                        // map boolean False to "false" / off
+                        pp_algo.add("csr", std::string("false"));
+                    }
+                }
+                else
+                {
+                    std::string const csr = std::get<std::string>(csr_v);
+                    if (csr != "false" && csr != "Ultrarelativistic" && csr != "SteadyState") {
+                        throw std::runtime_error("CSR model must be false, Ultrarelativistic, or SteadyState but is: " + csr);
+                    }
+                    amrex::ParmParse pp_algo("algo");
+                    pp_algo.add("csr", csr);
+                }
+            },
+            "The model to be used when calculating Coherent Synchrotron Radiation (CSR) effects. Either False, Ultrarelativistic, or SteadyState."
         )
         .def_property("csr_bins",
             [](ImpactX & /* ix */) {
@@ -371,8 +451,11 @@ void init_ImpactX (py::module& m)
             "Enable or disable eigenemittance diagnostic calculations (default: disabled)."
         )
         .def_property("space_charge",
-            [](ImpactX & /* ix */) -> std::string {
-                return detail::get_or_throw<std::string>("algo", "space_charge");
+            [](ImpactX & /* ix */) -> std::variant<bool, std::string> {
+                detail::get_or_throw<std::string>("algo", "space_charge");  // throws if not set yet
+                SpaceChargeAlgo const space_charge = get_space_charge_algo();
+                if (space_charge == SpaceChargeAlgo::False) { return false; }
+                return to_string(space_charge);
             },
             [](ImpactX & /* ix */, std::variant<bool, std::string> space_charge_v) {
                 if (std::holds_alternative<bool>(space_charge_v)) {
@@ -382,7 +465,7 @@ void init_ImpactX (py::module& m)
                         py::warnings::warn(
                             "sim.space_charge = True is deprecated, please use space_charge = \"3D\"",
                             PyExc_DeprecationWarning,
-                            2
+                            1  // the line that sets the property: a C++ setter has no Python frame
                         );
                         pp_algo.add("space_charge", std::string("3D"));
                     } else {
@@ -777,7 +860,8 @@ void init_ImpactX (py::module& m)
         )
 
         .def("finalize", &ImpactX::finalize,
-             "Deallocate all contexts and data."
+             "Deallocate all contexts and data.\n\n"
+             "Also finalizes AMReX, if ImpactX initialized it."
         )
         .def("init_grids", &ImpactX::init_grids,
              "Initialize AMReX blocks/grids for domain decomposition & space charge mesh.\n\n"

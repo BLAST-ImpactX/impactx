@@ -121,7 +121,7 @@ print("dpy_rms/py_max", dpy_rms / py_max)
 print("dpt_rms/pt_max", dpt_rms / pt_max)
 
 # Test maximum error:
-atol = 2.0e-2
+atol = 3.0e-2
 print(f"  tol={atol}")
 
 assert np.allclose(
@@ -131,7 +131,7 @@ assert np.allclose(
 )
 
 # Longitudinal kick is sensitive to noise (relax tolerance):
-atol = 0.2
+atol = 4.0e-2
 print(f"  tol={atol}")
 
 assert np.allclose(
@@ -140,7 +140,6 @@ assert np.allclose(
     atol=atol,
 )
 
-
 print()
 print("Difference between predicted and computed final momentum (max), relative:")
 print("dpx_max/px_max", dpx_max / px_max)
@@ -148,7 +147,7 @@ print("dpy_max/py_max", dpy_max / py_max)
 print("dpt_max/pt_max", dpt_max / pt_max)
 
 # Test maximum error:
-atol = 6.3e-2
+atol = 6.0e-2
 print(f"  tol={atol}")
 
 assert np.allclose(
@@ -158,7 +157,7 @@ assert np.allclose(
 )
 
 # Longitudinal kick is sensitive to noise (relax tolerance):
-atol = 0.4
+atol = 0.1
 print(f"  tol={atol}")
 
 assert np.allclose(

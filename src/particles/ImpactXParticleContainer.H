@@ -216,6 +216,34 @@ namespace impactx
         ImpactXParticleContainer *
         GetLostParticleContainer ();
 
+        /** Whether particles may have been marked lost since the last collection
+         *
+         * A particle is marked lost through its idcpu, @see amrex::ParticleIDWrapper::make_invalid.
+         * Every operation that can do so sets this flag, @see set_may_have_lost_particles, and
+         * @see collect_lost_particles moves the lost particles out of this container only while
+         * it is set.
+         *
+         * @return true if particles may have been marked lost since the last collection
+         */
+        bool
+        may_have_lost_particles () const
+        {
+            return m_may_have_lost_particles;
+        }
+
+        /** Record whether particles may have been marked lost since the last collection
+         *
+         * Set this to true after any operation that can mark particles lost, even if it
+         * marked none. @see collect_lost_particles sets it to false.
+         *
+         * @param may_have_lost true if particles may have been marked lost
+         */
+        void
+        set_may_have_lost_particles (bool may_have_lost)
+        {
+            m_may_have_lost_particles = may_have_lost;
+        }
+
         /** Set reference particle attributes
          *
          * @param refpart reference particle
@@ -293,6 +321,22 @@ namespace impactx
         DepositCharge (std::unordered_map<int, amrex::MultiFab> & rho,
                        amrex::Vector<amrex::IntVect> const & ref_ratio);
 
+        /** Sort the particles in each tile spatially, for memory locality in deposition
+         *
+         * Sorting runs only if ParmParse "algo.sort_intervals" is positive and @p step is a
+         * multiple of it. With "algo.sort_particles_for_deposition" set, particles are
+         * sorted by cell in the order x -> y -> z -> ppc on a grid of type
+         * "algo.sort_idx_type"; otherwise they are sorted in bins of "algo.sort_bin_size"
+         * cells in the order ppc -> x -> y -> z.
+         *
+         * Particles have to be in the positions the mesh was built for (x, y, z) and
+         * redistributed onto it before calling this.
+         *
+         * @param[in] step the current global (slice) step
+         */
+        void
+        SortParticles (int step);
+
         /** Get the current coordinate system of particles in this container */
         CoordSystem
         GetCoordSystem () const;
@@ -352,6 +396,10 @@ namespace impactx
 
         //! a non-owning reference to lost particles, i.e., due to apertures
         ImpactXParticleContainer* m_particles_lost = nullptr;
+
+        //! particles may have been marked lost since the last collection
+        //!   @see may_have_lost_particles
+        bool m_may_have_lost_particles = true;
 
         //! the current coordinate system of particles in this container
         CoordSystem m_coordsystem = CoordSystem::s;

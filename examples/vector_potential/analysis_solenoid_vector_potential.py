@@ -7,6 +7,7 @@
 
 import numpy as np
 import openpmd_api as io
+from scipy.constants import c, e, m_p
 from scipy.stats import moment
 
 
@@ -31,6 +32,11 @@ def get_moments(beam):
     emittance_t = (sigt**2 * sigpt**2 - epstrms["position_t"]["momentum_t"] ** 2) ** 0.5
 
     return (sigx, sigy, sigt, emittance_x, emittance_y, emittance_t)
+
+
+def get_polarization(beam):
+    """Calculate polarization vector, given by the mean values of spin components."""
+    return np.array([np.mean(beam[f"spin_{axis}"]) for axis in "xyz"])
 
 
 # initial/final beam
@@ -95,3 +101,36 @@ assert np.allclose(
     rtol=rtol,
     atol=atol,
 )
+
+
+# The spin of a particle on the axis rotates about the axis, by the angle
+# (1 + G) * integral(B_z) / rigidity, with the gyromagnetic anomaly G.
+beam_initial = series.iterations[1].particles["beam"]
+beta_gamma = beam_initial.get_attribute("beta_gamma_ref")
+rigidity_Tm = beta_gamma * m_p * c / e
+gyro_anomaly = 1.7928473446  # for protons
+
+# from the formulas of the vector potential: B_z(0,0,z) = dA_y/dx - dA_x/dy
+integral_Bz_Tm = 2.0 * 0.790585 * (np.sqrt(0.111156 + 49.0) - np.sqrt(0.111156 + 25.0))
+angle = (1.0 + gyro_anomaly) * integral_Bz_Tm / rigidity_Tm
+
+print("")
+print(f"Polarization: rotation by {angle:f} rad")
+polarization_initial = get_polarization(initial)
+polarization_final = get_polarization(final)
+rotation = np.array(
+    [
+        [np.cos(angle), np.sin(angle), 0.0],
+        [-np.sin(angle), np.cos(angle), 0.0],
+        [0.0, 0.0, 1.0],
+    ]
+)
+polarization_expected = rotation @ polarization_initial
+print(f"  initial: {polarization_initial}")
+print(f"  final: {polarization_final}")
+print(f"  expected: {polarization_expected}")
+
+atol = 2.0e-3  # from the step size and the angles of the particles
+print(f"  atol={atol}")
+
+assert np.allclose(polarization_final, polarization_expected, rtol=0.0, atol=atol)

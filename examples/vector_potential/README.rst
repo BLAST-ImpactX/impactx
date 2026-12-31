@@ -99,9 +99,11 @@ Symplectic Integration Through a Soft-Edge Solenoid Based on User-Provided Vecto
 ============================================================================================
 
 This benchmark tests the implementation of the element AppliedField, which uses symplectic integration based on the exact nonlinear Hamiltonian for a user-provided vector
-potential.  The physical example is identical to examples-solenoid-softedge, except that the vector potential of the solenoid is provided in formulae by the user.
+potential.  The physical example is identical to examples-solenoid-softedge, except that the vector potential of the solenoid is provided in formulae by the user, and that the beam is polarized.
+Spin tracking also needs the derivatives of :math:`A_x` and :math:`A_y` in ``z``.
 
-The analysis script is identical to the analysis script used for ``examples-solenoid-softedge``.
+The second moments of the beam must agree with the nominal values of ``examples-solenoid-softedge``.
+The polarization must rotate about the axis of the solenoid by the angle :math:`(1 + G) \int B_z ds / (B\rho)`, with the gyromagnetic anomaly :math:`G`.
 
 Run
 ---
@@ -126,3 +128,15 @@ For `MPI-parallel <https://www.mpi-forum.org>`__ runs, prefix these lines with `
        .. literalinclude:: input_solenoid_vector_potential.in
           :language: ini
           :caption: You can copy this file from ``examples/vector_potential/input_solenoid_vector_potential.in``.
+
+
+Analyze
+-------
+
+We run the following script to analyze correctness:
+
+.. dropdown:: Script ``analysis_solenoid_vector_potential.py``
+
+   .. literalinclude:: analysis_solenoid_vector_potential.py
+      :language: python3
+      :caption: You can copy this file from ``examples/vector_potential/analysis_solenoid_vector_potential.py``.

@@ -3577,34 +3577,38 @@ void init_elements(py::module& m)
     py::class_<AppliedField, elements::mixin::Named, elements::mixin::Thick, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_AppliedField(me, "AppliedField");
     py_AppliedField
         .def("__repr__",
-             [](AppliedField const & vp) {
+             [](AppliedField const & af) {
                  return element_name(
-                     vp,
-                     std::make_pair("unit", vp.m_unit)
+                     af,
+                     std::make_pair("unit", af.m_unit)
                  );
              }
         )
         .def("to_dict",
-            [](AppliedField const & vp) {
+            [](AppliedField const & af) {
                 return element_dict(
-                    vp,
-                    std::make_pair("unit", vp.m_unit),
-                    std::make_pair("ax", vp.m_potential.ax.expression()),
-                    std::make_pair("ay", vp.m_potential.ay.expression()),
-                    std::make_pair("daxdx", vp.m_potential.daxdx.expression()),
-                    std::make_pair("daxdy", vp.m_potential.daxdy.expression()),
-                    std::make_pair("daydx", vp.m_potential.daydx.expression()),
-                    std::make_pair("daydy", vp.m_potential.daydy.expression()),
-                    std::make_pair("dazdx", vp.m_potential.dazdx.expression()),
-                    std::make_pair("dazdy", vp.m_potential.dazdy.expression()),
-                    std::make_pair("int_order", vp.m_int_order),
-                    std::make_pair("mapsteps", vp.m_mapsteps)
+                    af,
+                    std::make_pair("unit", af.m_unit),
+                    std::make_pair("ax", af.m_potential.ax.expression()),
+                    std::make_pair("ay", af.m_potential.ay.expression()),
+                    std::make_pair("daxdx", af.m_potential.daxdx.expression()),
+                    std::make_pair("daxdy", af.m_potential.daxdy.expression()),
+                    std::make_pair("daxdz", af.m_potential.daxdz.expression()),
+                    std::make_pair("daydx", af.m_potential.daydx.expression()),
+                    std::make_pair("daydy", af.m_potential.daydy.expression()),
+                    std::make_pair("daydz", af.m_potential.daydz.expression()),
+                    std::make_pair("dazdx", af.m_potential.dazdx.expression()),
+                    std::make_pair("dazdy", af.m_potential.dazdy.expression()),
+                    std::make_pair("int_order", af.m_int_order),
+                    std::make_pair("mapsteps", af.m_mapsteps)
                 );
             }
         )
         .def(py::init<
                 amrex::ParticleReal,
                 int,
+                std::string,
+                std::string,
                 std::string,
                 std::string,
                 std::string,
@@ -3630,8 +3634,10 @@ void init_elements(py::module& m)
              py::arg("ay") = "0",
              py::arg("daxdx") = "0",
              py::arg("daxdy") = "0",
+             py::arg("daxdz") = "0",
              py::arg("daydx") = "0",
              py::arg("daydy") = "0",
+             py::arg("daydz") = "0",
              py::arg("dazdx") = "0",
              py::arg("dazdy") = "0",
              py::arg("dx") = AppliedField::DEFAULT_dx,
@@ -3643,7 +3649,10 @@ void init_elements(py::module& m)
              py::arg("mapsteps") = AppliedField::DEFAULT_mapsteps,
              py::arg("nslice") = AppliedField::DEFAULT_nslice,
              py::arg("name") = py::none(),
-             R"doc(Symplectic integration in a user-defined vector potential using the exact Hamiltonian, which includes all nonlinear kinematic effects.
+             R"doc(Symplectic integration in a user-defined applied field using the exact Hamiltonian, which includes all nonlinear kinematic effects.
+
+             The field is static and magnetic, B = curl A, and is given by formulas
+             for its vector potential A.
 
              Integration is performed with respect
              to a Cartesian coordinate system local to the body of the
@@ -3657,26 +3666,26 @@ void init_elements(py::module& m)
              )doc"
         )
         .def_property("unit",
-            [](AppliedField & vp) { return vp.m_unit; },
-            [](AppliedField & vp, int unit) {
-                AppliedField::check(unit, vp.m_int_order, vp.m_mapsteps);
-                vp.m_unit = unit;
+            [](AppliedField & af) { return af.m_unit; },
+            [](AppliedField & af, int unit) {
+                AppliedField::check(unit, af.m_int_order, af.m_mapsteps);
+                af.m_unit = unit;
             },
             "unit specification for the vector potential: 0 (dimensionless), 1 (SI units, T-m)"
         )
         .def_property("int_order",
-            [](AppliedField & vp) { return vp.m_int_order; },
-            [](AppliedField & vp, int int_order) {
-                AppliedField::check(vp.m_unit, int_order, vp.m_mapsteps);
-                vp.m_int_order = int_order;
+            [](AppliedField & af) { return af.m_int_order; },
+            [](AppliedField & af, int int_order) {
+                AppliedField::check(af.m_unit, int_order, af.m_mapsteps);
+                af.m_int_order = int_order;
             },
             "order used for symplectic integration (2, 4 or 6)"
         )
         .def_property("mapsteps",
-            [](AppliedField & vp) { return vp.m_mapsteps; },
-            [](AppliedField & vp, int mapsteps) {
-                AppliedField::check(vp.m_unit, vp.m_int_order, mapsteps);
-                vp.m_mapsteps = mapsteps;
+            [](AppliedField & af) { return af.m_mapsteps; },
+            [](AppliedField & af, int mapsteps) {
+                AppliedField::check(af.m_unit, af.m_int_order, mapsteps);
+                af.m_mapsteps = mapsteps;
             },
             "number of integration steps per slice used for particle push in the applied fields"
         )
@@ -3689,11 +3698,11 @@ void init_elements(py::module& m)
             char const * doc
         ) {
             py_AppliedField.def_property(name,
-                [member](AppliedField const & vp) {
-                    return (vp.m_potential.*member).expression();
+                [member](AppliedField const & af) {
+                    return (af.m_potential.*member).expression();
                 },
-                [member](AppliedField & vp, std::string formula) {
-                    (vp.m_potential.*member).set_expression(std::move(formula));
+                [member](AppliedField & af, std::string formula) {
+                    (af.m_potential.*member).set_expression(std::move(formula));
                 },
                 doc
             );
@@ -3703,8 +3712,10 @@ void init_elements(py::module& m)
         formula_property("ay", &F::ay, "formula for A_y(x,y,z)");
         formula_property("daxdx", &F::daxdx, "formula for dA_x/dx(x,y,z)");
         formula_property("daxdy", &F::daxdy, "formula for dA_x/dy(x,y,z)");
+        formula_property("daxdz", &F::daxdz, "formula for dA_x/dz(x,y,z), only used for spin tracking");
         formula_property("daydx", &F::daydx, "formula for dA_y/dx(x,y,z)");
         formula_property("daydy", &F::daydy, "formula for dA_y/dy(x,y,z)");
+        formula_property("daydz", &F::daydz, "formula for dA_y/dz(x,y,z), only used for spin tracking");
         formula_property("dazdx", &F::dazdx, "formula for dA_z/dx(x,y,z)");
         formula_property("dazdy", &F::dazdy, "formula for dA_z/dy(x,y,z)");
     }

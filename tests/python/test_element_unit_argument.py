@@ -12,6 +12,7 @@ from impactx import elements
 
 # minimal constructor arguments per element that takes an integer ``unit``
 UNIT_ELEMENTS = {
+    "AppliedField": dict(ds=0.3),
     "ChrPlasmaLens": dict(ds=0.3, k=1.0),
     "ChrQuad": dict(ds=0.3, k=1.0),
     "ExactCFbend": dict(ds=0.3, k_normal=[1.0], k_skew=[0.0]),

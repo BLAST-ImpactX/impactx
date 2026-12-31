@@ -12,6 +12,7 @@ sim = ImpactX()
 
 # set numerical parameters and IO control
 sim.space_charge = False
+sim.spin = True
 # sim.diagnostics = False  # benchmarking
 sim.slice_step_diagnostics = True
 
@@ -27,7 +28,7 @@ npart = 10000  # number of macro particles
 
 #   reference particle
 ref = sim.particle_container().ref_particle()
-ref.set_charge_qe(1.0).set_mass_MeV(938.27208816).set_kin_energy_MeV(kin_energy_MeV)
+ref.set_species("proton").set_kin_energy_MeV(kin_energy_MeV)
 
 #   particle bunch
 distr = distribution.Waterbag(
@@ -38,7 +39,9 @@ distr = distribution.Waterbag(
     lambdaPy=9.06819680526e-4,
     lambdaPt=1.0e-3,
 )
-sim.add_particles(bunch_charge_C, distr, npart)
+#   spin polarization
+spin = distribution.SpinvMF(0.6, 0.0, 0.7)
+sim.add_particles(bunch_charge_C, distr, npart, spin)
 
 # design the accelerator lattice
 ns = 1
@@ -49,10 +52,12 @@ sol = elements.AppliedField(
     ax="-0.790585*y*((1-2*z)/sqrt(0.111156+(1-2*z)**2)+(1+2*z)/sqrt(0.111156+(1+2*z)**2))",
     ay="0.790585*x*((1-2*z)/sqrt(0.111156+(1-2*z)**2)+(1+2*z)/sqrt(0.111156+(1+2*z)**2))",
     daxdy="-0.790585*((1-2*z)/sqrt(0.111156+(1-2*z)**2)+(1+2*z)/sqrt(0.111156+(1+2*z)**2))",
+    daxdz="-0.175757*y*(1/(0.111156+(1+2*z)**2)**1.5-1/(0.111156+(1-2*z)**2)**1.5)",
     daydx="0.790585*((1-2*z)/sqrt(0.111156+(1-2*z)**2)+(1+2*z)/sqrt(0.111156+(1+2*z)**2))",
+    daydz="0.175757*x*(1/(0.111156+(1+2*z)**2)**1.5-1/(0.111156+(1-2*z)**2)**1.5)",
     unit=1,
     int_order=2,
-    mapsteps=20,
+    mapsteps=40,
     nslice=ns,
 )
 

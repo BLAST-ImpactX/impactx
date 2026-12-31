@@ -53,6 +53,15 @@ namespace impactx::elements
         /** The formula as given */
         [[nodiscard]] std::string const & expression () const { return m_expression; }
 
+        /** Does the formula use this variable?
+         *
+         * @param variable the name of the variable
+         */
+        [[nodiscard]] bool depends_on (std::string const & variable) const
+        {
+            return amrex::Parser(m_expression).symbols().count(variable) > 0;
+        }
+
         /** Replace the formula
          *
          * Checks the syntax first, so that a rejected formula leaves the old one in place.

@@ -13,6 +13,7 @@
 #include "particles/ReferenceParticle.H"
 
 #include <AMReX_Algorithm.H>     // for max
+#include <AMReX_Array.H>         // for GpuArray
 #include <AMReX_Extension.H>     // for AMREX_RESTRICT
 #include <AMReX_REAL.H>          // for ParticleReal
 #include <AMReX_SmallMatrix.H>   // for SmallVector
@@ -581,6 +582,72 @@ namespace impactx::integrators
     }
 
 
+   /** Phase space of a particle in the middle of the stages of one step of
+    *  semiexplicit_integrator_step, for the push of its spin.
+    *
+    * A step is a symmetric composition of stages (one, three or seven for
+    * int_order 2, 4 or 6), each of which is symmetric and of second order.
+    * This remains true if the spin precesses in the middle of every stage, in the
+    * field at the position that the particle has there: the push of the spin thus
+    * has the order of the push of the orbit.
+    */
+    struct SemiexplicitStages
+    {
+        static constexpr int max_num = 7;
+
+        int num = 0; //!< number of stages
+
+        //! phase space 6-vector in the middle of the stage
+        amrex::GpuArray<amrex::SmallVector<amrex::ParticleReal, 6, 1>, max_num> particle;
+        //! location in the middle of the stage
+        amrex::GpuArray<amrex::ParticleReal, max_num> zeval;
+        //! size of the stage
+        amrex::GpuArray<amrex::ParticleReal, max_num> tau;
+    };
+
+
+   /** Applying the middle map of a stage on the extended phase space, for use
+    *  within extended_phase_space_map.
+    *
+    * @param tau Size of the stage
+    * @param particle1 Particle phase space data in a 6-vector
+    * @param particle2 Particle phase space data in a 6-vector
+    * @param element Element defining the two maps associated with H_1 and H_2
+    * @param zeval1 Evaluation point in s for particle1
+    * @param zeval2 Evaluation point in s for particle2, in the middle of the stage
+    * @param[in,out] stages if not null, record the middle of the stage
+    */
+    template <typename T_Element>
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    void extended_phase_space_middle_map(
+        amrex::ParticleReal const tau,
+        amrex::SmallVector<amrex::ParticleReal, 6, 1> & particle1,
+        amrex::SmallVector<amrex::ParticleReal, 6, 1> & particle2,
+        T_Element const & element,
+        amrex::ParticleReal & zeval1,
+        amrex::ParticleReal & zeval2,
+        SemiexplicitStages * stages
+    )
+    {
+        using namespace amrex::literals; // for _rt and _prt
+
+        if (stages == nullptr) {
+           element.map(tau,particle2,particle1,zeval2,zeval1);
+           return;
+        }
+
+        // the map is linear in tau: halfway through it, the phase space is the mean of
+        // the one before and after it.  The particle is the mean of both copies.
+        int const i = stages->num;
+        stages->num += 1;
+        stages->tau[i] = tau;
+        stages->zeval[i] = zeval2;
+        stages->particle[i] = particle1 + particle2;
+        element.map(tau,particle2,particle1,zeval2,zeval1);
+        stages->particle[i] = (stages->particle[i] + particle1 + particle2) * 0.25_prt;
+    }
+
+
    /** Applying a map on the extended phase space, for use within
     *  semiexplicit_integrator_step.
     *
@@ -591,6 +658,7 @@ namespace impactx::integrators
     * @param element Element defining the two maps associated with H_1 and H_2
     * @param zeval Evaluation point in s
     * @param int_order Order used for symplectic integration (2, 4 or 6)
+    * @param[out] stages if not null, record the middle of the stages
     */
     template <typename T_Element>
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
@@ -599,11 +667,14 @@ namespace impactx::integrators
         amrex::SmallVector<amrex::ParticleReal, 6, 1> & particle1,
         amrex::SmallVector<amrex::ParticleReal, 6, 1> & particle2,
         T_Element const & element,
-        amrex::ParticleReal & zeval,
-        int const int_order
+        amrex::ParticleReal const zeval,
+        int const int_order,
+        SemiexplicitStages * stages = nullptr
     )
     {
         using namespace amrex::literals; // for _rt and _prt
+
+        if (stages != nullptr) { stages->num = 0; }
 
         if (int_order==2) {
 
@@ -615,7 +686,7 @@ namespace impactx::integrators
 
            // Apply the map on the extended phase space
            element.map(tau1,particle1,particle2,zeval1,zeval2);
-           element.map(tau2,particle2,particle1,zeval2,zeval1);
+           extended_phase_space_middle_map(tau2,particle1,particle2,element,zeval1,zeval2,stages);
            element.map(tau1,particle1,particle2,zeval1,zeval2);
 
         } else if (int_order==4) {
@@ -631,11 +702,11 @@ namespace impactx::integrators
 
            // Apply the map on the extended phase space
            element.map(tau1,particle1,particle2,zeval1,zeval2);
-           element.map(tau2,particle2,particle1,zeval2,zeval1);
+           extended_phase_space_middle_map(tau2,particle1,particle2,element,zeval1,zeval2,stages);
            element.map(tau3,particle1,particle2,zeval1,zeval2);
-           element.map(tau4,particle2,particle1,zeval2,zeval1);
+           extended_phase_space_middle_map(tau4,particle1,particle2,element,zeval1,zeval2,stages);
            element.map(tau3,particle1,particle2,zeval1,zeval2);
-           element.map(tau2,particle2,particle1,zeval2,zeval1);
+           extended_phase_space_middle_map(tau2,particle1,particle2,element,zeval1,zeval2,stages);
            element.map(tau1,particle1,particle2,zeval1,zeval2);
 
         } else if (int_order==6) {
@@ -659,19 +730,19 @@ namespace impactx::integrators
 
            // Apply the map on the extended phase space
            element.map(tau1,particle1,particle2,zeval1,zeval2);
-           element.map(tau2,particle2,particle1,zeval2,zeval1);
+           extended_phase_space_middle_map(tau2,particle1,particle2,element,zeval1,zeval2,stages);
            element.map(tau3,particle1,particle2,zeval1,zeval2);
-           element.map(tau4,particle2,particle1,zeval2,zeval1);
+           extended_phase_space_middle_map(tau4,particle1,particle2,element,zeval1,zeval2,stages);
            element.map(tau5,particle1,particle2,zeval1,zeval2);
-           element.map(tau6,particle2,particle1,zeval2,zeval1);
+           extended_phase_space_middle_map(tau6,particle1,particle2,element,zeval1,zeval2,stages);
            element.map(tau7,particle1,particle2,zeval1,zeval2);
-           element.map(tau8,particle2,particle1,zeval2,zeval1);
+           extended_phase_space_middle_map(tau8,particle1,particle2,element,zeval1,zeval2,stages);
            element.map(tau7,particle1,particle2,zeval1,zeval2);
-           element.map(tau6,particle2,particle1,zeval2,zeval1);
+           extended_phase_space_middle_map(tau6,particle1,particle2,element,zeval1,zeval2,stages);
            element.map(tau5,particle1,particle2,zeval1,zeval2);
-           element.map(tau4,particle2,particle1,zeval2,zeval1);
+           extended_phase_space_middle_map(tau4,particle1,particle2,element,zeval1,zeval2,stages);
            element.map(tau3,particle1,particle2,zeval1,zeval2);
-           element.map(tau2,particle2,particle1,zeval2,zeval1);
+           extended_phase_space_middle_map(tau2,particle1,particle2,element,zeval1,zeval2,stages);
            element.map(tau1,particle1,particle2,zeval1,zeval2);
         }
 
@@ -690,6 +761,7 @@ namespace impactx::integrators
     * @param element Element defining the two maps associated with H_1 and H_2
     * @param zeval Evaluation point in s
     * @param int_order Order used for symplectic integration (2, 4 or 6)
+    * @param[out] stages if not null, record the middle of the stages
     * @return false if the implicit iteration did not converge
     */
     template <typename T_Element>
@@ -698,8 +770,9 @@ namespace impactx::integrators
         amrex::SmallVector<amrex::ParticleReal, 6, 1> & particle,
         amrex::ParticleReal const tau,
         T_Element const & element,
-        amrex::ParticleReal & zeval,
-        int const int_order
+        amrex::ParticleReal const zeval,
+        int const int_order,
+        SemiexplicitStages * stages = nullptr
     )
     {
         using namespace amrex::literals; // for _rt and _prt
@@ -723,7 +796,8 @@ namespace impactx::integrators
            amrex::SmallVector<amrex::ParticleReal, 6, 1> particle_copy2 = particle - perturbation;
 
            // Apply the map for a step of size tau on the extended phase space.
-           integrators::extended_phase_space_map(tau,particle_copy1,particle_copy2,element,zeval,int_order);
+           integrators::extended_phase_space_map(
+              tau,particle_copy1,particle_copy2,element,zeval,int_order,stages);
 
            // Apply the final perturbation, and evaluate the defect (difference between copies)
            particle_copy1 = particle_copy1 + perturbation;
@@ -789,6 +863,58 @@ namespace impactx::integrators
         return true;
     }
 
+   /** Integrate a non-separable Hamiltonian from zin to zout in nsteps
+    *  steps of the semiexplicit symplectic integrator, with spin included.
+    *  The orbit is the one of @see symp_integrate_semiexplicit, and
+    *  the spin has the same order of accuracy, @see SemiexplicitStages.
+    *
+    * @param particle Particle phase space data in a 6-vector
+    * @param particle_spin Particle spin data in a 3-vector
+    * @param zin Initial value of independent variable (z-location)
+    * @param zout Final value of independent variable (z-location)
+    * @param int_order Order used for symplectic integration (2, 4 or 6)
+    * @param nsteps Number of integration steps
+    * @param refpart Reference particle
+    * @param element Element defining the map on the extended phase space, and the
+    *        map of the spin
+    * @return false if a step did not converge
+    */
+    template <typename T_Element>
+    AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+    bool symp_integrate_semiexplicit_spin (
+        amrex::SmallVector<amrex::ParticleReal, 6, 1> & particle,
+        amrex::SmallVector<amrex::ParticleReal, 3, 1> & particle_spin,
+        amrex::ParticleReal const zin,
+        amrex::ParticleReal const zout,
+        int const int_order,
+        int const nsteps,
+        RefPart const & refpart,
+        T_Element const & element
+    )
+    {
+        // initialize numerical integration parameters
+        amrex::ParticleReal const dz = (zout-zin)/nsteps;
+
+        // initialize the value of the independent variable
+        amrex::ParticleReal zeval = zin;
+
+        // loop over integration steps
+        for(int j=0; j < nsteps; ++j)
+        {
+            SemiexplicitStages stages;
+            if (!semiexplicit_integrator_step(particle,dz,element,zeval,int_order,&stages))
+            {
+                return false;
+            }
+            for (int i=0; i < stages.num; ++i)
+            {
+                element.spin_map(
+                    stages.tau[i],stages.particle[i],particle_spin,stages.zeval[i],refpart);
+            }
+            zeval = zeval + dz;
+        }
+        return true;
+    }
 
 
 } // namespace impactx::integrators

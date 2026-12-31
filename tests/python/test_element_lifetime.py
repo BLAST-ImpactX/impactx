@@ -81,7 +81,7 @@ def create_soft_quadrupole(name="quad"):
 
 
 def create_vector_potential(name="vp"):
-    """Create a AppliedField element with a quadrupole potential."""
+    """Create an AppliedField element with a quadrupole potential."""
     return elements.AppliedField(
         name=name,
         ds=0.5,

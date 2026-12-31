@@ -7,7 +7,7 @@ This guide covers the changes that need attention when moving an existing script
 build to a newer ImpactX version: changed behavior, replaced APIs, and raised
 requirements. Newest release first.
 
-27.01
+27.02
 -----
 
 Python bindings use nanobind

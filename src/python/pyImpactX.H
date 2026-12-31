@@ -9,6 +9,8 @@
 #ifndef IMPACTX_PYIMPACTX_H
 #define IMPACTX_PYIMPACTX_H
 
+#include <cstdio>  // nanobind 3.1.0 misses this include
+
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/array.h>
 #include <nanobind/stl/function.h>

@@ -2,6 +2,8 @@
 // Adapted from synergia/lattice/lattice_pywrap.cc and
 // synergia/foundation/foundation_pywrap.cc
 
+#include <cstdio>  // nanobind 3.1.0 misses this include
+
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/array.h>
 #include <nanobind/stl/list.h>

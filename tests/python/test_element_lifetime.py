@@ -280,7 +280,9 @@ def test_python_mixin_classes():
             super().__init__(**kwargs)
             self.tag = tag
 
-    lattice = elements.KnownElementsList([TaggedQuad("focus", name="q1", ds=0.1, k=2.0)])
+    lattice = elements.KnownElementsList(
+        [TaggedQuad("focus", name="q1", ds=0.1, k=2.0)]
+    )
     gc.collect()
     assert type(lattice[0]) is TaggedQuad
     assert lattice[0].describe() == "q1: focus"

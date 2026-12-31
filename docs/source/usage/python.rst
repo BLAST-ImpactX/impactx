@@ -2476,7 +2476,8 @@ The aperture is disabled entirely only if both planes are zero or less, which is
       .. py:method:: user_defined_beam_function(pti: impactx.ImpactXParIter, refpart: impactx.RefPart)
 
          This function is called repeatedly for all particle tiles or boxes in the beam particle container.
-         Particles can be pushed and are relative to the reference particle
+         Particles can be pushed and are relative to the reference particle.
+         ``refpart`` is a copy of the reference particle, so changing it has no effect: use ``ref_particle`` to push the reference particle.
 
    .. py:property:: ref_particle
 
@@ -2485,8 +2486,9 @@ The aperture is disabled entirely only if both planes are zero or less, which is
 
       .. py:method:: user_defined_refpart_function(refpart: impactx.RefPart)
 
-         This function is called for the reference particle as it passes through the element.
+         This function is called once per slice for the reference particle as it passes through the element.
          The reference particle is updated *before* the beam particles are pushed.
+         ``refpart`` is only valid during this call: use ``refpart.copy()`` to keep its values for later.
 
 .. py:class:: impactx.elements.Quad(*, ds, k, dx=0, dy=0, rotation=0, aperture_x=0, aperture_y=0, nslice=1, name=None)
 

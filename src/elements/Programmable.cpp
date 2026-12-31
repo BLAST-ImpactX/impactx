@@ -36,25 +36,29 @@ namespace impactx::elements
     void
     ProgrammableGPU::operator() (
         ImpactXParticleContainer::iterator & pti,
-        RefPart & ref_part,
+        RefPart const & ref_part,
         bool /* spin */
     ) const
     {
-        if (m_beam_particles == nullptr)
+        if (m_beam_particles == nullptr) {
             // TODO: only if verbose mode is set
             amrex::AllPrint() << "Programmable element - all particles: NO HOOK\n";
-        else
-            m_beam_particles(&pti, &ref_part);
+        }
+        else {
+            m_beam_particles(&pti, ref_part);
+        }
     }
 
     void
     ProgrammableGPU::operator() (RefPart & ref_part) const
     {
-        if (m_ref_particle == nullptr)
+        if (m_ref_particle == nullptr) {
             // TODO: only if verbose mode is set
             amrex::AllPrint() << "Programmable element - ref particles: NO HOOK\n";
-        else
+        }
+        else {
             m_ref_particle(&ref_part);
+        }
     }
 
     void

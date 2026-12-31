@@ -793,7 +793,7 @@ namespace detail
     template< typename T_Element >
     void push_all_particles (
         ImpactXParticleContainer::iterator & pti,
-        RefPart & AMREX_RESTRICT ref_part,
+        RefPart const & AMREX_RESTRICT ref_part,
         T_Element const & element,
         bool spin /* = false */
     ) {
@@ -891,7 +891,7 @@ namespace detail
          */
          void operator() (
             ImpactXParticleContainer::iterator & pti,
-            RefPart & AMREX_RESTRICT ref_part,
+            RefPart const & AMREX_RESTRICT ref_part,
             bool spin
          ) const
          {
@@ -940,7 +940,7 @@ namespace detail
          */
         void operator() (
             ImpactXParticleContainer::iterator & pti,
-            RefPart & AMREX_RESTRICT ref_part,
+            RefPart const & AMREX_RESTRICT ref_part,
             bool spin
         ) const
         {

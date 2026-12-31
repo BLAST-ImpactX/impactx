@@ -13,6 +13,7 @@
 #include "particles/ImpactXParticleContainer.H"
 #include "mixin/gpuelement.H"
 #include "particles/integrators/Integrators.H"
+#include "helper/Kinematics.H"
 #include "helper/TrackedParser.H"
 #include "mixin/alignment.H"
 #include "mixin/beamoptic.H"
@@ -271,17 +272,15 @@ namespace impactx::elements
             // in the Hamiltonian.
             amrex::ParticleReal const pxmech = px - ax;
             amrex::ParticleReal const pymech = py - ay;
-            amrex::ParticleReal const radical = std::sqrt(
-                1_prt + pt*pt - pxmech*pxmech - pymech*pymech - 2_prt*pt*m_ibeta
-            );
+            auto const kin = kinematic_terms(pxmech, pymech, pt, m_ibeta);
 
-            amrex::ParticleReal const dHdx = -(pxmech * daxdx + pymech * daydx) / radical - dazdx;
-            amrex::ParticleReal const dHdy = -(pxmech * daxdy + pymech * daydy) / radical - dazdy;
+            amrex::ParticleReal const dHdpx = pxmech * kin.inv_pz;
+            amrex::ParticleReal const dHdpy = pymech * kin.inv_pz;
+            amrex::ParticleReal const dHdpt = kin.dt_ds;
+
+            amrex::ParticleReal const dHdx = -(dHdpx * daxdx + dHdpy * daydx) - dazdx;
+            amrex::ParticleReal const dHdy = -(dHdpx * daxdy + dHdpy * daydy) - dazdy;
             amrex::ParticleReal const dHdt = 0_prt;
-
-            amrex::ParticleReal const dHdpx = pxmech / radical;
-            amrex::ParticleReal const dHdpy = pymech / radical;
-            amrex::ParticleReal const dHdpt = -m_ibeta + (m_ibeta - pt) / radical;
 
             return std::make_tuple(dHdx, dHdpx, dHdy, dHdpy, dHdt, dHdpt);
         }

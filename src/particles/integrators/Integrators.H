@@ -738,9 +738,11 @@ namespace impactx::integrators
            amrex::ParticleReal defect_norm2 = (defect.transpose()*defect).trace();
            amrex::ParticleReal defect_norm = std::sqrt(defect_norm2);
 
-           // Update particle phase space vector once the desired tolerance is reached
+           // Update particle phase space vector once the desired tolerance is reached.
+           // The mean of the copies does not change to first order in the perturbation,
+           // so that it is much closer to the converged result than either copy.
            if (defect_norm < tolerance) {
-              particle = particle_copy1;
+              particle = (particle_copy1 + particle_copy2) * 0.5_prt;
               return true;
            }
        }

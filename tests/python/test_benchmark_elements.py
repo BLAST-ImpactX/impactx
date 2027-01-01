@@ -151,6 +151,21 @@ def test_Aperture_periodic(benchmark, sim):
 
 
 @pytest.mark.parametrize("sim", [True, False], indirect=True, ids=["spin", "nospin"])
+def test_AppliedField(benchmark, sim):
+    el = elements.AppliedField(
+        name="quad1",
+        ds=1.0,
+        unit=0,
+        dazdx="-x",
+        dazdy="y",
+        int_order=2,
+        mapsteps=mapsteps,
+        nslice=nslice,
+    )
+    benchmark.pedantic(el.push, setup=partial(pc_setup, sim), rounds=rounds)
+
+
+@pytest.mark.parametrize("sim", [True, False], indirect=True, ids=["spin", "nospin"])
 def test_Buncher(benchmark, sim):
     el = elements.Buncher(name="shortrf1", V=0.01, k=15.0)
     benchmark.pedantic(el.push, setup=partial(pc_setup, sim), rounds=rounds)

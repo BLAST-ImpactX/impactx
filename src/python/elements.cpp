@@ -3573,6 +3573,156 @@ void init_elements(py::module& m)
      register_copy(py_SpinMap);
 
 
+
+    py::class_<AppliedField, elements::mixin::Named, elements::mixin::Thick, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_AppliedField(me, "AppliedField");
+    py_AppliedField
+        .def("__repr__",
+             [](AppliedField const & af) {
+                 return element_name(
+                     af,
+                     std::make_pair("unit", af.m_unit)
+                 );
+             }
+        )
+        .def("to_dict",
+            [](AppliedField const & af) {
+                return element_dict(
+                    af,
+                    std::make_pair("unit", af.m_unit),
+                    std::make_pair("ax", af.m_potential.ax.expression()),
+                    std::make_pair("ay", af.m_potential.ay.expression()),
+                    std::make_pair("daxdx", af.m_potential.daxdx.expression()),
+                    std::make_pair("daxdy", af.m_potential.daxdy.expression()),
+                    std::make_pair("daxdz", af.m_potential.daxdz.expression()),
+                    std::make_pair("daydx", af.m_potential.daydx.expression()),
+                    std::make_pair("daydy", af.m_potential.daydy.expression()),
+                    std::make_pair("daydz", af.m_potential.daydz.expression()),
+                    std::make_pair("dazdx", af.m_potential.dazdx.expression()),
+                    std::make_pair("dazdy", af.m_potential.dazdy.expression()),
+                    std::make_pair("int_order", af.m_int_order),
+                    std::make_pair("mapsteps", af.m_mapsteps)
+                );
+            }
+        )
+        .def(py::init<
+                amrex::ParticleReal,
+                int,
+                std::string,
+                std::string,
+                std::string,
+                std::string,
+                std::string,
+                std::string,
+                std::string,
+                std::string,
+                std::string,
+                std::string,
+                amrex::ParticleReal,
+                amrex::ParticleReal,
+                amrex::ParticleReal,
+                amrex::ParticleReal,
+                amrex::ParticleReal,
+                int,
+                int,
+                int,
+                std::optional<std::string>
+             >(),
+             py::kw_only(),
+             py::arg("ds"),
+             py::arg("unit") = AppliedField::DEFAULT_unit,
+             py::arg("ax") = "0",
+             py::arg("ay") = "0",
+             py::arg("daxdx") = "0",
+             py::arg("daxdy") = "0",
+             py::arg("daxdz") = "0",
+             py::arg("daydx") = "0",
+             py::arg("daydy") = "0",
+             py::arg("daydz") = "0",
+             py::arg("dazdx") = "0",
+             py::arg("dazdy") = "0",
+             py::arg("dx") = AppliedField::DEFAULT_dx,
+             py::arg("dy") = AppliedField::DEFAULT_dy,
+             py::arg("rotation") = AppliedField::DEFAULT_rotation_degree,
+             py::arg("aperture_x") = AppliedField::DEFAULT_aperture_x,
+             py::arg("aperture_y") = AppliedField::DEFAULT_aperture_y,
+             py::arg("int_order") = AppliedField::DEFAULT_int_order,
+             py::arg("mapsteps") = AppliedField::DEFAULT_mapsteps,
+             py::arg("nslice") = AppliedField::DEFAULT_nslice,
+             py::arg("name") = py::none(),
+             R"doc(Symplectic integration in a user-defined applied field using the exact Hamiltonian, which includes all nonlinear kinematic effects.
+
+             The field is static and magnetic, B = curl A, and is given by formulas
+             for its vector potential A.
+
+             Integration is performed with respect
+             to a Cartesian coordinate system local to the body of the
+             element.  A symmetric, semi-explicit symplectic integration
+             scheme is used, based on:
+
+             B. Jayawardana and T. Ohsawa, ``Semiexplicit symplectic
+             integrators for non-separable Hamiltonian systems,"
+             Math. Comput. 92, pp. 251-281 (2022),
+             https://doi.org/10.1090/mcom/3778
+             )doc"
+        )
+        .def_property("unit",
+            [](AppliedField & af) { return af.m_unit; },
+            [](AppliedField & af, int unit) {
+                AppliedField::check(unit, af.m_int_order, af.m_mapsteps);
+                af.m_unit = unit;
+            },
+            "unit specification for the vector potential: 0 (dimensionless), 1 (SI units, T-m)"
+        )
+        .def_property("int_order",
+            [](AppliedField & af) { return af.m_int_order; },
+            [](AppliedField & af, int int_order) {
+                AppliedField::check(af.m_unit, int_order, af.m_mapsteps);
+                af.m_int_order = int_order;
+            },
+            "order used for symplectic integration (2, 4 or 6)"
+        )
+        .def_property("mapsteps",
+            [](AppliedField & af) { return af.m_mapsteps; },
+            [](AppliedField & af, int mapsteps) {
+                AppliedField::check(af.m_unit, af.m_int_order, mapsteps);
+                af.m_mapsteps = mapsteps;
+            },
+            "number of integration steps per slice used for particle push in the applied fields"
+        )
+    ;
+    {
+        // the formulas of (x, y, z): strings that are checked for syntax when set
+        auto const formula_property = [&py_AppliedField](
+            char const * name,
+            elements::TrackedParser<3> elements::VectorPotentialFormulas::* member,
+            char const * doc
+        ) {
+            py_AppliedField.def_property(name,
+                [member](AppliedField const & af) {
+                    return (af.m_potential.*member).expression();
+                },
+                [member](AppliedField & af, std::string formula) {
+                    (af.m_potential.*member).set_expression(std::move(formula));
+                },
+                doc
+            );
+        };
+        using F = elements::VectorPotentialFormulas;
+        formula_property("ax", &F::ax, "formula for A_x(x,y,z)");
+        formula_property("ay", &F::ay, "formula for A_y(x,y,z)");
+        formula_property("daxdx", &F::daxdx, "formula for dA_x/dx(x,y,z)");
+        formula_property("daxdy", &F::daxdy, "formula for dA_x/dy(x,y,z)");
+        formula_property("daxdz", &F::daxdz, "formula for dA_x/dz(x,y,z), only used for spin tracking");
+        formula_property("daydx", &F::daydx, "formula for dA_y/dx(x,y,z)");
+        formula_property("daydy", &F::daydy, "formula for dA_y/dy(x,y,z)");
+        formula_property("daydz", &F::daydz, "formula for dA_y/dz(x,y,z), only used for spin tracking");
+        formula_property("dazdx", &F::dazdx, "formula for dA_z/dx(x,y,z)");
+        formula_property("dazdy", &F::dazdy, "formula for dA_z/dy(x,y,z)");
+    }
+    register_push(py_AppliedField);
+    register_reverse(py_AppliedField);
+    register_copy(py_AppliedField);
+
     // freestanding push function
     m.def("push", py::overload_cast<ImpactXParticleContainer &, elements::ElementHandle &, int, int>(&push),
         py::call_guard<py::gil_scoped_release>(),

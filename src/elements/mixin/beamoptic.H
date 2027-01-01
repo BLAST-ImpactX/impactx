@@ -950,7 +950,7 @@ namespace detail
             // resource-free type -- copying the element and pushing that would not even
             // compile for those, as their canonical type has no particle call operator.
             auto const pusher = make_particle_pusher(
-                static_cast<T_Element const &>(*this), ref_part);
+                static_cast<T_Element const &>(*this), ref_part, spin);
             using pusher_type = std::decay_t<decltype(pusher)>;
 
             // through ParticlePush, not the pusher's own call operator: for an ordinary

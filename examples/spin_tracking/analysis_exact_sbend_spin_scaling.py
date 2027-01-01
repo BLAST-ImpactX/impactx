@@ -72,9 +72,10 @@ print(norm_spin_diff)
 
 # The change of the spin is of the order of round-off for the smallest amplitudes in
 # single precision: fit only the amplitudes that are resolved.
+assert np.all(np.isfinite(norm_spin_diff))
 resolved = norm_spin_diff > 50.0 * np.finfo(norm_spin_diff.dtype).eps
 print(f"  resolved amplitudes: {resolved.sum()} of {len(resolved)}")
-assert resolved.sum() >= 5
+assert resolved.sum() >= (len(resolved) if is_double else 5)
 
 m, b = np.polyfit(
     np.log(norm_phase_space_vector[resolved]), np.log(norm_spin_diff[resolved]), deg=1

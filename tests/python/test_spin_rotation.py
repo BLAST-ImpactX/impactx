@@ -29,13 +29,16 @@ def rotate(spin, rotation_vector):
 
 @pytest.mark.parametrize(
     "rotation_vector",
-    [(0.007, -0.004, 0.005), (-0.02, 0.03, 0.01), (0.0006, 0.0005, 0.0007)],
+    [(0.011, 0.006, -0.009), (-0.02, 0.03, 0.01), (0.0006, 0.0005, 0.0007)],
 )
 def test_many_small_rotations(rotation_vector):
     """Many small rotations add up to one large rotation and keep the spin length."""
-    num_rotations = 1000
-    length_atol = 5.0e-6 if Config.precision == "SINGLE" else 1.0e-13
-    spin_atol = 1.0e-5 if Config.precision == "SINGLE" else 1.0e-12
+    num_rotations = 10_000
+    # The round-off of the length adds up like a random walk, sqrt(num_rotations) * eps. A
+    # rotation that always changes the length in the same direction exceeds these tolerances.
+    length_atol = 2.0e-5 if Config.precision == "SINGLE" else 4.0e-14
+    # also from the round-off of the rotation vector, times the angle of all rotations
+    spin_atol = 1.0e-4 if Config.precision == "SINGLE" else 1.0e-13
 
     sim = ImpactX()
     sim.space_charge = False

@@ -78,10 +78,15 @@ namespace impactx::elements::mixin
             T_Real w3 = non_zero_angle ? lambdaz * c_sin_half : 0_prt;
 #endif
 
-            // Apply rotation
-            T_Real const sxout = (1_prt-2_prt*(w2*w2+w3*w3))*sx + 2_prt*(w1*w2+w0*w3)*sy + 2_prt*(w1*w3-w0*w2)*sz;
-            T_Real const syout = 2_prt*(w1*w2-w0*w3)*sx + (1_prt-2_prt*(w1*w1+w3*w3))*sy + 2_prt*(w0*w1+w2*w3)*sz;
-            T_Real const szout = 2_prt*(w0*w2+w1*w3)*sx + 2_prt*(w2*w3-w0*w1)*sy + (1_prt-2_prt*(w1*w1+w2*w2))*sz;
+            // Apply rotation: s - 2 w x u, with u = w0 s - w x s
+            // Written as a change of the spin: the round-off of a rotation matrix, which is not
+            // exactly orthogonal, adds up over the many small rotations of an integration.
+            T_Real const ux = w0*sx - (w2*sz - w3*sy);
+            T_Real const uy = w0*sy - (w3*sx - w1*sz);
+            T_Real const uz = w0*sz - (w1*sy - w2*sx);
+            T_Real const sxout = sx - 2_prt*(w2*uz - w3*uy);
+            T_Real const syout = sy - 2_prt*(w3*ux - w1*uz);
+            T_Real const szout = sz - 2_prt*(w1*uy - w2*ux);
 
             // Update spin vector
             sx = sxout;

@@ -42,7 +42,7 @@ namespace impactx
     void push_tiles (
         ImpactXParticleContainer & pc,
         T_Element const & element,
-        RefPart & ref_part,
+        RefPart const & ref_part,
         bool spin,
         [[maybe_unused]] bool omp_parallel
     )

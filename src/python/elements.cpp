@@ -2234,10 +2234,11 @@ void init_elements(nb::module_& m)
         .def_prop_rw("beam_particles",
               [](Programmable & p) { return p.m_beam_particles; },
               [](Programmable & p,
-                 std::function<void(ImpactXParticleContainer::iterator *, RefPart *)> new_hook
+                 std::function<void(ImpactXParticleContainer::iterator *, RefPart)> new_hook
               ) { p.m_beam_particles = std::move(new_hook); },
               nb::for_setter(nb::arg("hook").none()),
-              "hook for beam particles (pti, RefPart)"
+              "hook for beam particles (pti, RefPart), called for every tile "
+              "with a copy of the reference particle"
         )
         .def_prop_rw("ref_particle",
               [](Programmable & p) { return p.m_ref_particle; },
@@ -2245,7 +2246,7 @@ void init_elements(nb::module_& m)
                  std::function<void(RefPart *)> new_hook
               ) { p.m_ref_particle = std::move(new_hook); },
               nb::for_setter(nb::arg("hook").none()),
-              "hook for reference particle (RefPart)"
+              "hook for reference particle (RefPart), called once per slice"
         )
     ;
     register_copy(py_Programmable);

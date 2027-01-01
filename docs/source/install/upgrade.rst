@@ -48,6 +48,38 @@ nanobind converts arguments more strictly:
 26.12
 -----
 
+Only the ``ref_particle`` hook of ``Programmable`` changes the reference particle
+"""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""
+
+Changes that the :py:attr:`~impactx.elements.Programmable.ref_particle` hook makes to its argument now always reach the reference particle of the beam.
+Previously, they were lost if the script kept no variable for :py:attr:`sim.beam.ref <impactx.ParticleContainer.ref>`.
+
+The :py:attr:`~impactx.elements.Programmable.beam_particles` hook now always receives a copy of the reference particle.
+Previously, it could change the reference particle of the beam, once per particle tile instead of once per slice.
+
+**What to check in your scripts:** look for ``beam_particles`` hooks that change ``refpart``, and move these changes to the ``ref_particle`` hook:
+
+.. code-block:: python
+
+   # before
+   def my_beam_push(pti, refpart):
+       refpart.s += pge.ds / pge.nslice
+       ...  # push particles
+
+   pge.beam_particles = my_beam_push
+
+   # now
+   def my_ref_push(refpart):
+       refpart.s += pge.ds / pge.nslice
+
+   def my_beam_push(pti, refpart):
+       ...  # push particles
+
+   pge.ref_particle = my_ref_push
+   pge.beam_particles = my_beam_push
+
+Also remove code that advances ``sim.beam.ref`` after the element to make up for lost changes, because it would now advance twice.
+
 ISR for all particle species
 """"""""""""""""""""""""""""
 

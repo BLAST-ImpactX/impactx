@@ -130,9 +130,11 @@ def test_properties():
     copy = el.copy()
     assert copy == el
     assert hash(copy) == hash(el)
-    copy.bscale = 0.5
-    assert copy != el
-    assert copy.isclose(el, ignore_attributes="bscale")
+
+    weak = el.copy()
+    weak.bscale = 0.5
+    assert weak != el
+    assert weak.isclose(el, ignore_attributes="bscale")
 
     other = elements.AppliedField(
         name="magnet", bscale=2.0, **{**kwargs, "bz": 1.1 * kwargs["bz"]}
@@ -240,7 +242,8 @@ def test_read_openpmd(tmp_path, order, data_order, dtype):
 
     fields = elements.read_applied_field(str(path))
     # a component that is zero everywhere is left out
-    assert fields.pop("by") is None
+    assert fields["by"] is None
+    del fields["by"]
     assert fields.keys() == expected.keys()
     rtol = 1.0e-6 if dtype == np.float32 else RTOL
     for name, value in fields.items():

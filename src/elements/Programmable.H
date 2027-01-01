@@ -81,14 +81,19 @@ namespace impactx::elements
             int period
         ) const;
 
-        /** Push all particles relative to the reference particle */
+        /** Push the particles of one tile or box relative to the reference particle
+         *
+         * @param[in,out] pti particle iterator for a current tile or box
+         * @param[in] ref_part reference particle, already advanced for this slice
+         * @param[in] spin whether to perform spin tracking (unused)
+         */
         void operator() (
             ImpactXParticleContainer::iterator & pti,
-            RefPart & ref_part,
+            RefPart const & ref_part,
             [[maybe_unused]] bool spin
         ) const;
 
-        /** This pushes the reference particle.
+        /** This pushes the reference particle, once per slice.
          *
          * @param[in,out] refpart reference particle
          */
@@ -152,8 +157,21 @@ namespace impactx::elements
         bool m_threadsafe = false;
 
         std::function<void(ImpactXParticleContainer *, int, int)> m_push;  //! hook for push of whole container (pc, step, period)
-        std::function<void(ImpactXParticleContainer::iterator *, RefPart &)> m_beam_particles;  //! hook for beam particles (pti, ref)
-        std::function<void(RefPart &)> m_ref_particle;  //! hook for reference particle
+
+        /** hook for beam particles (pti, ref)
+         *
+         * This is called for every tile, so it must not advance the reference particle.
+         * It takes a copy, because Python has no read-only references.
+         */
+        std::function<void(ImpactXParticleContainer::iterator *, RefPart)> m_beam_particles;
+
+        /** hook for reference particle
+         *
+         * This is called once per slice and advances the reference particle.
+         * It takes a pointer, because pybind11 can pass a copy to Python for a reference.
+         */
+        std::function<void(RefPart *)> m_ref_particle;
+
         std::function<void()> m_finalize;  //! hook for finalize cleanup
     };
 

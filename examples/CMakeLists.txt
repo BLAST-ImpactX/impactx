@@ -1804,6 +1804,13 @@ add_impactx_test(solenoid-vector-potential.py
     examples/vector_potential/analysis_solenoid_vector_potential.py
     OFF  # no plot script yet
 )
+# the same field, given by samples on a grid
+add_impactx_test(solenoid-samples.py
+    examples/vector_potential/run_solenoid_samples.py
+    ON   # ImpactX MPI-parallel
+    examples/vector_potential/analysis_solenoid_vector_potential.py
+    OFF  # no plot script yet
+)
 
 # FODO Cell Based on PALS-Compliant Lattice Input #############################
 #

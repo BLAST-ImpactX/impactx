@@ -184,3 +184,14 @@ def test_python_import_envelope(dashboard):
     assert not dashboard.get_state("import_file_error"), dashboard.get_state(
         "import_file_error_message"
     )
+
+
+def test_python_import_unsupported_parameter(dashboard):
+    """
+    Rejects a lattice element with a parameter that the dashboard cannot edit.
+    """
+    dashboard.load_example("testdata/applied_field_samples.py", manual=True)
+
+    dashboard.assert_state("import_file_error", True)
+    message = dashboard.get_state("import_file_error_message")
+    assert "does not support the parameter 'bx' of AppliedField" in message, message

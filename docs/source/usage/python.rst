@@ -2597,10 +2597,15 @@ The aperture is disabled entirely only if both planes are zero or less, which is
    :param aperture_y: vertical half-aperture (elliptical) in m
    :param name: an optional name for the element
 
-.. py:class:: impactx.elements.AppliedField(*, ds, unit=0, ax="0", ay="0", daxdx="0", daxdy="0", daxdz="0", daydx="0", daydy="0", daydz="0", dazdx="0", dazdy="0", dx=0, dy=0, rotation=0, aperture_x=0, aperture_y=0, int_order=2, mapsteps=10, nslice=1, name=None)
+.. py:class:: impactx.elements.AppliedField(*, ds, unit=0, ax="0", ay="0", daxdx="0", daxdy="0", daxdz="0", daydx="0", daydy="0", daydz="0", dazdx="0", dazdy="0", xmin=None, xmax=None, ymin=None, ymax=None, bx=None, by=None, bz=None, bscale=1, dx=0, dy=0, rotation=0, aperture_x=0, aperture_y=0, int_order=2, mapsteps=10, nslice=1, name=None)
 
    Symplectic integration in a user-defined applied field, using the exact Hamiltonian, which includes all nonlinear kinematic effects.
-   The field is static and magnetic, :math:`\mathbf{B} = \nabla \times \mathbf{A}`, and is given by formulas for its vector potential :math:`\mathbf{A}`.
+   The field is static and magnetic, :math:`\mathbf{B} = \nabla \times \mathbf{A}`, and is given by either
+
+   * formulas for its vector potential :math:`\mathbf{A}`: ``ax``, ``ay``, and the derivatives ``daxdx`` to ``dazdy``, or
+   * samples of :math:`\mathbf{B}` on a uniform 3D grid: ``bx``, ``by`` and ``bz``, and the extent of the grid, ``xmin`` to ``ymax``.
+
+   It is an error to set both.
    For a field that is given by its profile on the axis, see :py:class:`~impactx.elements.SoftSolenoid`, :py:class:`~impactx.elements.SoftQuadrupole` and :py:class:`~impactx.elements.ChrSoftQuadrupole`.
 
    Integration is performed with respect to a Cartesian coordinate system local to the body of the element.  A symmetric, semi-explicit symplectic integration scheme is used, based on:
@@ -2608,16 +2613,37 @@ The aperture is disabled entirely only if both planes are zero or less, which is
    B. Jayawardana and T. Ohsawa, "Semiexplicit symplectic integrators for non-separable Hamiltonian systems,"
    Math. Comput. 92, pp. 251-281 (2022), `DOI:10.1090/mcom/3778 <https://doi.org/10.1090/mcom/3778>`__
 
+   The reference particle moves on a straight line through the element.
+   The spin precesses in the field at the position of the particle and has the same order of accuracy as the orbit.
+
+   **Formulas:**
    The vector potential and its derivatives are formulas of ``x``, ``y`` and ``z`` in the Cartesian frame local to the element (see :ref:`running-cpp-parameters-parser`).
    Here, ``z`` is measured from the center of the element: it runs from ``-ds/2`` at the entrance to ``ds/2`` at the exit.
    A formula is checked for syntax when it is set.
-   The reference particle moves on a straight line through the element.
-
-   The spin precesses in the field at the position of the particle and has the same order of accuracy as the orbit.
    Only the spin needs the derivatives of :math:`A_x` and :math:`A_y` in ``z``: for spin tracking, ``daxdz`` and ``daydz`` must be set if ``ax`` or ``ay`` depend on ``z``.
 
+   **Samples:**
+   The grid includes its boundaries.
+   It spans the element from its entrance to its exit, and contains its axis ``x = y = 0``.
+   Particles that leave the grid in ``x`` or ``y`` are lost.
+   Copies of an element share the samples.
+   See :ref:`theory-sampled-fields` for the interpolation and :py:func:`impactx.elements.read_applied_field` for files.
+
+   .. code-block:: python
+
+      X, Y, Z = np.meshgrid(
+          np.linspace(-0.03, 0.03, 31),
+          np.linspace(-0.02, 0.02, 21),
+          np.linspace(-0.5, 0.5, 101),
+          indexing="ij",
+      )
+      gradient = 2.0 * np.exp(-50.0 * Z**2)  # T/m
+      el = elements.AppliedField(
+          ds=1.0, unit=1, bx=gradient * Y, by=gradient * X, xmin=-0.03, xmax=0.03, ymin=-0.02, ymax=0.02
+      )
+
    :param ds: Segment length in m.
-   :param unit: specification of units for the vector potential and its derivatives:
+   :param unit: specification of units for the vector potential and its derivatives, and for the samples of the magnetic field:
               ``0`` (default) normalizes all quantities by the magnetic rigidity,
               ``1`` takes all quantities in SI units
    :param ax: formula for horizontal component of vector potential (dimensionless, if unit = 0 OR in T-m if unit = 1)
@@ -2630,6 +2656,14 @@ The aperture is disabled entirely only if both planes are zero or less, which is
    :param daydz: formula for z-derivative of A_y component (in 1/meter, if unit = 0 OR in T if unit = 1), only used for spin tracking
    :param dazdx: formula for x-derivative of A_z component (in 1/meter, if unit = 0 OR in T if unit = 1)
    :param dazdy: formula for y-derivative of A_z component (in 1/meter, if unit = 0 OR in T if unit = 1)
+   :param xmin: position of the first samples in x in m
+   :param xmax: position of the last samples in x in m
+   :param ymin: position of the first samples in y in m
+   :param ymax: position of the last samples in y in m
+   :param bx: samples of B_x (in 1/meter, if unit = 0 OR in T if unit = 1): an array of the shape ``(nx, ny, nz)``, with at least four samples in each direction, or ``None`` for zero
+   :param by: samples of B_y, as for ``bx``
+   :param bz: samples of B_z, as for ``bx``
+   :param bscale: scaling factor of the field
    :param dx: horizontal translation error in m
    :param dy: vertical translation error in m
    :param rotation: rotation error in the transverse plane [degrees]
@@ -2642,7 +2676,11 @@ The aperture is disabled entirely only if both planes are zero or less, which is
 
    .. py:property:: unit
 
-      unit specification for the vector potential: ``0`` (normalized by the magnetic rigidity) or ``1`` (SI units)
+      unit specification for the field: ``0`` (normalized by the magnetic rigidity) or ``1`` (SI units)
+
+   .. py:property:: bscale
+
+      scaling factor of the field
 
    .. py:property:: ax
                     ay
@@ -2657,6 +2695,19 @@ The aperture is disabled entirely only if both planes are zero or less, which is
 
       formulas of the vector potential and its derivatives
 
+   .. py:property:: bx
+                    by
+                    bz
+
+      a copy of the samples of the magnetic field, or ``None`` (read-only)
+
+   .. py:property:: xmin
+                    xmax
+                    ymin
+                    ymax
+
+      extent of the samples in m, or ``None`` (read-only)
+
    .. py:property:: int_order
 
       the order used for symplectic integration (2, 4, or 6)
@@ -2664,6 +2715,23 @@ The aperture is disabled entirely only if both planes are zero or less, which is
    .. py:property:: mapsteps
 
       number of integration steps per slice used for symplectic integration
+
+.. py:function:: impactx.elements.read_applied_field(openpmd_path)
+
+   Read samples of a static magnetic field from an openPMD file, for :py:class:`impactx.elements.AppliedField`:
+
+   .. code-block:: python
+
+      fields = elements.read_applied_field("magnet.h5")
+      el = elements.AppliedField(name="magnet1", bscale=0.98, int_order=4, mapsteps=50, **fields)
+
+   The field is the mesh ``B`` in the first iteration of the series, with the components ``x``, ``y`` and ``z`` on a Cartesian grid.
+   A missing component is zero.
+   The grid is relative to the axis of the element in ``x`` and ``y``; its position in ``z`` is not used.
+   This is the layout of files with external fields for WarpX in 3D.
+
+   :param openpmd_path: path to the openPMD series
+   :return: a dictionary with the arguments ``ds``, ``unit``, ``xmin``, ``xmax``, ``ymin``, ``ymax``, ``bx``, ``by`` and ``bz`` in SI units
 
 .. py:class:: impactx.elements.ChrPlasmaLens(*, ds, k, unit=0, dx=0, dy=0, rotation=0, aperture_x=0, aperture_y=0, nslice=1, name=None)
 

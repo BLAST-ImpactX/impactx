@@ -17,6 +17,7 @@ RFCavity, etc.) can be:
 3. Reused across multiple simulations (with AMReX finalize/init cycles)
 """
 
+import numpy as np
 import pytest
 
 from impactx import ImpactX, distribution, elements
@@ -93,6 +94,24 @@ def create_vector_potential(name="vp"):
     )
 
 
+def create_sampled_field(name="sf"):
+    """Create an AppliedField element with samples of a quadrupole field."""
+    x = np.linspace(-0.1, 0.1, 5)
+    X, Y, _ = np.meshgrid(x, x, np.arange(4), indexing="ij")
+    return elements.AppliedField(
+        name=name,
+        ds=0.5,
+        xmin=x[0],
+        xmax=x[-1],
+        ymin=x[0],
+        ymax=x[-1],
+        bx=Y,
+        by=X,
+        mapsteps=4,
+        nslice=1,
+    )
+
+
 @pytest.mark.manages_amrex
 def test_element_creation_before_amrex_init():
     """
@@ -105,6 +124,7 @@ def test_element_creation_before_amrex_init():
     sol = create_soft_solenoid("sol_pre_init")
     quad = create_soft_quadrupole("quad_pre_init")
     vp = create_vector_potential("vp_pre_init")
+    sf = create_sampled_field("sf_pre_init")
 
     # Now initialize ImpactX (which initializes AMReX) and run simulation
     sim = ImpactX()
@@ -114,7 +134,7 @@ def test_element_creation_before_amrex_init():
     sim.slice_step_diagnostics = False
     sim.init_grids()
 
-    run_minimal_simulation(sim, [sol, quad, vp])
+    run_minimal_simulation(sim, [sol, quad, vp, sf])
 
     sim.finalize()
 
@@ -131,6 +151,7 @@ def test_unused_element_cleanup():
     unused_sol = create_soft_solenoid("unused_sol")
     unused_quad = create_soft_quadrupole("unused_quad")
     unused_vp = create_vector_potential("unused_vp")
+    unused_sf = create_sampled_field("unused_sf")
 
     sim = ImpactX()
     sim.particle_shape = 2
@@ -154,6 +175,7 @@ def test_unused_element_cleanup():
     assert unused_sol is not None
     assert unused_quad is not None
     assert unused_vp is not None
+    assert unused_sf is not None
     assert another_unused is not None
 
 
@@ -168,6 +190,7 @@ def test_element_reuse_across_simulations():
     # Create element before first simulation
     reusable_sol = create_soft_solenoid("reusable_sol")
     reusable_vp = create_vector_potential("reusable_vp")
+    reusable_sf = create_sampled_field("reusable_sf")
 
     # First simulation
     sim1 = ImpactX()
@@ -177,7 +200,7 @@ def test_element_reuse_across_simulations():
     sim1.slice_step_diagnostics = False
     sim1.init_grids()
 
-    run_minimal_simulation(sim1, [reusable_sol, reusable_vp])
+    run_minimal_simulation(sim1, [reusable_sol, reusable_vp, reusable_sf])
 
     sim1.finalize()
 
@@ -190,7 +213,7 @@ def test_element_reuse_across_simulations():
     sim2.init_grids()
 
     # Use the SAME element again - its host data should still be valid
-    run_minimal_simulation(sim2, [reusable_sol, reusable_vp])
+    run_minimal_simulation(sim2, [reusable_sol, reusable_vp, reusable_sf])
 
     sim2.finalize()
 

@@ -406,7 +406,12 @@ This requires these additional parameters:
 ^^^^^^^^^^^^^^^^^
 
 Symplectic integration in a user-defined applied field, using the exact Hamiltonian, which includes all nonlinear kinematic effects.
-The field is static and magnetic, :math:`\mathbf{B} = \nabla \times \mathbf{A}`, and is given by formulas for its vector potential :math:`\mathbf{A}`.
+The field is static and magnetic, :math:`\mathbf{B} = \nabla \times \mathbf{A}`, and is given by either
+
+* formulas for its vector potential :math:`\mathbf{A}`, or
+* samples of :math:`\mathbf{B}` on a uniform 3D grid, which are read from a file: :pp:param:`<applied_field_name>.openpmd_path`.
+
+It is an error to set both.
 For a field that is given by its profile on the axis, see ``solenoid_softedge``, ``quadrupole_softedge`` and ``quadrupole_softedge_chromatic``.
 
 Integration is performed with respect to a Cartesian coordinate system local to the body of the element.  A symmetric, semi-explicit symplectic integration scheme is used, based on:
@@ -414,13 +419,19 @@ Integration is performed with respect to a Cartesian coordinate system local to 
 B. Jayawardana and T. Ohsawa, "Semiexplicit symplectic integrators for non-separable Hamiltonian systems,"
 Math. Comput. 92, pp. 251-281 (2022), `DOI:10.1090/mcom/3778 <https://doi.org/10.1090/mcom/3778>`__
 
+The reference particle moves on a straight line through the element.
+The spin precesses in the field at the position of the particle and has the same order of accuracy as the orbit.
+
+**Formulas:**
 The vector potential and its derivatives are formulas of ``x``, ``y`` and ``z`` in the Cartesian frame local to the element (see :ref:`running-cpp-parameters-parser`).
 Here, ``z`` is measured from the center of the element: it runs from ``-ds/2`` at the entrance to ``ds/2`` at the exit.
 A formula that is not set is zero.
-The reference particle moves on a straight line through the element.
-
-The spin precesses in the field at the position of the particle and has the same order of accuracy as the orbit.
 Only the spin needs the derivatives of :math:`A_x` and :math:`A_y` in ``z``: for spin tracking, they must be set if :math:`A_x` or :math:`A_y` depend on ``z``.
+
+**Samples:**
+The grid spans the element from its entrance to its exit, and contains its axis ``x = y = 0``.
+Particles that leave the grid in ``x`` or ``y`` are lost.
+See :ref:`theory-sampled-fields` for the interpolation.
 
 This element is defined via ``<applied_field_name>.type = applied_field`` and requires these additional parameters:
 
@@ -429,14 +440,32 @@ This element is defined via ``<applied_field_name>.type = applied_field`` and re
     :unit: m
 
     The segment length.
+    Not needed for samples: it is the length of their grid.
 
 .. pp:param:: <applied_field_name>.unit
     :type: ``integer``
-    :default: ``0``
+    :default: ``0`` for formulas, ``1`` for samples
 
-    Specification of units for the vector potential.
-    By default (``0``), the vector potential is normalized by the magnetic rigidity of the reference particle.
-    Use ``1`` to specify it in SI units.
+    Specification of units for the field.
+    With ``0``, the vector potential is normalized by the magnetic rigidity of the reference particle.
+    With ``1``, it is in SI units.
+    Samples are always read in SI units.
+
+.. pp:param:: <applied_field_name>.bscale
+    :type: ``float``
+    :default: ``1``
+
+    Scaling factor of the field.
+
+.. pp:param:: <applied_field_name>.openpmd_path
+    :type: ``string``
+
+    Path to an openPMD series with samples of the magnetic field.
+
+    The field is the mesh ``B`` in the first iteration of the series, with the components ``x``, ``y`` and ``z`` on a Cartesian grid with at least four samples in each direction.
+    A missing component is zero.
+    The grid is relative to the axis of the element in ``x`` and ``y``; its position in ``z`` is not used.
+    This is the layout of files with external fields for WarpX in 3D.
 
 .. pp:param:: <applied_field_name>.A_x(x,y,z)
     :type: ``string``

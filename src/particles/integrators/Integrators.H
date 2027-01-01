@@ -832,8 +832,9 @@ namespace impactx::integrators
     * @param zout Final value of independent variable (z-location)
     * @param int_order Order used for symplectic integration (2, 4 or 6)
     * @param nsteps Number of integration steps
-    * @param element Element defining the map on the extended phase space
-    * @return false if a step did not converge
+    * @param element Element defining the map on the extended phase space, and the
+    *        domain in which particles can be tracked
+    * @return false if a step did not converge, or if the particle left the domain
     */
     template <typename T_Element>
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
@@ -857,10 +858,11 @@ namespace impactx::integrators
         // loop over integration steps
         for(int j=0; j < nsteps; ++j)
         {
+            if (!element.in_domain(particle)) { return false; }
             if (!semiexplicit_integrator_step(particle,dz,element,zeval,int_order)) { return false; }
             zeval = zeval + dz;
         }
-        return true;
+        return element.in_domain(particle);
     }
 
    /** Integrate a non-separable Hamiltonian from zin to zout in nsteps
@@ -875,9 +877,9 @@ namespace impactx::integrators
     * @param int_order Order used for symplectic integration (2, 4 or 6)
     * @param nsteps Number of integration steps
     * @param refpart Reference particle
-    * @param element Element defining the map on the extended phase space, and the
-    *        map of the spin
-    * @return false if a step did not converge
+    * @param element Element defining the map on the extended phase space, the
+    *        map of the spin, and the domain in which particles can be tracked
+    * @return false if a step did not converge, or if the particle left the domain
     */
     template <typename T_Element>
     AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
@@ -901,6 +903,7 @@ namespace impactx::integrators
         // loop over integration steps
         for(int j=0; j < nsteps; ++j)
         {
+            if (!element.in_domain(particle)) { return false; }
             SemiexplicitStages stages;
             if (!semiexplicit_integrator_step(particle,dz,element,zeval,int_order,&stages))
             {
@@ -913,7 +916,7 @@ namespace impactx::integrators
             }
             zeval = zeval + dz;
         }
-        return true;
+        return element.in_domain(particle);
     }
 
 

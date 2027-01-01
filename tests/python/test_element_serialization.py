@@ -80,7 +80,7 @@ def dicts_equal(d1: dict, d2: dict, rtol: float = 1e-12) -> bool:
     Compare two element dicts for equality.
 
     Handles floating point comparison with relative tolerance and
-    compares AMReX SmallMatrix objects element-wise.
+    compares AMReX SmallMatrix objects and numpy arrays element-wise.
     """
     if set(d1.keys()) != set(d2.keys()):
         return False
@@ -108,6 +108,9 @@ def dicts_equal(d1: dict, d2: dict, rtol: float = 1e-12) -> bool:
                         return False
                 elif a != b:
                     return False
+        elif isinstance(v1, np.ndarray) and isinstance(v2, np.ndarray):
+            if v1.shape != v2.shape or not np.allclose(v1, v2, rtol=rtol, atol=0):
+                return False
         elif hasattr(v1, "to_numpy") and hasattr(v2, "to_numpy"):
             arr1 = v1.to_numpy()
             arr2 = v2.to_numpy()
@@ -186,7 +189,33 @@ def all_elements():
             int_order=4,
             mapsteps=3,
             nslice=2,
+            bscale=0.9,
             name="test_appliedfield",
+        )
+    )
+
+    bx, by, bz = np.random.default_rng(seed=1).normal(size=(3, 4, 5, 6))
+    lattice.append(
+        elements.AppliedField(
+            ds=0.5,
+            unit=1,
+            xmin=-0.02,
+            xmax=0.03,
+            ymin=-0.04,
+            ymax=0.05,
+            bx=bx,
+            by=by,
+            bz=bz,
+            bscale=0.1,
+            dx=0.001,
+            dy=0.002,
+            rotation=0.05,
+            aperture_x=0.02,
+            aperture_y=0.03,
+            int_order=4,
+            mapsteps=3,
+            nslice=2,
+            name="test_appliedfield_samples",
         )
     )
 

@@ -15,6 +15,7 @@
 #include <AMReX_REAL.H>
 
 #include <map>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <array>
@@ -413,8 +414,94 @@ namespace
         Map6x6,
         Vector3,
         Map3x6,
+        py::array_t<amrex::ParticleReal>,
         py::none
     >;
+
+    /** Samples of a field component on a 3D grid, as a numpy array or nested lists */
+    using FieldArray = py::array_t<
+        amrex::ParticleReal,
+        py::array::c_style | py::array::forcecast
+    >;
+
+    /** Create a field from arrays, @see elements::SampledField
+     *
+     * @param extent first and last position in x and in y: (xmin, xmax, ymin, ymax)
+     * @param components Bx, By and Bz, as arrays of the shape (nx, ny, nz)
+     * @return the field, or null if no argument is set
+     */
+    std::shared_ptr<elements::SampledField const>
+    make_sampled_field (
+        std::array<std::optional<amrex::ParticleReal>, 4> const & extent,
+        std::array<std::optional<FieldArray>, 3> const & components
+    )
+    {
+        auto const has_value = [](auto const & value) { return value.has_value(); };
+        bool const any_b = std::any_of(components.begin(), components.end(), has_value);
+        if (!any_b && std::none_of(extent.begin(), extent.end(), has_value)) { return nullptr; }
+        if (!any_b || !std::all_of(extent.begin(), extent.end(), has_value)) {
+            throw std::invalid_argument(
+                "AppliedField: samples need xmin, xmax, ymin, ymax, and at least one of bx, by "
+                "and bz!");
+        }
+
+        std::array<int, 3> shape = {0, 0, 0};
+        elements::SampledField::Samples samples;
+        bool found = false;
+        for (std::size_t i = 0; i < components.size(); ++i)
+        {
+            if (!components[i].has_value()) { continue; }
+            FieldArray const & component = *components[i];
+            if (component.ndim() != 3) {
+                throw std::invalid_argument(
+                    "AppliedField: bx, by and bz must have three dimensions: x, y, z!");
+            }
+            std::array<int, 3> const component_shape = {
+                static_cast<int>(component.shape(0)),
+                static_cast<int>(component.shape(1)),
+                static_cast<int>(component.shape(2))
+            };
+            if (found && component_shape != shape) {
+                throw std::invalid_argument(
+                    "AppliedField: bx, by and bz must have the same shape!");
+            }
+            shape = component_shape;
+            found = true;
+            samples[i].assign(component.data(), component.data() + component.size());
+        }
+        return std::make_shared<elements::SampledField const>(
+            shape,
+            std::array<amrex::ParticleReal, 4>{*extent[0], *extent[1], *extent[2], *extent[3]},
+            std::move(samples));
+    }
+
+    /** A component of a sampled field as a numpy array of the shape (nx, ny, nz)
+     *
+     * @param field the field, can be null
+     * @param component the component: 0, 1 or 2 for Bx, By or Bz
+     * @return a copy, or None for a component that is not set
+     */
+    ElementPropertyTypes
+    field_array (elements::SampledField const * field, int component)
+    {
+        if (!field || field->b()[component].empty()) { return py::none(); }
+        auto const [nx, ny, nz] = field->shape();
+        return py::array_t<amrex::ParticleReal>(
+            std::vector<py::ssize_t>{nx, ny, nz}, field->b()[component].data());
+    }
+
+    /** The first or last position of a sampled field in x or y
+     *
+     * @param field the field, can be null
+     * @param i index of the position, @see elements::SampledField::extent
+     * @return the position, or None without a field
+     */
+    ElementPropertyTypes
+    field_extent (elements::SampledField const * field, int i)
+    {
+        if (!field) { return py::none(); }
+        return field->extent()[i];
+    }
 
     /** Create a map (for a Python dictionary) of properties of an element
      *
@@ -3599,34 +3686,62 @@ void init_elements(py::module& m)
                     std::make_pair("daydz", af.m_potential.daydz.expression()),
                     std::make_pair("dazdx", af.m_potential.dazdx.expression()),
                     std::make_pair("dazdy", af.m_potential.dazdy.expression()),
+                    std::make_pair("xmin", field_extent(af.m_field.get(), 0)),
+                    std::make_pair("xmax", field_extent(af.m_field.get(), 1)),
+                    std::make_pair("ymin", field_extent(af.m_field.get(), 2)),
+                    std::make_pair("ymax", field_extent(af.m_field.get(), 3)),
+                    std::make_pair("bx", field_array(af.m_field.get(), 0)),
+                    std::make_pair("by", field_array(af.m_field.get(), 1)),
+                    std::make_pair("bz", field_array(af.m_field.get(), 2)),
+                    std::make_pair("bscale", af.m_bscale),
                     std::make_pair("int_order", af.m_int_order),
                     std::make_pair("mapsteps", af.m_mapsteps)
                 );
             }
         )
-        .def(py::init<
-                amrex::ParticleReal,
-                int,
-                std::string,
-                std::string,
-                std::string,
-                std::string,
-                std::string,
-                std::string,
-                std::string,
-                std::string,
-                std::string,
-                std::string,
-                amrex::ParticleReal,
-                amrex::ParticleReal,
-                amrex::ParticleReal,
-                amrex::ParticleReal,
-                amrex::ParticleReal,
-                int,
-                int,
-                int,
-                std::optional<std::string>
-             >(),
+        .def(py::init([](
+                amrex::ParticleReal ds,
+                int unit,
+                std::string ax,
+                std::string ay,
+                std::string daxdx,
+                std::string daxdy,
+                std::string daxdz,
+                std::string daydx,
+                std::string daydy,
+                std::string daydz,
+                std::string dazdx,
+                std::string dazdy,
+                std::optional<amrex::ParticleReal> xmin,
+                std::optional<amrex::ParticleReal> xmax,
+                std::optional<amrex::ParticleReal> ymin,
+                std::optional<amrex::ParticleReal> ymax,
+                std::optional<FieldArray> bx,
+                std::optional<FieldArray> by,
+                std::optional<FieldArray> bz,
+                amrex::ParticleReal bscale,
+                amrex::ParticleReal dx,
+                amrex::ParticleReal dy,
+                amrex::ParticleReal rotation,
+                amrex::ParticleReal aperture_x,
+                amrex::ParticleReal aperture_y,
+                int int_order,
+                int mapsteps,
+                int nslice,
+                std::optional<std::string> name
+             )
+             {
+                 return new AppliedField(
+                     ds, unit,
+                     std::move(ax), std::move(ay),
+                     std::move(daxdx), std::move(daxdy), std::move(daxdz),
+                     std::move(daydx), std::move(daydy), std::move(daydz),
+                     std::move(dazdx), std::move(dazdy),
+                     make_sampled_field({xmin, xmax, ymin, ymax}, {bx, by, bz}), bscale,
+                     dx, dy, rotation, aperture_x, aperture_y, int_order, mapsteps, nslice,
+                     std::move(name)
+                 );
+             }),
              py::kw_only(),
              py::arg("ds"),
              py::arg("unit") = AppliedField::DEFAULT_unit,
@@ -3640,6 +3755,14 @@ void init_elements(py::module& m)
              py::arg("daydz") = "0",
              py::arg("dazdx") = "0",
              py::arg("dazdy") = "0",
+             py::arg("xmin") = py::none(),
+             py::arg("xmax") = py::none(),
+             py::arg("ymin") = py::none(),
+             py::arg("ymax") = py::none(),
+             py::arg("bx") = py::none(),
+             py::arg("by") = py::none(),
+             py::arg("bz") = py::none(),
+             py::arg("bscale") = AppliedField::DEFAULT_bscale,
              py::arg("dx") = AppliedField::DEFAULT_dx,
              py::arg("dy") = AppliedField::DEFAULT_dy,
              py::arg("rotation") = AppliedField::DEFAULT_rotation_degree,
@@ -3651,8 +3774,9 @@ void init_elements(py::module& m)
              py::arg("name") = py::none(),
              R"doc(Symplectic integration in a user-defined applied field using the exact Hamiltonian, which includes all nonlinear kinematic effects.
 
-             The field is static and magnetic, B = curl A, and is given by formulas
-             for its vector potential A.
+             The field is static and magnetic, B = curl A, and is given either by formulas
+             for its vector potential A, or by samples of B on a uniform 3D grid, which spans
+             the element from its entrance to its exit. Particles outside of the grid are lost.
 
              Integration is performed with respect
              to a Cartesian coordinate system local to the body of the
@@ -3671,7 +3795,13 @@ void init_elements(py::module& m)
                 AppliedField::check(unit, af.m_int_order, af.m_mapsteps);
                 af.m_unit = unit;
             },
-            "unit specification for the vector potential: 0 (dimensionless), 1 (SI units, T-m)"
+            "unit specification for the field: 0 (normalized by the magnetic rigidity), "
+            "1 (SI units)"
+        )
+        .def_property("bscale",
+            [](AppliedField & af) { return af.m_bscale; },
+            [](AppliedField & af, amrex::ParticleReal bscale) { af.m_bscale = bscale; },
+            "scaling factor of the field"
         )
         .def_property("int_order",
             [](AppliedField & af) { return af.m_int_order; },
@@ -3702,6 +3832,7 @@ void init_elements(py::module& m)
                     return (af.m_potential.*member).expression();
                 },
                 [member](AppliedField & af, std::string formula) {
+                    af.check_formulas();
                     (af.m_potential.*member).set_expression(std::move(formula));
                 },
                 doc
@@ -3718,10 +3849,53 @@ void init_elements(py::module& m)
         formula_property("daydz", &F::daydz, "formula for dA_y/dz(x,y,z), only used for spin tracking");
         formula_property("dazdx", &F::dazdx, "formula for dA_z/dx(x,y,z)");
         formula_property("dazdy", &F::dazdy, "formula for dA_z/dy(x,y,z)");
+
+        // the samples: they cannot be changed
+        auto const extent_property = [&py_AppliedField](
+            char const * name, int i, char const * doc
+        ) {
+            py_AppliedField.def_property_readonly(name,
+                [i](AppliedField const & af) { return field_extent(af.m_field.get(), i); }, doc);
+        };
+        extent_property("xmin", 0, "position of the first samples in x in m, or None");
+        extent_property("xmax", 1, "position of the last samples in x in m, or None");
+        extent_property("ymin", 2, "position of the first samples in y in m, or None");
+        extent_property("ymax", 3, "position of the last samples in y in m, or None");
+
+        auto const samples_property = [&py_AppliedField](
+            char const * name, int i, char const * doc
+        ) {
+            py_AppliedField.def_property_readonly(name,
+                [i](AppliedField const & af) { return field_array(af.m_field.get(), i); }, doc);
+        };
+        samples_property("bx", 0, "a copy of the samples of B_x (nx, ny, nz), or None");
+        samples_property("by", 1, "a copy of the samples of B_y (nx, ny, nz), or None");
+        samples_property("bz", 2, "a copy of the samples of B_z (nx, ny, nz), or None");
     }
     register_push(py_AppliedField);
     register_reverse(py_AppliedField);
     register_copy(py_AppliedField);
+
+    me.def("read_applied_field",
+        [](std::string const & openpmd_path) {
+            elements::SampledFieldFile const file = elements::read_sampled_field(openpmd_path);
+            return std::map<std::string, ElementPropertyTypes>{
+                {"ds", file.length},
+                {"unit", 1},
+                {"xmin", field_extent(&file.field, 0)},
+                {"xmax", field_extent(&file.field, 1)},
+                {"ymin", field_extent(&file.field, 2)},
+                {"ymax", field_extent(&file.field, 3)},
+                {"bx", field_array(&file.field, 0)},
+                {"by", field_array(&file.field, 1)},
+                {"bz", field_array(&file.field, 2)}
+            };
+        },
+        py::arg("openpmd_path"),
+        "Read samples of a static magnetic field from the mesh \"B\" of an openPMD file.\n\n"
+        "Returns the arguments ds, unit, xmin, xmax, ymin, ymax, bx, by, and bz of an\n"
+        "AppliedField."
+    );
 
     // freestanding push function
     m.def("push", py::overload_cast<ImpactXParticleContainer &, elements::ElementHandle &, int, int>(&push),

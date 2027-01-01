@@ -14,6 +14,7 @@
 #include "mixin/gpuelement.H"
 #include "particles/integrators/Integrators.H"
 #include "helper/Kinematics.H"
+#include "helper/SampledField.H"
 #include "helper/TrackedParser.H"
 #include "mixin/alignment.H"
 #include "mixin/beamoptic.H"
@@ -32,9 +33,11 @@
 
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <utility>
 
 
 namespace impactx::elements
@@ -42,7 +45,8 @@ namespace impactx::elements
     /** The prepared, resource-free pusher for a user-defined applied field.
      *
      * This is what a particle-push kernel is handed. It owns nothing: the user-defined
-     * formulas reach it as compiled, non-owning executors, prepared by
+     * formulas reach it as compiled, non-owning executors, and the splines through the
+     * samples as a non-owning view, prepared by
      * @see AppliedFieldGPU::make_particle_pusher for the lifetime of one
      * element slice.
      */
@@ -57,15 +61,17 @@ namespace impactx::elements
         using PType = ImpactXParticleContainer::ParticleType;
 
         static constexpr int DEFAULT_unit = 0;
+        static constexpr amrex::ParticleReal DEFAULT_bscale = 1;
         static constexpr int DEFAULT_int_order = 2;
         static constexpr int DEFAULT_mapsteps = 10;
 
         /** The particle-facing configuration of a user-defined applied field
          *
          * @param ds Segment length in m.
-         * @param unit  Unit specification for the vector potential
-         *           unit = 0 dimensionless (default)
-         *           unit = 1 SI units of T-m
+         * @param unit  Unit specification for the field
+         *           unit = 0 normalized by the magnetic rigidity (default)
+         *           unit = 1 SI units
+         * @param bscale scaling factor of the field
          * @param dx horizontal translation error in m
          * @param dy vertical translation error in m
          * @param rotation_degree rotation error in the transverse plane [degrees]
@@ -79,6 +85,7 @@ namespace impactx::elements
         AppliedFieldPusher (
             amrex::ParticleReal ds,
             int unit,
+            amrex::ParticleReal bscale,
             amrex::ParticleReal dx,
             amrex::ParticleReal dy,
             amrex::ParticleReal rotation_degree,
@@ -91,13 +98,13 @@ namespace impactx::elements
           : Thick(ds, nslice),
             Alignment(dx, dy, rotation_degree),
             PipeAperture(aperture_x, aperture_y),
-            m_unit(unit), m_int_order(int_order), m_mapsteps(mapsteps)
+            m_unit(unit), m_bscale(bscale), m_int_order(int_order), m_mapsteps(mapsteps)
         {
         }
 
         /** Reverse the element (negate ds)
          *
-         * The user-supplied potential A(x,y,z) is defined in the element's
+         * The user-supplied field is defined in the element's
          * local frame. Reversing only negates the path-length integration
          * direction; the user is responsible for the field's z-symmetry.
          */
@@ -128,8 +135,8 @@ namespace impactx::elements
             m_gamma = refpart.gamma();
             m_beta_gamma = refpart.beta_gamma();
 
-            // normalize the vector potential if SI units are specified
-            m_scale = m_unit == 1 ? 1_prt / refpart.rigidity_Tm() : 1_prt;
+            // scale, and normalize the vector potential if SI units are specified
+            m_scale = m_unit == 1 ? m_bscale / refpart.rigidity_Tm() : m_bscale;
         }
 
         /** Push a single particle through this element.
@@ -169,10 +176,11 @@ namespace impactx::elements
                 x, px, y, py, t, pt
             };
 
-            // call integrator to advance through slice; a particle it cannot advance is lost
-            bool const converged = integrators::symp_integrate_semiexplicit(
+            // call integrator to advance through slice; a particle it cannot advance or that
+            // leaves the samples is lost
+            bool const survives = integrators::symp_integrate_semiexplicit(
                 particle, zin, zout, m_int_order, nsteps, *this);
-            amrex::ParticleIDWrapper<uint64_t>{idcpu}.make_invalid(!converged);
+            amrex::ParticleIDWrapper<uint64_t>{idcpu}.make_invalid(!survives);
 
             // assign updated values
             x  = particle(1);
@@ -229,10 +237,11 @@ namespace impactx::elements
                 sx, sy, sz
             };
 
-            // call integrator to advance through slice; a particle it cannot advance is lost
-            bool const converged = integrators::symp_integrate_semiexplicit_spin(
+            // call integrator to advance through slice; a particle it cannot advance or that
+            // leaves the samples is lost
+            bool const survives = integrators::symp_integrate_semiexplicit_spin(
                 particle, particle_spin, zin, zout, m_int_order, nsteps, refpart, *this);
-            amrex::ParticleIDWrapper<uint64_t>{idcpu}.make_invalid(!converged);
+            amrex::ParticleIDWrapper<uint64_t>{idcpu}.make_invalid(!survives);
 
             // assign updated values
             x  = particle(1);
@@ -258,6 +267,74 @@ namespace impactx::elements
 
             amrex::ParticleReal const s = refpart.s - m_slice_ds;
             return s - refpart.sedge - m_ds/2_prt;
+        }
+
+        /** Is the field defined at the position of the particle?
+         *
+         * Formulas are defined everywhere, samples on their grid.
+         *
+         * @param particle particle phase space 6-vector
+         */
+        AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+        bool in_domain (amrex::SmallVector<amrex::ParticleReal, 6, 1> const & particle) const
+        {
+            return !is_sampled() || m_samples.contains(particle(1), particle(3));
+        }
+
+        /** Is the field given by samples, or by formulas? */
+        AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+        bool is_sampled () const { return m_samples.coefficients != nullptr; }
+
+        /** Evaluate the normalized vector potential and its derivatives
+         *
+         * @tparam spin true for the ones that the push of the spin needs: for formulas, the
+         *         derivatives dA_x/dz and dA_y/dz are set, instead of dA_x/dx and dA_y/dy
+         * @param x horizontal coordinate in m
+         * @param y vertical coordinate in m
+         * @param z longitudinal position in m, measured from the element center
+         */
+        template<bool spin>
+        AMREX_GPU_HOST_DEVICE AMREX_FORCE_INLINE
+        VectorPotential
+        vector_potential (amrex::ParticleReal const x,
+                          amrex::ParticleReal const y,
+                          amrex::ParticleReal const z) const
+        {
+            // Not inlined: one shared parser instance instead of eight at every stage
+            // of the integrator, which keeps the GPU compile time and stack small.
+            VectorPotential a{};
+            if (is_sampled())
+            {
+                a = amrex::callNoinline(m_samples, x, y, z);
+            }
+            else
+            {
+                a.ax    = amrex::callNoinline(m_ax, x, y, z);
+                a.ay    = amrex::callNoinline(m_ay, x, y, z);
+                a.daxdy = amrex::callNoinline(m_daxdy, x, y, z);
+                a.daydx = amrex::callNoinline(m_daydx, x, y, z);
+                a.dazdx = amrex::callNoinline(m_dazdx, x, y, z);
+                a.dazdy = amrex::callNoinline(m_dazdy, x, y, z);
+                if constexpr (spin) {
+                    a.daxdz = amrex::callNoinline(m_daxdz, x, y, z);
+                    a.daydz = amrex::callNoinline(m_daydz, x, y, z);
+                } else {
+                    a.daxdx = amrex::callNoinline(m_daxdx, x, y, z);
+                    a.daydy = amrex::callNoinline(m_daydy, x, y, z);
+                }
+            }
+
+            a.ax    *= m_scale;
+            a.ay    *= m_scale;
+            a.daxdx *= m_scale;
+            a.daxdy *= m_scale;
+            a.daxdz *= m_scale;
+            a.daydx *= m_scale;
+            a.daydy *= m_scale;
+            a.daydz *= m_scale;
+            a.dazdx *= m_scale;
+            a.dazdy *= m_scale;
+            return a;
         }
 
         /** This pushes two copies of the particle coordinates in the
@@ -334,32 +411,21 @@ namespace impactx::elements
         {
             using namespace amrex::literals; // for _rt and _prt
 
-            amrex::ParticleReal const z = zeval;
-
             // Evaluate the vector potential and its derivatives in the local frame.
-            // Not inlined: one shared parser instance instead of eight at every stage
-            // of the integrator, which keeps the GPU compile time and stack small.
-            auto const ax    = amrex::callNoinline(m_ax, x, y, z)    * m_scale;
-            auto const ay    = amrex::callNoinline(m_ay, x, y, z)    * m_scale;
-            auto const daxdx = amrex::callNoinline(m_daxdx, x, y, z) * m_scale;
-            auto const daxdy = amrex::callNoinline(m_daxdy, x, y, z) * m_scale;
-            auto const daydx = amrex::callNoinline(m_daydx, x, y, z) * m_scale;
-            auto const daydy = amrex::callNoinline(m_daydy, x, y, z) * m_scale;
-            auto const dazdx = amrex::callNoinline(m_dazdx, x, y, z) * m_scale;
-            auto const dazdy = amrex::callNoinline(m_dazdy, x, y, z) * m_scale;
+            VectorPotential const a = vector_potential<false>(x, y, zeval);
 
             // Rectilinear magnetostatic element: pz is the radical appearing
             // in the Hamiltonian.
-            amrex::ParticleReal const pxmech = px - ax;
-            amrex::ParticleReal const pymech = py - ay;
+            amrex::ParticleReal const pxmech = px - a.ax;
+            amrex::ParticleReal const pymech = py - a.ay;
             auto const kin = kinematic_terms(pxmech, pymech, pt, m_ibeta);
 
             amrex::ParticleReal const dHdpx = pxmech * kin.inv_pz;
             amrex::ParticleReal const dHdpy = pymech * kin.inv_pz;
             amrex::ParticleReal const dHdpt = kin.dt_ds;
 
-            amrex::ParticleReal const dHdx = -(dHdpx * daxdx + dHdpy * daydx) - dazdx;
-            amrex::ParticleReal const dHdy = -(dHdpx * daxdy + dHdpy * daydy) - dazdy;
+            amrex::ParticleReal const dHdx = -(dHdpx * a.daxdx + dHdpy * a.daydx) - a.dazdx;
+            amrex::ParticleReal const dHdy = -(dHdpx * a.daxdy + dHdpy * a.daydy) - a.dazdy;
             amrex::ParticleReal const dHdt = 0_prt;
 
             return std::make_tuple(dHdx, dHdpx, dHdy, dHdpy, dHdt, dHdpt);
@@ -387,16 +453,13 @@ namespace impactx::elements
             amrex::ParticleReal const y  = particle(3);
             amrex::ParticleReal const pt = particle(6);
 
-            // The parsers are not inlined, @see Hamiltonian_Gradient
-            auto const eval = [&] (amrex::ParserExecutor<3> const & f) -> amrex::ParticleReal {
-                return amrex::callNoinline(f, x, y, zeval) * m_scale;
-            };
+            VectorPotential const a = vector_potential<true>(x, y, zeval);
 
             // Magnetic field normalized by q/mc: the vector potential is normalized
             // by the reference momentum.
-            amrex::ParticleReal const Bx = m_beta_gamma * (eval(m_dazdy) - eval(m_daydz));
-            amrex::ParticleReal const By = m_beta_gamma * (eval(m_daxdz) - eval(m_dazdx));
-            amrex::ParticleReal const Bz = m_beta_gamma * (eval(m_daydx) - eval(m_daxdy));
+            amrex::ParticleReal const Bx = m_beta_gamma * (a.dazdy - a.daydz);
+            amrex::ParticleReal const By = m_beta_gamma * (a.daxdz - a.dazdx);
+            amrex::ParticleReal const Bz = m_beta_gamma * (a.daydx - a.daxdy);
 
             // No electric field
             amrex::ParticleReal const Ex = 0_prt;
@@ -404,8 +467,8 @@ namespace impactx::elements
             amrex::ParticleReal const Ez = 0_prt;
 
             // Direction of the kinetic momentum, and energy
-            amrex::ParticleReal const pxmech = particle(2) - eval(m_ax);
-            amrex::ParticleReal const pymech = particle(4) - eval(m_ay);
+            amrex::ParticleReal const pxmech = particle(2) - a.ax;
+            amrex::ParticleReal const pymech = particle(4) - a.ay;
             amrex::ParticleReal const iPnorm = 1_prt / std::sqrt(1_prt - 2_prt*pt*m_ibeta + pt*pt);
             amrex::ParticleReal const ux = pxmech * iPnorm;
             amrex::ParticleReal const uy = pymech * iPnorm;
@@ -427,13 +490,21 @@ namespace impactx::elements
                         particle_spin(1), particle_spin(2), particle_spin(3));
         }
 
-        int m_unit; //! unit specification for the vector potential
+        int m_unit; //! unit specification for the field
+        amrex::ParticleReal m_bscale; //! scaling factor of the field
         int m_int_order; //! order used for the symplectic integration (2, 4 or 6)
         int m_mapsteps; //! number of integration steps per slice
 
-        /** Formulas compiled for this pusher's execution space; non-owning
+        /** Splines through the samples, or an empty view if the field is given by formulas;
+         *  non-owning
          *
          * Valid for the slice they were prepared for.
+         */
+        SampledFieldView m_samples;
+
+        /** Formulas compiled for this pusher's execution space; non-owning
+         *
+         * Valid for the slice they were prepared for. Only prepared if there are no samples.
          */
         amrex::ParserExecutor<3> m_ax;     //! A_x(x,y,z)
         amrex::ParserExecutor<3> m_ay;     //! A_y(x,y,z)
@@ -454,7 +525,7 @@ namespace impactx::elements
         amrex::ParticleReal m_ibeta;      //! 1 / beta
         amrex::ParticleReal m_gamma;      //! gamma of the reference particle
         amrex::ParticleReal m_beta_gamma; //! beta * gamma
-        amrex::ParticleReal m_scale;      //! scale factor defining vector-potential units
+        amrex::ParticleReal m_scale;      //! scale factor of the vector potential, incl. its unit
     };
 
     /** User-defined formulas of the vector potential and its derivatives
@@ -474,9 +545,19 @@ namespace impactx::elements
         TrackedParser<3> daydz;  //!< dA_y/dz(x,y,z), only used for spin tracking
         TrackedParser<3> dazdx;  //!< dA_z/dx(x,y,z)
         TrackedParser<3> dazdy;  //!< dA_z/dy(x,y,z)
+
+        /** Is any formula set? */
+        [[nodiscard]] bool any_set () const
+        {
+            for (auto const * f : {&ax, &ay, &daxdx, &daxdy, &daxdz,
+                                   &daydx, &daydy, &daydz, &dazdx, &dazdy}) {
+                if (f->expression() != "0") { return true; }
+            }
+            return false;
+        }
     };
 
-    /** A user-defined applied field: the canonical element that owns its formulas.
+    /** A user-defined applied field: the canonical element that owns its formulas or samples.
      *
      * The reference-particle push, serialization and finalization run here on the host.
      * Particle pushes run against @see AppliedFieldPusher.
@@ -489,7 +570,8 @@ namespace impactx::elements
         /** Symplectic integration in a user-defined applied field, using
          *  the exact Hamiltonian, which includes all nonlinear kinematic
          *  effects.  The field is static and magnetic, B = curl A, and is
-         *  given by formulas for its vector potential A.  Integration is
+         *  given either by formulas for its vector potential A, or by samples
+         *  of B on a grid, @see SampledField.  Integration is
          *  performed with respect to a Cartesian coordinate system local to
          *  the body of the element.  A symmetric, semi-explicit symplectic
          *  integration scheme is used, based on:
@@ -500,12 +582,13 @@ namespace impactx::elements
          *  https://doi.org/10.1090/mcom/3778
          *
          * The formulas are functions of (x, y, z) in the element-local frame,
-         * where z is measured from the element center.
+         * where z is measured from the element center. The samples span the element
+         * from its entrance to its exit. Particles outside of them are lost.
          *
          * @param ds Segment length in m.
-         * @param unit  Unit specification for the vector potential
-         *           unit = 0 dimensionless (default)
-         *           unit = 1 SI units of T-m
+         * @param unit  Unit specification for the field
+         *           unit = 0 normalized by the magnetic rigidity (default)
+         *           unit = 1 SI units: T-m for A, and T for its derivatives and B
          * @param str_ax function string for A_x(x,y,z)
          * @param str_ay function string for A_y(x,y,z)
          * @param str_daxdx function string for dA_x/dx(x,y,z)
@@ -516,6 +599,8 @@ namespace impactx::elements
          * @param str_daydz function string for dA_y/dz(x,y,z), only used for spin tracking
          * @param str_dazdx function string for dA_z/dx(x,y,z)
          * @param str_dazdy function string for dA_z/dy(x,y,z)
+         * @param samples samples of B, instead of formulas
+         * @param bscale scaling factor of the field
          * @param dx horizontal translation error in m
          * @param dy vertical translation error in m
          * @param rotation_degree rotation error in the transverse plane [degrees]
@@ -539,6 +624,8 @@ namespace impactx::elements
             std::string str_daydz = "0",
             std::string str_dazdx = "0",
             std::string str_dazdy = "0",
+            std::shared_ptr<SampledField const> samples = nullptr,
+            amrex::ParticleReal bscale = DEFAULT_bscale,
             amrex::ParticleReal dx = DEFAULT_dx,
             amrex::ParticleReal dy = DEFAULT_dy,
             amrex::ParticleReal rotation_degree = DEFAULT_rotation_degree,
@@ -548,8 +635,8 @@ namespace impactx::elements
             int mapsteps = DEFAULT_mapsteps,
             int nslice = DEFAULT_nslice
         )
-          : AppliedFieldPusher(ds, unit, dx, dy, rotation_degree,
-                                               aperture_x, aperture_y, int_order, mapsteps, nslice),
+          : AppliedFieldPusher(ds, unit, bscale, dx, dy, rotation_degree,
+                               aperture_x, aperture_y, int_order, mapsteps, nslice),
             m_potential{
                 {std::move(str_ax),    variables()},
                 {std::move(str_ay),    variables()},
@@ -561,14 +648,25 @@ namespace impactx::elements
                 {std::move(str_daydz), variables()},
                 {std::move(str_dazdx), variables()},
                 {std::move(str_dazdy), variables()}
-            }
+            },
+            m_field(std::move(samples))
         {
             check(m_unit, m_int_order, m_mapsteps);
+            if (m_potential.any_set()) { check_formulas(); }
+        }
+
+        /** Reject formulas for a field that is given by samples */
+        void check_formulas () const
+        {
+            if (m_field) {
+                throw std::invalid_argument(
+                    "AppliedField: the field is given by either formulas or samples, not both.");
+            }
         }
 
         /** Reject an integration setup the element cannot run with
          *
-         * @param unit unit specification for the vector potential (0 or 1)
+         * @param unit unit specification for the field (0 or 1)
          * @param int_order order used for symplectic integration (2, 4 or 6)
          * @param mapsteps number of integration steps per slice (> 0)
          */
@@ -651,19 +749,24 @@ namespace impactx::elements
 
         /** Prepare the pusher for one element slice
          *
-         * Compiles the formulas on first use in an AMReX session.
+         * On first use in an AMReX session, this compiles the formulas, or copies the
+         * splines through the samples to the device.
          *
          * @param refpart reference particle, already advanced for this slice
          * @param spin also prepare for a push of the spin?
-         * @return a resource-free pusher holding compiled views of the formulas
+         * @return a resource-free pusher holding views of the formulas or samples
          */
         [[nodiscard]] AppliedFieldPusher
         make_particle_pusher (RefPart const & refpart, bool spin = true) const
         {
-            if (spin) { check_spin(); }
-
             AppliedFieldPusher pusher = *this;
             pusher.compute_constants(refpart);
+            if (m_field) {
+                pusher.m_samples = m_field->view(std::abs(m_ds));
+                return pusher;
+            }
+
+            if (spin) { check_spin(); }
             pusher.m_ax    = m_potential.ax.executor();
             pusher.m_ay    = m_potential.ay.executor();
             pusher.m_daxdx = m_potential.daxdx.executor();
@@ -679,9 +782,13 @@ namespace impactx::elements
             return pusher;
         }
 
-        /** Release the compiled formulas; the formulas themselves survive for reuse */
+        /** Release the compiled formulas and the splines on the device
+         *
+         * The formulas and samples themselves survive for reuse.
+         */
         void finalize ()
         {
+            if (m_field) { m_field->release_gpu(); }
             m_potential.ax.release();
             m_potential.ay.release();
             m_potential.daxdx.release();
@@ -696,6 +803,8 @@ namespace impactx::elements
 
         //! the formulas this element owns, compiled on demand
         VectorPotentialFormulas m_potential;
+        //! the samples, shared by copies of the element; null if the field is given by formulas
+        std::shared_ptr<SampledField const> m_field;
     };
 
     /** AppliedField: GPU state plus common host-only metadata */

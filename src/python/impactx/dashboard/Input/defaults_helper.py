@@ -169,7 +169,8 @@ class InputDefaultsHelper:
         docstring = re.search(r"\((.*?)\)", docstring).group(
             1
         )  # Return class name and init signature
-        docstring = docstring.split(",")
+        # not at the commas in brackets, e.g., of typing.Annotated[ArrayLike, float64]
+        docstring = re.split(r",(?![^\[]*\])", docstring)
 
         for parameter in docstring:
             if parameter.startswith("self"):
@@ -218,11 +219,29 @@ class InputDefaultsHelper:
         return parameters
 
     @staticmethod
+    def left_out_parameters(docstring) -> List[str]:
+        """
+        Returns the names of the optional parameters that the dashboard cannot edit,
+        e.g., arrays. It leaves them out.
+
+        :param docstring: The __init__ docstring of the class.
+        :return: A list of parameter names.
+        """
+        return [
+            name
+            for name, default, parameter_type in InputDefaultsHelper.extract_parameters(
+                docstring
+            )
+            if default == "None" and parameter_type not in EDITABLE_TYPES
+        ]
+
+    @staticmethod
     def class_parameters_with_defaults(module_name):
         """
         Given a module name, outputs a dictionary of class names and their parameters.
         Keys are class names, and values are lists of parameter information (name, default value, type).
-        Classes with a parameter that the dashboard cannot edit, e.g., a matrix, are left out.
+        Optional parameters that the dashboard cannot edit, e.g., arrays, are left out.
+        Classes with a required parameter that the dashboard cannot edit, e.g., a matrix, are left out.
         :param module_name: The module to inspect.
         :return: A dictionary with class names as keys and parameter information as values.
         """
@@ -233,7 +252,12 @@ class InputDefaultsHelper:
         result = {}
 
         for class_name, docstring in docstrings.items():
-            parameters = InputDefaultsHelper.extract_parameters(docstring)
+            left_out = InputDefaultsHelper.left_out_parameters(docstring)
+            parameters = [
+                parameter
+                for parameter in InputDefaultsHelper.extract_parameters(docstring)
+                if parameter[0] not in left_out
+            ]
             if all(
                 parameter_type in EDITABLE_TYPES for _, _, parameter_type in parameters
             ):

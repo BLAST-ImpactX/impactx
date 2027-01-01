@@ -321,6 +321,23 @@ VECTOR_POTENTIALS = {
         dazdy="(1+0.5*z)*y + 0.35*x + 0.15*x*y",
         mapsteps=mapsteps,
     ),
+    # The push is symmetric in time for any samples: random numbers switch on all terms.
+    "samples": dict(
+        ds=0.6,
+        unit=1,
+        xmin=-0.2,
+        xmax=0.25,
+        ymin=-0.2,
+        ymax=0.2,
+        **dict(
+            zip(
+                ["bx", "by", "bz"],
+                np.random.default_rng(seed=1).uniform(-1.0, 1.0, size=(3, 4, 5, 9)),
+            )
+        ),
+        bscale=0.8,
+        mapsteps=mapsteps,
+    ),
 }
 
 

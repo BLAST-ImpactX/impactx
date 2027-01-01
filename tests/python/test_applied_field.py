@@ -10,8 +10,8 @@
 """Orbit and spin in an AppliedField follow the Lorentz force and the Thomas-BMT equation.
 
 The reference integrates both with z as the independent variable, in the magnetic field
-B = curl A of the same formulas that the element gets. With a = q A / p0, the canonical
-momenta are P = u + a, with the kinetic momentum u, and
+B = curl A of the same formulas that the element gets, or the samples of B on a grid. With
+a = q A / p0, the canonical momenta are P = u + a, with the kinetic momentum u, and
 
     dP_i/dz = (u_x da_x/di + u_y da_y/di) / u_z + da_z/di,   i = x, y.
 """
@@ -57,8 +57,22 @@ FIELDS = {
         dazdx="-(1+0.5*z+0.4*z**2)*x + 0.35*y - 0.75*(x**2-y**2)",
         dazdy="(1+0.5*z+0.4*z**2)*y + 0.35*x + 1.5*x*y",
     ),
+    # a solenoid, a quadrupole, a sextupole and a deflecting field that vanish at both ends.
+    # The gauge is not the one of the samples: only there, the canonical momenta are the same.
+    "fringes": dict(
+        ds=1.0,
+        unit=0,
+        ax="-0.4*y*exp(-80*z**2)",
+        daxdy="-0.4*exp(-80*z**2)",
+        daxdz="64*y*z*exp(-80*z**2)",
+        dazdx="(-6*x - 9*(x**2-y**2))*exp(-80*z**2)",
+        dazdy="(6*y + 18*x*y + 0.02)*exp(-80*z**2)",
+    ),
 }
 FORMULAS = [k for k in FIELDS["asymmetric"] if k not in ("ds", "unit")]
+
+# the grid of the samples in x and y: it does not have samples on the axis
+GRID = dict(xmin=-0.09, xmax=0.08, ymin=-0.08, ymax=0.1)
 
 # initial particles: x, y, t, px, py, pt
 PARTICLES = np.array(
@@ -100,7 +114,29 @@ def beam(request):
 
 def evaluate(formula, x, y, z):
     """Evaluate a formula of the element in Python."""
-    return eval(formula, {"sqrt": np.sqrt}, dict(x=x, y=y, z=z))
+    return eval(formula, {"sqrt": np.sqrt, "exp": np.exp}, dict(x=x, y=y, z=z))
+
+
+def sample(field, nx=8, ny=7, nz=401):
+    """Replace the formulas of the vector potential by samples of B = curl A."""
+    ds = field["ds"]
+    grid = np.meshgrid(
+        np.linspace(GRID["xmin"], GRID["xmax"], nx),
+        np.linspace(GRID["ymin"], GRID["ymax"], ny),
+        np.linspace(-ds / 2, ds / 2, nz),
+        indexing="ij",
+    )
+    a = {
+        k: evaluate(field.get(k, "0"), *grid) * np.ones_like(grid[0]) for k in FORMULAS
+    }
+    return dict(
+        ds=ds,
+        unit=field["unit"],
+        bx=a["dazdy"] - a["daydz"],
+        by=a["daxdz"] - a["dazdx"],
+        bz=a["daydx"] - a["daxdy"],
+        **GRID,
+    )
 
 
 def reference(field, ref):
@@ -184,18 +220,21 @@ def test_formulas_are_consistent(name):
             lo, hi = [x, y, z], [x, y, z]
             lo[i] -= h
             hi[i] += h
-            a = field[f"a{component}"]
+            a = field.get(f"a{component}", "0")
             expected = (evaluate(a, *hi) - evaluate(a, *lo)) / (2 * h)
             actual = evaluate(field.get(f"da{component}d{d}", "0"), x, y, z)
             np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=1e-10)
 
 
 @pytest.mark.parametrize("nslice", [1, 3])
+@pytest.mark.parametrize("source", ["formulas", "samples"])
 @pytest.mark.parametrize("name", list(FIELDS))
-def test_orbit_and_spin(beam, name, nslice):
+def test_orbit_and_spin(beam, name, source, nslice):
     """The element agrees with an independent integration of the equations of motion."""
     field = FIELDS[name]
     expected = reference(field, beam.ref)
+    if source == "samples":
+        field = sample(field)
     # more steps than needed only add round-off in single precision
     steps = 30 if SINGLE else 120
     actual = track(field, beam, nslice=nslice, int_order=6, mapsteps=steps // nslice)
@@ -209,12 +248,26 @@ def test_orbit_and_spin(beam, name, nslice):
 
 @pytest.mark.skipif(SINGLE, reason="below the round-off of single precision")
 @pytest.mark.parametrize("int_order", [2, 4, 6])
-@pytest.mark.parametrize("name", list(FIELDS))
-def test_order(beam, name, int_order):
-    """The orbit and the spin converge with the order of the integration."""
+@pytest.mark.parametrize(
+    ("name", "source"),
+    [
+        ("solenoid", "formulas"),
+        ("asymmetric", "formulas"),
+        ("asymmetric", "samples"),  # the splines are exact for this field
+        ("fringes", "formulas"),
+    ],
+)
+def test_order(beam, name, source, int_order):
+    """The orbit and the spin converge with the order of the integration.
+
+    The field of the samples does not vanish at the ends of the element, where the stages of
+    the integration leave the grid for the orders 4 and 6.
+    """
     field = FIELDS[name]
     expected = reference(field, beam.ref)
-    mapsteps = {"solenoid": 40, "asymmetric": 4}[name]
+    if source == "samples":
+        field = sample(field, nz=9)
+    mapsteps = {"solenoid": 40, "asymmetric": 4, "fringes": 30}[name]
 
     def errors(n):
         d = np.abs(track(field, beam, int_order=int_order, mapsteps=n) - expected)
@@ -259,3 +312,20 @@ def test_missing_z_derivative(beam, request, component):
     else:
         # the orbit does not depend on it
         track(field, beam, spin=False)
+
+
+@pytest.mark.parametrize("source", ["formulas", "samples"])
+def test_bscale(beam, source):
+    """The scaling factor multiplies the whole field."""
+    weak, strong = FIELDS["asymmetric"], dict(FIELDS["asymmetric"])
+    for k in FORMULAS:
+        strong[k] = f"1.5*({strong[k]})"
+    if source == "samples":
+        weak, strong = sample(weak), sample(strong)
+    kwargs = dict(int_order=4, mapsteps=10)
+    expected = track(strong, beam, **kwargs)
+    beam.ref.s = 0.0
+    actual = track(weak, beam, bscale=1.5, **kwargs)
+
+    eps = np.finfo(np.float32 if SINGLE else np.float64).eps
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=20 * eps)

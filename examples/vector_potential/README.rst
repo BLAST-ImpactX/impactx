@@ -105,12 +105,16 @@ Spin tracking also needs the derivatives of :math:`A_x` and :math:`A_y` in ``z``
 The second moments of the beam must agree with the nominal values of ``examples-solenoid-softedge``.
 The polarization must rotate about the axis of the solenoid by the angle :math:`(1 + G) \int B_z ds / (B\rho)`, with the gyromagnetic anomaly :math:`G`.
 
+The same field can also be given by samples of the magnetic field on a grid, e.g., from a field solver, see :ref:`theory-sampled-fields`.
+This variant must fulfill the same analysis.
+
 Run
 ---
 
 This example can be run **either** as:
 
 * **Python** script: ``python3 run_solenoid_vector_potential.py`` or
+* **Python** script, with samples instead of formulas: ``python3 run_solenoid_samples.py`` or
 * ImpactX **executable** using an input file: ``impactx input_solenoid_vector_potential.in``
 
 For `MPI-parallel <https://www.mpi-forum.org>`__ runs, prefix these lines with ``mpiexec -n 4 ...`` or ``srun -n 4 ...``, depending on the system.
@@ -122,6 +126,12 @@ For `MPI-parallel <https://www.mpi-forum.org>`__ runs, prefix these lines with `
        .. literalinclude:: run_solenoid_vector_potential.py
           :language: python3
           :caption: You can copy this file from ``examples/vector_potential/run_solenoid_vector_potential.py``.
+
+   .. tab-item:: Python: Script (Samples)
+
+       .. literalinclude:: run_solenoid_samples.py
+          :language: python3
+          :caption: You can copy this file from ``examples/vector_potential/run_solenoid_samples.py``.
 
    .. tab-item:: Executable: Input File
 

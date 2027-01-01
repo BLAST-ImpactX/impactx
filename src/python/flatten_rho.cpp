@@ -8,11 +8,10 @@
 #include <ImpactX.H>
 #include <particles/ChargeDeposition.H>
 
-namespace py = pybind11;
 using namespace impactx;
 
 
-void init_flatten_rho(py::module& m) {
+void init_flatten_rho(nb::module_& m) {
     m.def("flatten_charge_to_2D", [](
         ImpactX & sim
         ) {

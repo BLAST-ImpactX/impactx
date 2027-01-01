@@ -27,7 +27,8 @@ namespace impactx
         if (this != &other)
         {
             require_no_traversal("replace the lattice");
-            m_elements = other.m_elements;
+            storage_type displaced = other.m_elements;
+            m_elements.swap(displaced);
             ++m_generation;
         }
         return *this;
@@ -43,7 +44,8 @@ namespace impactx
         if (this != &other)
         {
             require_no_traversal("replace the lattice");
-            m_elements = std::move(other.m_elements);
+            storage_type displaced = std::move(other.m_elements);
+            m_elements.swap(displaced);
             ++m_generation;
         }
         return *this;
@@ -71,7 +73,7 @@ namespace impactx
         elements::require_valid(handle, "replace");
         require_element_at(i, "replace");
         require_no_traversal("replace an element");
-        m_elements[i] = std::move(handle);
+        std::swap(m_elements[i], handle);  // releases the displaced element on return
         ++m_generation;
     }
 
@@ -79,6 +81,7 @@ namespace impactx
     {
         require_element_at(i, "remove");
         require_no_traversal("remove an element");
+        auto const displaced = std::move(m_elements[i]);
         m_elements.erase(m_elements.begin() + static_cast<std::ptrdiff_t>(i));
         ++m_generation;
     }
@@ -87,15 +90,23 @@ namespace impactx
     {
         require_not_empty("remove an element");
         require_no_traversal("remove an element");
+        auto const displaced = std::move(m_elements.back());
         m_elements.pop_back();
         ++m_generation;
     }
 
     void Lattice::clear ()
     {
+        auto const displaced = take();
+    }
+
+    Lattice::storage_type Lattice::take ()
+    {
         require_no_traversal("clear the lattice");
-        m_elements.clear();
+        storage_type elements;
+        elements.swap(m_elements);
         ++m_generation;
+        return elements;
     }
 
     void Lattice::assign (storage_type elements)
@@ -105,7 +116,7 @@ namespace impactx
             elements::require_valid(handle, "replace the lattice");
         }
         require_no_traversal("replace the lattice");
-        m_elements = std::move(elements);
+        m_elements.swap(elements);  // releases the displaced elements on return
         ++m_generation;
     }
 

@@ -1,6 +1,6 @@
 # Preamble ####################################################################
 #
-cmake_minimum_required(VERSION 3.25.0)
+cmake_minimum_required(VERSION 3.26.0)
 project(ImpactX VERSION 26.11)
 
 include(${ImpactX_SOURCE_DIR}/cmake/ImpactXFunctions.cmake)
@@ -95,6 +95,17 @@ option(ImpactX_pyamrex_internal                  "Download & build pyAMReX" ON)
 set(pyImpactX_VERSION_INFO "${ImpactX_VERSION}" CACHE STRING
     "PEP-440 conformant version (set by setup.py)")
 
+# Python ABI of the bindings. Modules that share types (pyAMReX, WarpX, ImpactX) must
+# use the same choice.
+set(ImpactX_PYTHON_ABI_VALUES STABLE VERSION)
+set(ImpactX_PYTHON_ABI STABLE CACHE STRING
+    "Python ABI: STABLE (one build for Python 3.12 and newer) or VERSION (only for the Python version of the build)")
+set_property(CACHE ImpactX_PYTHON_ABI PROPERTY STRINGS ${ImpactX_PYTHON_ABI_VALUES})
+if(NOT ImpactX_PYTHON_ABI IN_LIST ImpactX_PYTHON_ABI_VALUES)
+    message(FATAL_ERROR "ImpactX_PYTHON_ABI=${ImpactX_PYTHON_ABI} is not allowed."
+            " Must be one of ${ImpactX_PYTHON_ABI_VALUES}")
+endif()
+
 # change the default build type to Release (or RelWithDebInfo) instead of Debug
 set_default_build_type("Release")
 
@@ -149,15 +160,27 @@ endif()
 
 # Python
 if(ImpactX_PYTHON)
-    find_package(Python 3.8 COMPONENTS Interpreter Development.Module REQUIRED)
+    find_package(Python 3.12 COMPONENTS Interpreter Development.Module REQUIRED)
+    set(_ImpactX_NB_ARGS NB_STATIC)
+    if(ImpactX_PYTHON_ABI STREQUAL STABLE)
+        if(EMSCRIPTEN OR Python_SOABI MATCHES "[0-9]td?-")
+            message(STATUS "ImpactX_PYTHON_ABI=STABLE is not available for WebAssembly and free-threaded Python: using VERSION")
+            set(ImpactX_PYTHON_ABI VERSION)
+        else()
+            # note: repeat the version, because CMake otherwise rejects the
+            #       Python_FIND_VERSION_EXACT that setup.py sets
+            find_package(Python 3.12 COMPONENTS Interpreter Development.Module Development.SABIModule REQUIRED)
+            list(APPEND _ImpactX_NB_ARGS STABLE_ABI)
+        endif()
+    endif()
 
     # default installation directories: Python
     impactx_set_default_install_dirs_python()
 
-    # pybind11
-    #   builds pybind11 from git (default), form local source or
+    # nanobind
+    #   builds nanobind from git (default), from local source or
     #   finds an existing install
-    include(${ImpactX_SOURCE_DIR}/cmake/dependencies/pybind11.cmake)
+    include(${ImpactX_SOURCE_DIR}/cmake/dependencies/nanobind.cmake)
 
     # pyAMReX
     include(${ImpactX_SOURCE_DIR}/cmake/dependencies/pyAMReX.cmake)
@@ -215,7 +238,11 @@ endif()
 
 # build Python module (this is always a shared library)
 if(ImpactX_PYTHON)
-    add_library(pyImpactX MODULE src/python/pyImpactX.cpp)
+    #   NOMINSIZE: keep the optimization level of the build type
+    nanobind_add_module(pyImpactX
+        ${_ImpactX_NB_ARGS} NB_SUPPRESS_WARNINGS NOMINSIZE
+        src/python/pyImpactX.cpp
+    )
     add_library(ImpactX::pyImpactX ALIAS pyImpactX)
     target_link_libraries(pyImpactX PRIVATE lib)
     set(_BUILDINFO_SRC pyImpactX)
@@ -223,11 +250,11 @@ if(ImpactX_PYTHON)
 
     # set Python module properties
     set_target_properties(pyImpactX PROPERTIES
-        # hide symbols for combining multiple pybind11 modules downstream & for
+        # hide symbols for combining multiple nanobind modules downstream & for
         # reduced binary size
         CXX_VISIBILITY_PRESET "hidden"
         CUDA_VISIBILITY_PRESET "hidden"
-        # name of the pybind-generated python module, which is wrapped in another
+        # historical name of the python module, which is wrapped in another
         # fluffy front-end modules, so we can extend it with pure Python
         ARCHIVE_OUTPUT_NAME impactx_pybind
         LIBRARY_OUTPUT_NAME impactx_pybind
@@ -279,12 +306,8 @@ if(ImpactX_PYTHON)
     if(EMSCRIPTEN)
         set_target_properties(pyImpactX PROPERTIES
             PREFIX "")
-    else()
-        pybind11_extension(pyImpactX)
     endif()
-    if(NOT MSVC AND NOT ${CMAKE_BUILD_TYPE} MATCHES Debug|RelWithDebInfo)
-        pybind11_strip(pyImpactX)
-    endif()
+    impactx_remove_other_abi_module(pyImpactX impactx_pybind)
 endif()
 
 # own headers
@@ -311,6 +334,17 @@ set_target_properties(${_ALL_TARGETS} PROPERTIES
     CXX_STANDARD_REQUIRED ON
 )
 
+# CI passes strict warning flags through CXXFLAGS, which also reach the nanobind
+# runtime library. Do not fail on warnings in this third-party code.
+foreach(NB_LIB IN ITEMS nanobind-static nanobind-static-abi3)
+    if(TARGET ${NB_LIB} AND NOT MSVC)
+        target_compile_options(${NB_LIB} PRIVATE -Wno-error)
+        # nanobind 3.1.0 misses this include with libc++, remove with the next release:
+        # https://github.com/wjakob/nanobind/issues/1438
+        target_compile_options(${NB_LIB} PRIVATE "SHELL:-include cstdio")
+    endif()
+endforeach()
+
 # Interprocedural optimization
 if(ImpactX_IPO)
     impactx_enable_IPO("${_ALL_TARGETS}")
@@ -319,14 +353,11 @@ endif()
 # link dependencies
 target_link_libraries(lib PUBLIC ImpactX::thirdparty::ablastr_3d)
 if(ImpactX_PYTHON)
-    target_link_libraries(pyImpactX PRIVATE pybind11::module pybind11::windows_extras)
     if(ImpactX_PYTHON_IPO)
         if(DEFINED CMAKE_INTERPROCEDURAL_OPTIMIZATION)
             impactx_enable_IPO(pyImpactX)
         else()
-            # conditionally defined target in pybind11
-            # https://github.com/pybind/pybind11/blob/v3.1.0/tools/pybind11Common.cmake#L446-L452
-            target_link_libraries(pyImpactX PRIVATE pybind11::lto)
+            impactx_enable_IPO_default(pyImpactX)
         endif()
     endif()
 endif()
@@ -469,7 +500,7 @@ if(ImpactX_PYTHON)
     add_custom_target(${ImpactX_CUSTOM_TARGET_PREFIX}pip_wheel
         ${CMAKE_COMMAND} -E rm -f -r impactx-whl
         COMMAND
-            ${CMAKE_COMMAND} -E env PYIMPACTX_LIBDIR=$<TARGET_FILE_DIR:pyImpactX>
+            ${CMAKE_COMMAND} -E env PYIMPACTX_LIBDIR=$<TARGET_FILE_DIR:pyImpactX> IMPACTX_PYTHON_ABI=${ImpactX_PYTHON_ABI}
                 ${Python_EXECUTABLE} -m pip ${PY_PIP_OPTIONS} wheel --no-build-isolation --no-deps --wheel-dir=impactx-whl "${ImpactX_SOURCE_DIR}"
         COMMAND_EXPAND_LISTS VERBATIM
         WORKING_DIRECTORY

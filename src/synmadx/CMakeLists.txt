@@ -40,16 +40,19 @@ install(TARGETS synmadx
 
 # Python bindings
 if(ImpactX_PYTHON)
-    pybind11_add_module(pysynmadx MODULE ${ImpactX_SOURCE_DIR}/src/python/synmadx.cpp)
+    nanobind_add_module(pysynmadx
+        ${_ImpactX_NB_ARGS} NB_SUPPRESS_WARNINGS NOMINSIZE
+        ${ImpactX_SOURCE_DIR}/src/python/synmadx.cpp
+    )
     target_link_libraries(pysynmadx PRIVATE synmadx)
     set_target_properties(pysynmadx PROPERTIES
         OUTPUT_NAME synmadx_pybind
         CXX_VISIBILITY_PRESET "hidden"
         LIBRARY_OUTPUT_DIRECTORY ${CMAKE_PYTHON_OUTPUT_DIRECTORY}/impactx/synmadx
     )
-    pybind11_extension(pysynmadx)
-    if(NOT MSVC AND NOT ${CMAKE_BUILD_TYPE} MATCHES Debug|RelWithDebInfo)
-        pybind11_strip(pysynmadx)
+    impactx_remove_other_abi_module(pysynmadx synmadx_pybind)
+    if(ImpactX_PYTHON_IPO)
+        impactx_enable_IPO_default(pysynmadx)
     endif()
 endif()
 

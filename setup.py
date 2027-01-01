@@ -50,7 +50,7 @@ class CopyPreBuild(build):
 
 class CMakeExtension(Extension):
     def __init__(self, name, sourcedir=""):
-        Extension.__init__(self, name, sources=[])
+        Extension.__init__(self, name, sources=[], py_limited_api=bool(PY_LIMITED_API))
         self.sourcedir = os.path.abspath(sourcedir)
 
 
@@ -62,14 +62,14 @@ class CMakeBuild(build_ext):
             out = subprocess.check_output(["cmake", "--version"])
         except OSError:
             raise RuntimeError(
-                "CMake 3.25.0+ must be installed to build the following "
+                "CMake 3.26.0+ must be installed to build the following "
                 + "extensions: "
                 + ", ".join(e.name for e in self.extensions)
             )
 
         cmake_version = parse(re.search(r"version\s*([\d.]+)", out.decode()).group(1))
-        if cmake_version < parse("3.25.0"):
-            raise RuntimeError("CMake >= 3.25.0 is required")
+        if cmake_version < parse("3.26.0"):
+            raise RuntimeError("CMake >= 3.26.0 is required")
 
         for ext in self.extensions:
             self.build_extension(ext)
@@ -119,6 +119,7 @@ class CMakeBuild(build_ext):
             "-DImpactX_PRECISION=" + ImpactX_PRECISION,
             #'-DImpactX_PARTICLES_PRECISION=' + ImpactX_PARTICLES_PRECISION,
             "-DImpactX_PYTHON:BOOL=ON",
+            "-DImpactX_PYTHON_ABI=" + IMPACTX_PYTHON_ABI,
             "-DImpactX_SIMD=" + ImpactX_SIMD,
             ## dependency control (developers & package managers)
             "-DImpactX_amrex_internal=" + ImpactX_amrex_internal,
@@ -217,6 +218,17 @@ ImpactX_FFT = os.environ.get("IMPACTX_FFT", "OFF")
 ImpactX_MPI = os.environ.get("IMPACTX_MPI", "OFF")
 ImpactX_PRECISION = os.environ.get("IMPACTX_PRECISION", "DOUBLE")
 ImpactX_SIMD = os.environ.get("IMPACTX_SIMD", "OFF")
+
+# Python ABI of the extension modules (see CMake option ImpactX_PYTHON_ABI)
+#   STABLE:  one wheel for Python 3.12 and newer
+#   VERSION: only for the Python version of the build
+IMPACTX_PYTHON_ABI = os.environ.get("IMPACTX_PYTHON_ABI", "STABLE").upper()
+#   STABLE is not available for free-threaded Python and WebAssembly (Pyodide)
+is_wasm = sysconfig.get_platform().startswith("emscripten")
+if is_wasm or sysconfig.get_config_var("Py_GIL_DISABLED"):
+    IMPACTX_PYTHON_ABI = "VERSION"
+PY_LIMITED_API = "cp312" if IMPACTX_PYTHON_ABI == "STABLE" else False
+
 #   already prepared as a list 1;2;3
 ImpactX_SPACEDIM = os.environ.get("IMPACTX_SPACEDIM", "3")
 BUILD_SHARED_LIBS = os.environ.get("IMPACTX_BUILD_SHARED_LIBS", "OFF")
@@ -307,8 +319,9 @@ setup(
     # CMake: self-built as extension module
     ext_modules=cxx_modules,
     cmdclass=cmdclass,
+    options={"bdist_wheel": {"py_limited_api": PY_LIMITED_API}},
     zip_safe=False,
-    python_requires=">=3.8",  # left for CI, truly ">=3.11"
+    python_requires=">=3.12",
     tests_require=["numpy", "pandas", "pytest", "pytest-benchmark", "scipy"],
     install_requires=install_requires,
     # cmdclass={'test': PyTest},
@@ -326,7 +339,6 @@ setup(
         "Topic :: Software Development :: Libraries",
         "Programming Language :: C++",
         "Programming Language :: Python :: 3",
-        "Programming Language :: Python :: 3.11",
         "Programming Language :: Python :: 3.12",
         "Programming Language :: Python :: 3.13",
         "Programming Language :: Python :: 3.14",

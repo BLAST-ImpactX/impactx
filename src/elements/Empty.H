@@ -60,7 +60,7 @@ namespace impactx::elements
         /** Push all particles - nothing to do here */
         void operator() (
             ImpactXParticleContainer::iterator & /* pti */,
-            RefPart & AMREX_RESTRICT /* ref_part */
+            RefPart const & AMREX_RESTRICT /* ref_part */
         ) {
             // nothing to do
         }

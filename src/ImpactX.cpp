@@ -90,26 +90,19 @@ namespace
         // loop over all beamline elements & finalize them
         finalize_elements();
 
-        // Empty the lattice before releasing Python wrappers. A wrapper's finalizer may
-        // iterate the lattice; it must not find the elements being released and recreate
-        // their owner list, keeping AMReX-backed data alive past AMReX shutdown.
-        m_lattice->clear();
-
-        // Let the caller release what it keeps alive on behalf of the lattice, and release the
-        // hooks, while AMReX is still up. The Python bindings drop the element wrappers here:
-        // an element can carry AMReX-backed data on its Python side -- a MultiFab attached to
-        // a Programmable, say -- and that has to be destroyed before the arena it came from.
+        // Release the elements and the hooks while AMReX is still up. An element that was
+        // created in Python can carry AMReX-backed data there -- a MultiFab attached to a
+        // Programmable, say -- and that has to be destroyed before the arena it came from.
         // This runs after the elements' own finalization, which may run a user callback
-        // that reads what a wrapper holds.
+        // that reads such data.
         {
-            // Releasing wrappers and hooks runs Python finalizers. They may read the empty
+            Lattice::storage_type elements = m_lattice->take();
+
+            // Releasing elements and hooks runs Python finalizers. They may read the empty
             // lattice, but must not repopulate it and retain AMReX-backed data past shutdown.
             Lattice::TraversalGuard const cleanup(*m_lattice);
 
-            if (m_release_lattice_owners)
-            {
-                m_release_lattice_owners();
-            }
+            elements.clear();
 
             // A hook can hold AMReX-backed data, or this simulation in a cycle the garbage
             // collector cannot see. A finalizer run on release can register another hook.

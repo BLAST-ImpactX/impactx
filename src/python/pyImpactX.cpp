@@ -15,24 +15,34 @@
 #define STRINGIFY(x) #x
 #define MACRO_STRINGIFY(x) STRINGIFY(x)
 
-namespace py = pybind11;
 using namespace impactx;
 
 
 // forward declarations of exposed classes
-void init_Config(py::module&);
-void init_distribution(py::module&);
-void init_elements(py::module&);
-void init_flatten_rho(py::module& m);
-void init_ImpactX(py::module&);
-void init_impactxparticlecontainer(py::module&);
-void init_refparticle(py::module&);
-void init_transformation(py::module&);
-void init_wakeconvolution(py::module& m);
+void init_Config(nb::module_&);
+void init_distribution(nb::module_&);
+void init_elements(nb::module_&);
+void init_flatten_rho(nb::module_& m);
+void init_ImpactX(nb::module_&);
+void init_impactxparticlecontainer(nb::module_&);
+void init_refparticle(nb::module_&);
+void init_transformation(nb::module_&);
+void init_wakeconvolution(nb::module_& m);
 
-PYBIND11_MODULE(impactx_pybind, m) {
+NB_MODULE(impactx_pybind, m) {
     // make sure AMReX types are known
-    auto amr = py::module::import("amrex.space3d");
+    auto amr = nb::module_::import_("amrex.space3d");
+
+    // nanobind shares types only between modules that were built with the same Python ABI, a
+    // compatible nanobind version and C++ standard library. Otherwise, it would abort the
+    // Python interpreter below.
+    if (!nb::type<amrex::IntVect>().is_valid()) {
+        throw nb::import_error(
+            "The installed pyAMReX (amrex) was built with an incompatible Python ABI, version of "
+            "nanobind or C++ standard library. Build pyAMReX and ImpactX with the same "
+            "pyAMReX_PYTHON_ABI and ImpactX_PYTHON_ABI, nanobind version and compiler."
+        );
+    }
 
     m.doc() = R"pbdoc(
             impactx_pybind
@@ -81,7 +91,7 @@ PYBIND11_MODULE(impactx_pybind, m) {
     m.attr("__license__") = "BSD-3-Clause-LBNL";
 
     // TODO broken numpy if not at least v1.15.0: raise warning
-    // auto numpy = py::module::import("numpy");
+    // auto numpy = nb::module_::import_("numpy");
     // auto npversion = numpy.attr("__version__");
-    // std::cout << "numpy version: " << py::str(npversion) << std::endl;
+    // std::cout << "numpy version: " << nb::str(npversion).c_str() << std::endl;
 }

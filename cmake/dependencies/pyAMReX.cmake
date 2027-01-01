@@ -11,7 +11,7 @@ function(find_pyamrex)
         include(FetchContent)
     endif()
 
-    # transitive control for AMReX & pybind11 superbuild
+    # transitive control for AMReX & nanobind superbuild
     #   note: if we do superbuilds, we want the same AMReX commit for
     #           AMReX->ABLASTR->ImpactX and
     #           AMReX->pyAMReX->pyImpactX
@@ -19,8 +19,8 @@ function(find_pyamrex)
     #         ABLASTR.cmake
     set(pyAMReX_amrex_internal ${ImpactX_amrex_internal} CACHE BOOL
         "Download & build AMReX" FORCE)
-    set(pyAMReX_pybind11_internal ${ImpactX_pybind11_internal} CACHE BOOL
-        "Download & build AMReX" FORCE)
+    set(pyAMReX_nanobind_internal ${ImpactX_nanobind_internal} CACHE BOOL
+        "Download & build nanobind" FORCE)
 
     if(ImpactX_amrex_src)
         set(pyAMReX_amrex_src ${ImpactX_amrex_src} CACHE PATH
@@ -38,6 +38,10 @@ function(find_pyamrex)
 
     if(ImpactX_pyamrex_internal OR ImpactX_pyamrex_src)
         set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
+
+        # shared types need the same Python ABI
+        set(pyAMReX_PYTHON_ABI ${ImpactX_PYTHON_ABI} CACHE STRING
+            "Python ABI of the pyAMReX bindings" FORCE)
 
         # safe compile time
         set(pyAMReX_CODES "ImpactX" CACHE INTERNAL "Fine-tune the pre-compiled particle containers for downstream codes")
@@ -67,6 +71,11 @@ function(find_pyamrex)
         # TODO: MPI control
         find_package(pyAMReX 26.11 CONFIG REQUIRED COMPONENTS CODES_ImpactX)
         message(STATUS "pyAMReX: Found version '${pyAMReX_VERSION}'")
+        # nanobind shares types only between modules with the same Python ABI
+        if(NOT pyAMReX_PYTHON_ABI STREQUAL ImpactX_PYTHON_ABI)
+            message(FATAL_ERROR "The installed pyAMReX uses pyAMReX_PYTHON_ABI='${pyAMReX_PYTHON_ABI}', "
+                "but ImpactX_PYTHON_ABI is '${ImpactX_PYTHON_ABI}'. Use the same value for both.")
+        endif()
     endif()
 endfunction()
 
@@ -77,10 +86,10 @@ set(ImpactX_pyamrex_src ""
 
 # Git fetcher
 option(ImpactX_pyamrex_internal "Download & build pyAMReX" ON)
-set(ImpactX_pyamrex_repo "https://github.com/AMReX-Codes/pyamrex.git"
+set(ImpactX_pyamrex_repo "https://github.com/BenWibking/pyamrex.git"
     CACHE STRING
     "Repository URI to pull and build pyamrex from if(ImpactX_pyamrex_internal)")
-set(ImpactX_pyamrex_branch "26.11"
+set(ImpactX_pyamrex_branch "b30b8eca2d132bc416843a8f8d6fed6ebabee7aa"
     CACHE STRING
     "Repository branch for ImpactX_pyamrex_repo if(ImpactX_pyamrex_internal)")
 

@@ -134,7 +134,7 @@ Commits should limit any formatting changes of unchanged code.
 - `src/envelope/` — linear envelope tracking via the covariance matrix
 - `src/initialization/` — AMReX setup, input parsing, mesh refinement, distribution & element initialization
 - `src/diagnostics/` — reduced beam characteristics, emittance invariants, openPMD output
-- `src/python/` — pybind11 bindings (`pyImpactX.cpp`, element/distribution bindings)
+- `src/python/` — nanobind bindings (`pyImpactX.cpp`, element/distribution bindings)
 - `src/python/impactx/` — Python module (dashboard, MADX import, plotting helpers)
 - `examples/` — physics-driven integration tests (FODO, chicane, cyclotron, IOTA, …)
 - `tests/python/` — pytest-based unit tests
@@ -144,7 +144,7 @@ Commits should limit any formatting changes of unchanged code.
 - Core simulation state (AMR hierarchy, fields, particle containers) lives in `impactx::initialization::AmrCoreData`, accessed via `ImpactX::amr_data`
 - Lattice stored as `std::list<elements::KnownElements> m_lattice` on `ImpactX`; new elements are added to the `KnownElements` variant in `src/elements/All.H`
 - Space-charge and CSR solvers and many utilities come from `ABLASTR` (shared with WarpX, fetched into `build/_deps/fetchedablastr-src/`)
-- Python bindings are generated via `pybind11` and `pyAMReX`; after C++ changes, rebuild with the `pip_install` target
+- Python bindings are written with `nanobind` and `pyAMReX`; after C++ changes, rebuild with the `pip_install` target
 - The independent variable of motion is the reference trajectory path length `s` (not time); all integrators are symplectic
 - `amrex::ParallelFor` promises the compiler that loop iterations are independent (it applies a CPU SIMD pragma). Kernels where different iterations can write the same memory location (e.g. deposition, histogram bins, shared counters, etc.) must use `amrex::For` instead, and whole-loop sums/maxima the `amrex::Reduce` functions. `amrex::Gpu::Atomic` and `amrex::HostDevice::Atomic` operations are plain non-atomic updates on serial CPU builds and do not make a `ParallelFor` safe. See https://github.com/BLAST-WarpX/warpx/issues/7097
 
@@ -160,7 +160,7 @@ Commits should limit any formatting changes of unchanged code.
 
 ### Include Order
 
-In `.cpp` files: (1) corresponding header, (2) ImpactX headers, (3) ImpactX forward declarations, (4) ABLASTR headers, (5) AMReX headers, (6) AMReX forward declarations, (7) third-party headers (pybind11, openPMD, …), (8) standard library. Each group alphabetically sorted with blank lines between groups.
+In `.cpp` files: (1) corresponding header, (2) ImpactX headers, (3) ImpactX forward declarations, (4) ABLASTR headers, (5) AMReX headers, (6) AMReX forward declarations, (7) third-party headers (nanobind, openPMD, …), (8) standard library. Each group alphabetically sorted with blank lines between groups.
 
 ## Version Control
 

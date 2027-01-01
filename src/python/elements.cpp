@@ -5,6 +5,8 @@
  */
 #include "pyImpactX.H"
 
+#include "ElementMixins.H"
+
 #include <particles/Push.H>
 #include <elements/All.H>
 #include <elements/helper/Copy.H>
@@ -25,7 +27,6 @@
 #include <variant>
 #include <vector>
 
-namespace py = pybind11;
 using namespace impactx;
 
 
@@ -71,13 +72,13 @@ namespace
     template<typename T_PyClass>
     void register_beamoptics_push (T_PyClass & cl)
     {
-        using Element = typename T_PyClass::type;  // py::class<T, options...>
+        using Element = typename T_PyClass::Type;  // nb::class_<T>
 
         cl.def("push",
             [](Element & el, ImpactXParticleContainer & pc, int step, int period) {
                 el(pc, step, period);
             },
-            py::arg("pc"), py::arg("step")=0, py::arg("period")=0,
+            nb::arg("pc"), nb::arg("step")=0, nb::arg("period")=0,
             "Push first the reference particle, then all other particles."
         )
         .def("finalize", &Element::finalize)
@@ -89,13 +90,13 @@ namespace
     template<typename T_PyClass>
     void register_envelope_push (T_PyClass & cl)
     {
-        using Element = typename T_PyClass::type;  // py::class<T, options...>
+        using Element = typename T_PyClass::Type;  // nb::class_<T>
 
         cl.def("push",
                [](Element & el, Map6x6 & cm, RefPart const & ref) {
                    el(cm, ref);
                },
-               py::arg("cm"), py::arg("ref"),
+               nb::arg("cm"), nb::arg("ref"),
                "Linear push of the covariance matrix through an element. Expects that the reference particle was advanced first."
         );
     }
@@ -122,7 +123,7 @@ namespace
     template<typename T_PyClass>
     void register_transfer_map (T_PyClass & cl)
     {
-        using Element = typename T_PyClass::type;  // py::class<T, options...>
+        using Element = typename T_PyClass::Type;  // nb::class_<T>
 
         cl.def("transfer_map",
             [](Element const & el, RefPart const & ref) -> Map6x6 {
@@ -140,7 +141,7 @@ namespace
                     );
                 }
             },
-            py::arg("ref"),
+            nb::arg("ref"),
             "Return this element's 6x6 linear transport map for the given\n"
             "reference particle.\n\n"
             "Phase-space ordering in the returned matrix is (x, px, y, py, t, pt).\n"
@@ -175,43 +176,45 @@ namespace
     template<typename T_PyClass>
     void register_copy (T_PyClass & cl, std::vector<std::string> shared_overrides = {})
     {
-        using Element = typename T_PyClass::type;
+        using Element = typename T_PyClass::Type;
 
         cl.def("copy",
-            [shared_overrides](py::object self, py::kwargs const & overrides) {
+            [shared_overrides](nb::object self, nb::kwargs const & overrides)
+                -> nb::typed<nb::object, Element>
+            {
                 // A Python subclass carries state we cannot reproduce here -- its type, its
                 // attributes, whatever its __init__ did. Returning a plain base element
                 // would look like it worked and quietly lose all of it, so ask the subclass
                 // to say what a copy of it means.
-                if (!py::type::of(self).is(py::type::of<Element>()))
+                if (!self.type().is(nb::type<Element>()))
                 {
-                    throw py::type_error(
-                        "copy() is not defined for '" +
-                        std::string(py::str(py::type::of(self).attr("__name__"))) +
-                        "'. Define copy() on your subclass to say what a copy of it should be.");
+                    std::string const msg = "copy() is not defined for '" +
+                        nb::cast<std::string>(self.type().attr("__name__")) +
+                        "'. Define copy() on your subclass to say what a copy of it should be.";
+                    throw nb::type_error(msg.c_str());
                 }
 
-                py::object copied = py::cast(elements::copy_of(self.cast<Element const &>()));
+                nb::object copied = nb::cast(elements::copy_of(nb::cast<Element const &>(self)));
 
-                py::dict remaining;
-                for (auto const & item : overrides) { remaining[item.first] = item.second; }
+                nb::dict remaining;
+                remaining.update(overrides);
 
                 // The periods of a repeated aperture mask are checked against its shape and
                 // against each other, so one assignment after the other could be refused
                 // on the way to a valid result. Lift the repetition of the copy first and
                 // set the final periods last, in one step: this checks the result only.
-                std::optional<py::tuple> repeat;
+                std::optional<nb::tuple> repeat;
                 if constexpr (elements::mixin::has_repeated_mask_v<Element>)
                 {
-                    if (!remaining.empty())
+                    if (remaining.size() > 0)
                     {
                         auto const value_of = [&remaining, &copied](char const * key) {
                             if (remaining.contains(key)) {
-                                return py::object(remaining.attr("pop")(key));
+                                return nb::object(remaining.attr("pop")(key));
                             }
-                            return py::object(copied.attr(key));
+                            return nb::object(copied.attr(key));
                         };
-                        repeat = py::make_tuple(
+                        repeat = nb::make_tuple(
                             value_of("repeat_x"), value_of("repeat_y"), value_of("shift_odd_x"));
                         copied.attr("set_repeat")(0.0, 0.0, false);
                     }
@@ -228,7 +231,7 @@ namespace
                 for (auto const & pair : paired)
                 {
                     if (remaining.contains(pair[0]) && remaining.contains(pair[1]) &&
-                        py::hasattr(copied, pair[2]))
+                        nb::hasattr(copied, pair[2]))
                     {
                         copied.attr(pair[2])(remaining[pair[0]], remaining[pair[1]]);
                         remaining.attr("pop")(pair[0]);
@@ -250,31 +253,32 @@ namespace
                 // property's getter, and a getter can refuse for a value that has not
                 // been configured yet -- a fresh BeamMonitor's `beta` among them --
                 // which would reject an override that is perfectly good to set.
-                py::object const cls = py::type::of(copied);
+                nb::handle const cls = copied.type();
                 for (auto const & item : remaining)
                 {
-                    auto const key = py::str(item.first).cast<std::string>();
+                    auto const key = nb::cast<std::string>(item.first);
                     if (std::find(shared_overrides.begin(), shared_overrides.end(), key)
                         != shared_overrides.end())
                     {
-                        throw py::value_error(
+                        std::string const msg =
                             "'" + key + "' is kept in state this element shares with its "
                             "copy, so giving the copy a different value would change this "
                             "one too. Configure it on the element you want it on, or make "
-                            "a separate element instead of a copy.");
+                            "a separate element instead of a copy.";
+                        throw nb::value_error(msg.c_str());
                     }
-                    if (!py::hasattr(cls, item.first))
+                    if (!nb::hasattr(cls, item.first))
                     {
-                        throw py::attribute_error(
-                            std::string("'") + py::str(cls.attr("__name__")).cast<std::string>() +
-                            "' object has no attribute '" +
-                            py::str(item.first).cast<std::string>() + "'");
+                        std::string const msg =
+                            "'" + nb::cast<std::string>(cls.attr("__name__")) +
+                            "' object has no attribute '" + key + "'";
+                        throw nb::attribute_error(msg.c_str());
                     }
                 }
 
                 for (auto const & item : remaining)
                 {
-                    py::setattr(copied, item.first, item.second);
+                    nb::setattr(copied, item.first, item.second);
                 }
                 if (repeat) {
                     copied.attr("set_repeat")(*repeat.value());
@@ -296,11 +300,46 @@ namespace
         );
     }
 
+    /** Show the cyclic garbage collector the callbacks of a Programmable element
+     *
+     * A callback often refers back to its element, e.g., ``el.push = lambda *a: f(el, *a)``.
+     */
+    int traverse_programmable (PyObject * self, visitproc visit, void * arg)
+    {
+        if (int const stop = impactx::python::visit_attributes<elements::Programmable>(self, visit, arg)) { return stop; }
+
+        // also called for objects that are not constructed yet
+        if (!nb::inst_ready(self)) { return 0; }
+        auto const & el = *nb::inst_ptr<elements::Programmable>(self);
+        Py_VISIT(nb::find(el.m_push).ptr());
+        Py_VISIT(nb::find(el.m_beam_particles).ptr());
+        Py_VISIT(nb::find(el.m_ref_particle).ptr());
+        return 0;
+    }
+
+    /** Break the reference cycles of an unreachable Programmable element */
+    int clear_programmable (PyObject * self)
+    {
+        impactx::python::clear_attributes<elements::Programmable>(self);
+        if (!nb::inst_ready(self)) { return 0; }
+        auto & el = *nb::inst_ptr<elements::Programmable>(self);
+        el.m_push = nullptr;
+        el.m_beam_particles = nullptr;
+        el.m_ref_particle = nullptr;
+        return 0;
+    }
+
+    PyType_Slot programmable_slots[] = {
+        {Py_tp_traverse, reinterpret_cast<void *>(traverse_programmable)},
+        {Py_tp_clear, reinterpret_cast<void *>(clear_programmable)},
+        {0, nullptr}
+    };
+
     /** Register reverse() method */
     template<typename T_PyClass>
     void register_reverse (T_PyClass & cl)
     {
-        using Element = typename T_PyClass::type;
+        using Element = typename T_PyClass::Type;
 
         cl.def("reverse", &Element::reverse,
             "Reverse the element in-place so that pushing particles through\n"
@@ -413,7 +452,7 @@ namespace
         Map6x6,
         Vector3,
         Map3x6,
-        py::none
+        std::monostate  // None
     >;
 
     /** Create a map (for a Python dictionary) of properties of an element
@@ -443,7 +482,7 @@ namespace
         // Fixed element type name, e.g., "SBend"
         std::string const type = T_Element::type;
 
-        ElementPropertyTypes name = py::none();
+        ElementPropertyTypes name = std::monostate{};
         if (el.has_name()) { name = el.name(); }
 
         // combine it all together
@@ -483,156 +522,39 @@ namespace
 }
 
 
-void init_lattice(py::module&);
+void init_lattice(nb::module_&);
 
-void init_elements(py::module& m)
+void init_elements(nb::module_& m)
 {
     using namespace elements;
+    using impactx::python::bind_element;
 
-    m.attr("Map6x6") = py::type::of<Map6x6>();
-    m.attr("Map3x6") = py::type::of<Map3x6>();
-    m.attr("Vector3") = py::type::of<Vector3>();
+    m.attr("Map6x6") = nb::type<Map6x6>();
+    m.attr("Map3x6") = nb::type<Map3x6>();
+    m.attr("Vector3") = nb::type<Vector3>();
 
-    py::module_ me = m.def_submodule(
+    nb::module_ me = m.def_submodule(
         "elements",
         "Accelerator lattice elements in ImpactX"
     );
 
     // mixin classes
 
-    py::module_ const mx = me.def_submodule(
+    nb::module_ mx = me.def_submodule(
         "mixin",
         "Mixin classes for accelerator lattice elements in ImpactX"
     );
-
-    py::class_<elements::mixin::Named, py::smart_holder>(mx, "Named")
-        .def_property("name",
-            [](elements::mixin::Named & nm) -> std::optional<std::string> {
-                return nm.has_name() ? std::optional<std::string>{nm.name()} : std::nullopt;
-            },
-            [](elements::mixin::Named & nm, std::string new_name) { nm.set_name(new_name); },
-            "segment length in m"
-        )
-        .def_property_readonly("has_name", &elements::mixin::Named::has_name)
-    ;
-
-    py::class_<elements::mixin::Thick, py::smart_holder>(mx, "Thick")
-        .def_property("ds",
-            [](elements::mixin::Thick & th) { return th.m_ds; },
-            [](elements::mixin::Thick & th, amrex::ParticleReal ds) { th.m_ds = ds; },
-            "segment length in m"
-        )
-        .def_property("nslice",
-            [](elements::mixin::Thick & th) { return th.m_nslice; },
-            [](elements::mixin::Thick & th, int nslice) {
-                if (nslice <= 0)
-                    throw std::invalid_argument("Thick: nslice must be > 0!");
-                th.m_nslice = nslice;
-            },
-            "number of slices used for the application of space charge"
-        )
-    ;
-
-    py::class_<elements::mixin::Thin, py::smart_holder>(mx, "Thin")
-        .def_property_readonly("ds",
-            &elements::mixin::Thin::ds,
-            "segment length in m"
-        )
-        .def_property_readonly("nslice",
-            &elements::mixin::Thin::nslice,
-            "number of slices used for the application of space charge"
-        )
-    ;
-
-    py::class_<elements::mixin::Alignment, py::smart_holder>(mx, "Alignment")
-        .def_property("dx",
-            [](elements::mixin::Alignment & a) { return a.dx(); },
-            [](elements::mixin::Alignment & a, amrex::ParticleReal dx) { a.m_dx = dx; },
-            "horizontal translation error in m"
-        )
-        .def_property("dy",
-            [](elements::mixin::Alignment & a) { return a.dy(); },
-            [](elements::mixin::Alignment & a, amrex::ParticleReal dy) { a.m_dy = dy; },
-            "vertical translation error in m"
-        )
-        .def_property("rotation",
-            [](elements::mixin::Alignment & a) { return a.rotation(); },
-            [](elements::mixin::Alignment & a, amrex::ParticleReal rotation_degree)
-            {
-                a.m_rotation = rotation_degree * elements::mixin::Alignment::degree2rad;
-            },
-            "rotation error in the transverse plane in degree"
-        )
-    ;
-
-    py::class_<elements::mixin::PipeAperture, py::smart_holder>(mx, "PipeAperture")
-        .def_property("aperture_x",
-            [](elements::mixin::PipeAperture & pa) { return pa.aperture_x(); },
-            [](elements::mixin::PipeAperture & pa, amrex::ParticleReal aperture_x)
-            {
-                pa.set_aperture_x(aperture_x);
-            },
-            "horizontal aperture in m; zero or less removes the aperture restriction"
-        )
-        .def_property("aperture_y",
-            [](elements::mixin::PipeAperture & pa) { return pa.aperture_y(); },
-            [](elements::mixin::PipeAperture & pa, amrex::ParticleReal aperture_y)
-            {
-                pa.set_aperture_y(aperture_y);
-            },
-            "vertical aperture in m; zero or less removes the aperture restriction"
-        )
-    ;
-
-    py::class_<elements::mixin::RepeatedMask, py::smart_holder>(mx, "RepeatedMask")
-        .def_property("repeat_x",
-            [](elements::mixin::RepeatedMask & rm) { return rm.repeat_x(); },
-            [](elements::mixin::RepeatedMask & rm, amrex::ParticleReal repeat_x)
-            {
-                rm.set_repeat_x(repeat_x);
-            },
-            "horizontal period for repeated aperture masking in m; zero disables the repetition"
-        )
-        .def_property("repeat_y",
-            [](elements::mixin::RepeatedMask & rm) { return rm.repeat_y(); },
-            [](elements::mixin::RepeatedMask & rm, amrex::ParticleReal repeat_y)
-            {
-                rm.set_repeat_y(repeat_y);
-            },
-            "vertical period for repeated aperture masking in m; zero disables the repetition"
-        )
-        .def_property("shift_odd_x",
-            [](elements::mixin::RepeatedMask & rm) { return rm.shift_odd_x(); },
-            [](elements::mixin::RepeatedMask & rm, bool shift_odd_x)
-            {
-                rm.set_shift_odd_x(shift_odd_x);
-            },
-            "for hexagonal/triangular mask patterns: horizontal shift of every 2nd (odd) vertical "
-            "period by repeat_x / 2. Requires repeat_x and repeat_y. Use alignment offsets dx,dy "
-            "to move whole mask as needed."
-        )
-        .def("set_repeat",
-            [](elements::mixin::RepeatedMask & rm, amrex::ParticleReal repeat_x,
-               amrex::ParticleReal repeat_y, bool shift_odd_x)
-            {
-                rm.set_repeat(repeat_x, repeat_y, shift_odd_x);
-            },
-            py::arg("repeat_x"), py::arg("repeat_y"), py::arg("shift_odd_x"),
-            "Set the periods and the odd-row shift at once.\n\n"
-            "They are validated together and applied as one step, so a rejected update\n"
-            "leaves the element unchanged."
-        )
-    ;
+    impactx::python::init_element_mixins(mx);
 
     /* TODO
-    py::class_<elements::mixin::LinearTransport>(mx, "LinearTransport")
+    nb::class_<elements::mixin::LinearTransport>(mx, "LinearTransport")
         // type of map
-        .def_property_readonly_static("Map6x6",
-              [](py::object){ return py::type::of<elements::mixin::LinearTransport::R>(); },
+        .def_prop_ro_static("Map6x6",
+              [](nb::object){ return nb::type<elements::mixin::LinearTransport::R>(); },
               "1-indexed, Fortran-ordered, 6x6 linear transport map type"
         )
         // values of the map
-        //.def_property_readonly("R",
+        //.def_prop_ro("R",
         //      [](elements::mixin::LinearTransport const & lt) { return lt.m_transport_map; },
         //      "1-indexed, Fortran-ordered, 6x6 linear transport map values"
         //)
@@ -641,7 +563,7 @@ void init_elements(py::module& m)
 
     // diagnostics
 
-    py::class_<diagnostics::BeamMonitor, elements::mixin::Thin, py::smart_holder> py_BeamMonitor(me, "BeamMonitor");
+    auto py_BeamMonitor = bind_element<diagnostics::BeamMonitor, mixin::Thin>(me, "BeamMonitor");
     py_BeamMonitor
         .def("__repr__",
              [](diagnostics::BeamMonitor const & bm) {
@@ -660,45 +582,45 @@ void init_elements(py::module& m)
                  );
              }
         )
-        .def(py::init<std::string, std::string, std::string, int, bool, bool>(),
-             py::arg("name"),
-             py::kw_only(),
-             py::arg("backend") = diagnostics::BeamMonitor::DEFAULT_backend,
-             py::arg("encoding") = diagnostics::BeamMonitor::DEFAULT_encoding,
-             py::arg("period_sample_intervals") =
+        .def(nb::init<std::string, std::string, std::string, int, bool, bool>(),
+             nb::arg("name"),
+             nb::kw_only(),
+             nb::arg("backend") = diagnostics::BeamMonitor::DEFAULT_backend,
+             nb::arg("encoding") = diagnostics::BeamMonitor::DEFAULT_encoding,
+             nb::arg("period_sample_intervals") =
                  diagnostics::BeamMonitor::DEFAULT_period_sample_intervals,
-             py::arg("particles") = diagnostics::BeamMonitor::DEFAULT_particles,
-             py::arg("beam_moments") = diagnostics::BeamMonitor::DEFAULT_beam_moments,
+             nb::arg("particles") = diagnostics::BeamMonitor::DEFAULT_particles,
+             nb::arg("beam_moments") = diagnostics::BeamMonitor::DEFAULT_beam_moments,
              "This element writes the particle beam out to openPMD data."
         )
-        .def_property_readonly("name",
+        .def_prop_ro("name",
             &diagnostics::BeamMonitor::name,
             "name of the series"
         )
-        .def_property_readonly("has_name", &diagnostics::BeamMonitor::has_name)
-        .def_property_readonly("backend",
+        .def_prop_ro("has_name", &diagnostics::BeamMonitor::has_name)
+        .def_prop_ro("backend",
             &diagnostics::BeamMonitor::backend,
             "openPMD file backend (e.g. default, bp4, h5)"
         )
-        .def_property_readonly("encoding",
+        .def_prop_ro("encoding",
             &diagnostics::BeamMonitor::encoding,
             R"(openPMD iteration encoding: "v" variable-based, "f" file-based, "g" group-based)"
         )
-        .def_property_readonly("period_sample_intervals",
+        .def_prop_ro("period_sample_intervals",
             &diagnostics::BeamMonitor::period_sample_intervals,
             "for periodic lattices, only output every Nth period (turn or cycle)"
         )
-        .def_property("particles",
+        .def_prop_rw("particles",
             [](diagnostics::BeamMonitor & bm) { return bm.particles(); },
             [](diagnostics::BeamMonitor & bm, bool particles) { bm.set_particles(particles); },
             "Output the individual particles of the beam (default: True)"
         )
-        .def_property("beam_moments",
+        .def_prop_rw("beam_moments",
             [](diagnostics::BeamMonitor & bm) { return bm.beam_moments(); },
             [](diagnostics::BeamMonitor & bm, bool beam_moments) { bm.set_beam_moments(beam_moments); },
             "Output the beam moments (reduced beam characteristics) as openPMD attributes (default: True)"
         )
-        .def_property("nonlinear_lens_invariants",
+        .def_prop_rw("nonlinear_lens_invariants",
             [](diagnostics::BeamMonitor & bm) { return detail::get_or_throw<bool>(bm.name(), "nonlinear_lens_invariants"); },
             [](diagnostics::BeamMonitor & bm, bool nonlinear_lens_invariants) {
                 amrex::ParmParse pp_element(bm.name());
@@ -707,7 +629,7 @@ void init_elements(py::module& m)
             "Compute and output the invariants H and I within the nonlinear magnetic insert element. "
             "Requires particles=True."
         )
-        .def_property("alpha",
+        .def_prop_rw("alpha",
             [](diagnostics::BeamMonitor & bm) { return detail::get_or_throw<amrex::Real>(bm.name(), "alpha"); },
             [](diagnostics::BeamMonitor & bm, amrex::Real alpha) {
                 amrex::ParmParse pp_element(bm.name());
@@ -716,7 +638,7 @@ void init_elements(py::module& m)
             "Twiss alpha of the bare linear lattice at the location of output for the nonlinear IOTA invariants H and I.\n"
             "Horizontal and vertical values must be equal."
         )
-        .def_property("beta",
+        .def_prop_rw("beta",
             [](diagnostics::BeamMonitor & bm) { return detail::get_or_throw<amrex::Real>(bm.name(), "beta"); },
             [](diagnostics::BeamMonitor & bm, amrex::Real beta) {
                 amrex::ParmParse pp_element(bm.name());
@@ -725,7 +647,7 @@ void init_elements(py::module& m)
             "Twiss beta (in meters) of the bare linear lattice at the location of output for the nonlinear IOTA invariants H and I.\n"
             "Horizontal and vertical values must be equal."
         )
-        .def_property("tn",
+        .def_prop_rw("tn",
             [](diagnostics::BeamMonitor & bm) { return detail::get_or_throw<amrex::Real>(bm.name(), "tn"); },
             [](diagnostics::BeamMonitor & bm, amrex::Real tn) {
                 amrex::ParmParse pp_element(bm.name());
@@ -733,7 +655,7 @@ void init_elements(py::module& m)
             },
             "Dimensionless strength of the IOTA nonlinear magnetic insert element used for computing H and I."
         )
-        .def_property("cn",
+        .def_prop_rw("cn",
             [](diagnostics::BeamMonitor & bm) { return detail::get_or_throw<amrex::Real>(bm.name(), "cn"); },
             [](diagnostics::BeamMonitor & bm, amrex::Real cn) {
                 amrex::ParmParse pp_element(bm.name());
@@ -751,7 +673,7 @@ void init_elements(py::module& m)
 
     // beam optics
 
-    py::class_<Aperture, elements::mixin::Named, elements::mixin::Thin, elements::mixin::Alignment, elements::mixin::RepeatedMask, py::smart_holder> py_Aperture(me, "Aperture");
+    auto py_Aperture = bind_element<Aperture, mixin::Named, mixin::Thin, mixin::Alignment, mixin::RepeatedMask>(me, "Aperture");
     py_Aperture
         .def("__repr__",
              [](Aperture const & ap) {
@@ -773,7 +695,8 @@ void init_elements(py::module& m)
                 );
             }
         )
-        .def(py::init([](
+        .def("__init__", [](
+                 Aperture * self,
                  amrex::ParticleReal aperture_x,
                  amrex::ParticleReal aperture_y,
                  amrex::ParticleReal repeat_x,
@@ -789,23 +712,23 @@ void init_elements(py::module& m)
              {
                  Aperture::Shape const s = amrex::getEnum<Aperture::Shape>(shape);
                  Aperture::Action const a = amrex::getEnum<Aperture::Action>(action);
-                 return new Aperture(aperture_x, aperture_y, repeat_x, repeat_y, shift_odd_x, s, a, dx, dy, rotation_degree, name);
-             }),
-             py::kw_only(),
-             py::arg("aperture_x"),
-             py::arg("aperture_y"),
-             py::arg("repeat_x") = Aperture::DEFAULT_repeat_x,
-             py::arg("repeat_y") = Aperture::DEFAULT_repeat_y,
-             py::arg("shift_odd_x") = Aperture::DEFAULT_shift_odd_x,
-             py::arg("shape") = amrex::getEnumNameString(Aperture::DEFAULT_shape),
-             py::arg("action") = amrex::getEnumNameString(Aperture::DEFAULT_action),
-             py::arg("dx") = Aperture::DEFAULT_dx,
-             py::arg("dy") = Aperture::DEFAULT_dy,
-             py::arg("rotation") = Aperture::DEFAULT_rotation_degree,
-             py::arg("name") = py::none(),
+                 new (self) Aperture(aperture_x, aperture_y, repeat_x, repeat_y, shift_odd_x, s, a, dx, dy, rotation_degree, name);
+             },
+             nb::kw_only(),
+             nb::arg("aperture_x"),
+             nb::arg("aperture_y"),
+             nb::arg("repeat_x") = Aperture::DEFAULT_repeat_x,
+             nb::arg("repeat_y") = Aperture::DEFAULT_repeat_y,
+             nb::arg("shift_odd_x") = Aperture::DEFAULT_shift_odd_x,
+             nb::arg("shape") = amrex::getEnumNameString(Aperture::DEFAULT_shape),
+             nb::arg("action") = amrex::getEnumNameString(Aperture::DEFAULT_action),
+             nb::arg("dx") = Aperture::DEFAULT_dx,
+             nb::arg("dy") = Aperture::DEFAULT_dy,
+             nb::arg("rotation") = Aperture::DEFAULT_rotation_degree,
+             nb::arg("name") = nb::none(),
              "A short collimator element applying a transverse aperture boundary."
         )
-        .def_property("shape",
+        .def_prop_rw("shape",
             [](Aperture & ap)
             {
                 return amrex::getEnumNameString(ap.m_shape);
@@ -816,7 +739,7 @@ void init_elements(py::module& m)
             },
             "aperture type (rectangular, elliptical)"
         )
-        .def_property("action",
+        .def_prop_rw("action",
             [](Aperture & ap)
             {
                 return amrex::getEnumNameString(ap.m_action);
@@ -827,12 +750,12 @@ void init_elements(py::module& m)
             },
             "action type (transmit, absorb)"
         )
-        .def_property("aperture_x",
+        .def_prop_rw("aperture_x",
             [](Aperture & ap) { return ap.aperture_x(); },
             [](Aperture & ap, amrex::ParticleReal aperture_x) { ap.set_aperture_x(aperture_x); },
             "maximum horizontal coordinate in m; zero or less removes the horizontal boundary"
         )
-        .def_property("aperture_y",
+        .def_prop_rw("aperture_y",
             [](Aperture & ap) { return ap.aperture_y(); },
             [](Aperture & ap, amrex::ParticleReal aperture_y) { ap.set_aperture_y(aperture_y); },
             "maximum vertical coordinate in m; zero or less removes the vertical boundary"
@@ -842,7 +765,7 @@ void init_elements(py::module& m)
     register_reverse(py_Aperture);
     register_copy(py_Aperture);
 
-    py::class_<ChrDrift, elements::mixin::Named, elements::mixin::Thick, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_ChrDrift(me, "ChrDrift");
+    auto py_ChrDrift = bind_element<ChrDrift, mixin::Named, mixin::Thick, mixin::Alignment, mixin::PipeAperture>(me, "ChrDrift");
     py_ChrDrift
         .def("__repr__",
              [](ChrDrift const & chr_drift) {
@@ -854,7 +777,7 @@ void init_elements(py::module& m)
                 return element_dict(chr_drift);
             }
         )
-        .def(py::init<
+        .def(nb::init<
                 amrex::ParticleReal,
                 amrex::ParticleReal,
                 amrex::ParticleReal,
@@ -864,15 +787,15 @@ void init_elements(py::module& m)
                 int,
                 std::optional<std::string>
              >(),
-             py::kw_only(),
-             py::arg("ds"),
-             py::arg("dx") = ChrDrift::DEFAULT_dx,
-             py::arg("dy") = ChrDrift::DEFAULT_dy,
-             py::arg("rotation") = ChrDrift::DEFAULT_rotation_degree,
-             py::arg("aperture_x") = ChrDrift::DEFAULT_aperture_x,
-             py::arg("aperture_y") = ChrDrift::DEFAULT_aperture_y,
-             py::arg("nslice") = ChrDrift::DEFAULT_nslice,
-             py::arg("name") = py::none(),
+             nb::kw_only(),
+             nb::arg("ds"),
+             nb::arg("dx") = ChrDrift::DEFAULT_dx,
+             nb::arg("dy") = ChrDrift::DEFAULT_dy,
+             nb::arg("rotation") = ChrDrift::DEFAULT_rotation_degree,
+             nb::arg("aperture_x") = ChrDrift::DEFAULT_aperture_x,
+             nb::arg("aperture_y") = ChrDrift::DEFAULT_aperture_y,
+             nb::arg("nslice") = ChrDrift::DEFAULT_nslice,
+             nb::arg("name") = nb::none(),
              "A Drift with chromatic effects included."
         )
     ;
@@ -880,7 +803,7 @@ void init_elements(py::module& m)
     register_reverse(py_ChrDrift);
     register_copy(py_ChrDrift);
 
-    py::class_<ChrQuad, elements::mixin::Named, elements::mixin::Thick, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_ChrQuad(me, "ChrQuad");
+    auto py_ChrQuad = bind_element<ChrQuad, mixin::Named, mixin::Thick, mixin::Alignment, mixin::PipeAperture>(me, "ChrQuad");
     py_ChrQuad
         .def("__repr__",
              [](ChrQuad const & chr_quad) {
@@ -899,7 +822,7 @@ void init_elements(py::module& m)
                  );
              }
         )
-        .def(py::init<
+        .def(nb::init<
                 amrex::ParticleReal,
                 amrex::ParticleReal,
                 int,
@@ -911,25 +834,25 @@ void init_elements(py::module& m)
                 int,
                 std::optional<std::string>
              >(),
-             py::kw_only(),
-             py::arg("ds"),
-             py::arg("k"),
-             py::arg("unit") = ChrQuad::DEFAULT_unit,
-             py::arg("dx") = ChrQuad::DEFAULT_dx,
-             py::arg("dy") = ChrQuad::DEFAULT_dy,
-             py::arg("rotation") = ChrQuad::DEFAULT_rotation_degree,
-             py::arg("aperture_x") = ChrQuad::DEFAULT_aperture_x,
-             py::arg("aperture_y") = ChrQuad::DEFAULT_aperture_y,
-             py::arg("nslice") = ChrQuad::DEFAULT_nslice,
-             py::arg("name") = py::none(),
+             nb::kw_only(),
+             nb::arg("ds"),
+             nb::arg("k"),
+             nb::arg("unit") = ChrQuad::DEFAULT_unit,
+             nb::arg("dx") = ChrQuad::DEFAULT_dx,
+             nb::arg("dy") = ChrQuad::DEFAULT_dy,
+             nb::arg("rotation") = ChrQuad::DEFAULT_rotation_degree,
+             nb::arg("aperture_x") = ChrQuad::DEFAULT_aperture_x,
+             nb::arg("aperture_y") = ChrQuad::DEFAULT_aperture_y,
+             nb::arg("nslice") = ChrQuad::DEFAULT_nslice,
+             nb::arg("name") = nb::none(),
              "A Quadrupole magnet with chromatic effects included."
         )
-        .def_property("k",
+        .def_prop_rw("k",
             [](ChrQuad & cq) { return cq.m_k; },
             [](ChrQuad & cq, amrex::ParticleReal k) { cq.m_k = k; },
             "quadrupole strength in 1/m^2 (or T/m)"
         )
-        .def_property("unit",
+        .def_prop_rw("unit",
             [](ChrQuad & cq) { return cq.m_unit; },
             [](ChrQuad & cq, int unit) { cq.m_unit = unit; },
             "unit specification for quad strength"
@@ -939,7 +862,7 @@ void init_elements(py::module& m)
     register_reverse(py_ChrQuad);
     register_copy(py_ChrQuad);
 
-    py::class_<ChrPlasmaLens, elements::mixin::Named, elements::mixin::Thick, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_ChrPlasmaLens(me, "ChrPlasmaLens");
+    auto py_ChrPlasmaLens = bind_element<ChrPlasmaLens, mixin::Named, mixin::Thick, mixin::Alignment, mixin::PipeAperture>(me, "ChrPlasmaLens");
     py_ChrPlasmaLens
         .def("__repr__",
              [](ChrPlasmaLens const & chr_pl_lens) {
@@ -958,7 +881,7 @@ void init_elements(py::module& m)
                  );
              }
         )
-        .def(py::init<
+        .def(nb::init<
                 amrex::ParticleReal,
                 amrex::ParticleReal,
                 int,
@@ -970,25 +893,25 @@ void init_elements(py::module& m)
                 int,
                 std::optional<std::string>
              >(),
-             py::kw_only(),
-             py::arg("ds"),
-             py::arg("k"),
-             py::arg("unit") = ChrPlasmaLens::DEFAULT_unit,
-             py::arg("dx") = ChrPlasmaLens::DEFAULT_dx,
-             py::arg("dy") = ChrPlasmaLens::DEFAULT_dy,
-             py::arg("rotation") = ChrPlasmaLens::DEFAULT_rotation_degree,
-             py::arg("aperture_x") = ChrPlasmaLens::DEFAULT_aperture_x,
-             py::arg("aperture_y") = ChrPlasmaLens::DEFAULT_aperture_y,
-             py::arg("nslice") = ChrPlasmaLens::DEFAULT_nslice,
-             py::arg("name") = py::none(),
+             nb::kw_only(),
+             nb::arg("ds"),
+             nb::arg("k"),
+             nb::arg("unit") = ChrPlasmaLens::DEFAULT_unit,
+             nb::arg("dx") = ChrPlasmaLens::DEFAULT_dx,
+             nb::arg("dy") = ChrPlasmaLens::DEFAULT_dy,
+             nb::arg("rotation") = ChrPlasmaLens::DEFAULT_rotation_degree,
+             nb::arg("aperture_x") = ChrPlasmaLens::DEFAULT_aperture_x,
+             nb::arg("aperture_y") = ChrPlasmaLens::DEFAULT_aperture_y,
+             nb::arg("nslice") = ChrPlasmaLens::DEFAULT_nslice,
+             nb::arg("name") = nb::none(),
              "An active Plasma Lens with chromatic effects included."
         )
-        .def_property("k",
+        .def_prop_rw("k",
             [](ChrPlasmaLens & chr_pl_lens) { return chr_pl_lens.m_k; },
             [](ChrPlasmaLens & chr_pl_lens, amrex::ParticleReal k) { chr_pl_lens.m_k = k; },
             "focusing strength in 1/m^2 (or T/m)"
         )
-        .def_property("unit",
+        .def_prop_rw("unit",
             [](ChrPlasmaLens & chr_pl_lens) { return chr_pl_lens.m_unit; },
             [](ChrPlasmaLens & chr_pl_lens, int unit) { chr_pl_lens.m_unit = unit; },
             "unit specification for focusing strength"
@@ -998,7 +921,7 @@ void init_elements(py::module& m)
     register_reverse(py_ChrPlasmaLens);
     register_copy(py_ChrPlasmaLens);
 
-    py::class_<ChrAcc, elements::mixin::Named, elements::mixin::Thick, elements::mixin::Alignment, py::smart_holder> py_ChrAcc(me, "ChrAcc");
+    auto py_ChrAcc = bind_element<ChrAcc, mixin::Named, mixin::Thick, mixin::Alignment>(me, "ChrAcc");
     py_ChrAcc
         .def("__repr__",
              [](ChrAcc const & chr_acc) {
@@ -1018,7 +941,7 @@ void init_elements(py::module& m)
                  );
              }
         )
-        .def(py::init<
+        .def(nb::init<
                 amrex::ParticleReal,
                 amrex::ParticleReal,
                 amrex::ParticleReal,
@@ -1030,25 +953,25 @@ void init_elements(py::module& m)
                 int,
                 std::optional<std::string>
              >(),
-             py::kw_only(),
-             py::arg("ds"),
-             py::arg("ez"),
-             py::arg("bz"),
-             py::arg("dx") = ChrAcc::DEFAULT_dx,
-             py::arg("dy") = ChrAcc::DEFAULT_dy,
-             py::arg("rotation") = ChrAcc::DEFAULT_rotation_degree,
-             py::arg("aperture_x") = ChrAcc::DEFAULT_aperture_x,
-             py::arg("aperture_y") = ChrAcc::DEFAULT_aperture_y,
-             py::arg("nslice") = ChrAcc::DEFAULT_nslice,
-             py::arg("name") = py::none(),
+             nb::kw_only(),
+             nb::arg("ds"),
+             nb::arg("ez"),
+             nb::arg("bz"),
+             nb::arg("dx") = ChrAcc::DEFAULT_dx,
+             nb::arg("dy") = ChrAcc::DEFAULT_dy,
+             nb::arg("rotation") = ChrAcc::DEFAULT_rotation_degree,
+             nb::arg("aperture_x") = ChrAcc::DEFAULT_aperture_x,
+             nb::arg("aperture_y") = ChrAcc::DEFAULT_aperture_y,
+             nb::arg("nslice") = ChrAcc::DEFAULT_nslice,
+             nb::arg("name") = nb::none(),
              "A region of Uniform Acceleration, with chromatic effects included."
         )
-        .def_property("ez",
+        .def_prop_rw("ez",
             [](ChrAcc & ca) { return ca.m_ez; },
             [](ChrAcc & ca, amrex::ParticleReal ez) { ca.m_ez = ez; },
             "electric field strength in 1/m"
         )
-        .def_property("bz",
+        .def_prop_rw("bz",
             [](ChrAcc & ca) { return ca.m_bz; },
             [](ChrAcc & ca, amrex::ParticleReal bz) { ca.m_bz = bz; },
             "magnetic field strength in 1/m"
@@ -1058,7 +981,7 @@ void init_elements(py::module& m)
     register_reverse(py_ChrAcc);
     register_copy(py_ChrAcc);
 
-    py::class_<ConstF, elements::mixin::Named, elements::mixin::Thick, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_ConstF(me, "ConstF");
+    auto py_ConstF = bind_element<ConstF, mixin::Named, mixin::Thick, mixin::Alignment, mixin::PipeAperture>(me, "ConstF");
     py_ConstF
         .def("__repr__",
              [](ConstF const & constf) {
@@ -1080,7 +1003,7 @@ void init_elements(py::module& m)
                  );
              }
         )
-        .def(py::init<
+        .def(nb::init<
                 amrex::ParticleReal,
                 amrex::ParticleReal,
                 amrex::ParticleReal,
@@ -1093,31 +1016,31 @@ void init_elements(py::module& m)
                 int,
                 std::optional<std::string>
              >(),
-             py::kw_only(),
-             py::arg("ds"),
-             py::arg("kx"),
-             py::arg("ky"),
-             py::arg("kt"),
-             py::arg("dx") = ConstF::DEFAULT_dx,
-             py::arg("dy") = ConstF::DEFAULT_dy,
-             py::arg("rotation") = ConstF::DEFAULT_rotation_degree,
-             py::arg("aperture_x") = ConstF::DEFAULT_aperture_x,
-             py::arg("aperture_y") = ConstF::DEFAULT_aperture_y,
-             py::arg("nslice") = ConstF::DEFAULT_nslice,
-             py::arg("name") = py::none(),
+             nb::kw_only(),
+             nb::arg("ds"),
+             nb::arg("kx"),
+             nb::arg("ky"),
+             nb::arg("kt"),
+             nb::arg("dx") = ConstF::DEFAULT_dx,
+             nb::arg("dy") = ConstF::DEFAULT_dy,
+             nb::arg("rotation") = ConstF::DEFAULT_rotation_degree,
+             nb::arg("aperture_x") = ConstF::DEFAULT_aperture_x,
+             nb::arg("aperture_y") = ConstF::DEFAULT_aperture_y,
+             nb::arg("nslice") = ConstF::DEFAULT_nslice,
+             nb::arg("name") = nb::none(),
              "A linear Constant Focusing element."
         )
-        .def_property("kx",
+        .def_prop_rw("kx",
             [](ConstF & cf) { return cf.m_kx; },
             [](ConstF & cf, amrex::ParticleReal kx) { cf.m_kx = kx; },
             "focusing x strength in 1/m"
         )
-        .def_property("ky",
+        .def_prop_rw("ky",
             [](ConstF & cf) { return cf.m_ky; },
             [](ConstF & cf, amrex::ParticleReal ky) { cf.m_ky = ky; },
             "focusing y strength in 1/m"
         )
-        .def_property("kt",
+        .def_prop_rw("kt",
             [](ConstF & cf) { return cf.m_kt; },
             [](ConstF & cf, amrex::ParticleReal kt) { cf.m_kt = kt; },
             "focusing t strength in 1/m"
@@ -1127,7 +1050,7 @@ void init_elements(py::module& m)
     register_reverse(py_ConstF);
     register_copy(py_ConstF);
 
-    py::class_<DipEdge, elements::mixin::Named, elements::mixin::Thin, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_DipEdge(me, "DipEdge");
+    auto py_DipEdge = bind_element<DipEdge, mixin::Named, mixin::Thin, mixin::Alignment, mixin::PipeAperture>(me, "DipEdge");
     py_DipEdge
         .def("__repr__",
              [](DipEdge const & dip_edge) {
@@ -1171,7 +1094,8 @@ void init_elements(py::module& m)
                  );
              }
         )
-        .def(py::init([](
+        .def("__init__", [](
+            DipEdge * self,
             amrex::ParticleReal psi,
             amrex::ParticleReal rc,
             amrex::ParticleReal g,
@@ -1199,47 +1123,47 @@ void init_elements(py::module& m)
 
                 DipEdge::Model const fm = amrex::getEnum<DipEdge::Model>(model);
                 DipEdge::Location const fl = amrex::getEnum<DipEdge::Location>(location);
-                return new DipEdge(psi, rc, g, R, K0, K1, K2, K3, K4, K5, K6, fm, fl, modify_ref_part, dx, dy, rotation_degree, aperture_x, aperture_y, name);
-            }),
-            py::kw_only(),
-            py::arg("psi"),
-            py::arg("rc"),
-            py::arg("g"),
-            py::arg("R") = DipEdge::DEFAULT_R,
-            py::arg("K0") = DipEdge::DEFAULT_K0,
-            py::arg("K1") = DipEdge::DEFAULT_K1,
-            py::arg("K2") = DipEdge::DEFAULT_K2,
-            py::arg("K3") = DipEdge::DEFAULT_K3,
-            py::arg("K4") = DipEdge::DEFAULT_K4,
-            py::arg("K5") = DipEdge::DEFAULT_K5,
-            py::arg("K6") = DipEdge::DEFAULT_K6,
-            py::arg("model") = amrex::getEnumNameString(DipEdge::DEFAULT_model),
-            py::arg("location") = amrex::getEnumNameString(DipEdge::DEFAULT_location),
-            py::arg("modify_ref_part") = DipEdge::DEFAULT_modify_ref_part,
-            py::arg("dx") = DipEdge::DEFAULT_dx,
-            py::arg("dy") = DipEdge::DEFAULT_dy,
-            py::arg("rotation") = DipEdge::DEFAULT_rotation_degree,
-            py::arg("aperture_x") = DipEdge::DEFAULT_aperture_x,
-            py::arg("aperture_y") = DipEdge::DEFAULT_aperture_y,
-            py::arg("name") = py::none(),
+                new (self) DipEdge(psi, rc, g, R, K0, K1, K2, K3, K4, K5, K6, fm, fl, modify_ref_part, dx, dy, rotation_degree, aperture_x, aperture_y, name);
+            },
+            nb::kw_only(),
+            nb::arg("psi"),
+            nb::arg("rc"),
+            nb::arg("g"),
+            nb::arg("R") = DipEdge::DEFAULT_R,
+            nb::arg("K0") = DipEdge::DEFAULT_K0,
+            nb::arg("K1") = DipEdge::DEFAULT_K1,
+            nb::arg("K2") = DipEdge::DEFAULT_K2,
+            nb::arg("K3") = DipEdge::DEFAULT_K3,
+            nb::arg("K4") = DipEdge::DEFAULT_K4,
+            nb::arg("K5") = DipEdge::DEFAULT_K5,
+            nb::arg("K6") = DipEdge::DEFAULT_K6,
+            nb::arg("model") = amrex::getEnumNameString(DipEdge::DEFAULT_model),
+            nb::arg("location") = amrex::getEnumNameString(DipEdge::DEFAULT_location),
+            nb::arg("modify_ref_part") = DipEdge::DEFAULT_modify_ref_part,
+            nb::arg("dx") = DipEdge::DEFAULT_dx,
+            nb::arg("dy") = DipEdge::DEFAULT_dy,
+            nb::arg("rotation") = DipEdge::DEFAULT_rotation_degree,
+            nb::arg("aperture_x") = DipEdge::DEFAULT_aperture_x,
+            nb::arg("aperture_y") = DipEdge::DEFAULT_aperture_y,
+            nb::arg("name") = nb::none(),
             "Edge focusing associated with bend entry or exit."
         )
-        .def_property("psi",
+        .def_prop_rw("psi",
             [](DipEdge & dip_edge) { return dip_edge.m_psi; },
             [](DipEdge & dip_edge, amrex::ParticleReal psi) { dip_edge.m_psi = psi; },
             "Pole face angle in rad"
         )
-        .def_property("rc",
+        .def_prop_rw("rc",
             [](DipEdge & dip_edge) { return dip_edge.m_rc; },
             [](DipEdge & dip_edge, amrex::ParticleReal rc) { dip_edge.m_rc = rc; },
             "Radius of curvature in m"
         )
-        .def_property("g",
+        .def_prop_rw("g",
             [](DipEdge & dip_edge) { return dip_edge.m_g; },
             [](DipEdge & dip_edge, amrex::ParticleReal g) { dip_edge.m_g = g; },
             "Gap parameter in m"
         )
-        .def_property("R",
+        .def_prop_rw("R",
             [](DipEdge & dip_edge) { return dip_edge.m_R; },
             [](DipEdge & dip_edge, amrex::ParticleReal R) {
                 if (R <= 0.0)
@@ -1248,56 +1172,56 @@ void init_elements(py::module& m)
             },
             "Length scale for field integrals in m"
         )
-        .def_property("K0",
+        .def_prop_rw("K0",
             [](DipEdge & dip_edge) { return dip_edge.m_K0; },
             [](DipEdge & dip_edge, amrex::ParticleReal K0) { dip_edge.m_K0 = K0; },
             "Fringe field integral (unitless)"
         )
-        .def_property("K1",
+        .def_prop_rw("K1",
             [](DipEdge & dip_edge) { return dip_edge.m_K1; },
             [](DipEdge & dip_edge, amrex::ParticleReal K1) { dip_edge.m_K1 = K1; },
             "Fringe field integral (unitless)"
         )
-        .def_property("K2",
+        .def_prop_rw("K2",
             [](DipEdge & dip_edge) { return dip_edge.m_K2; },
             [](DipEdge & dip_edge, amrex::ParticleReal K2) { dip_edge.m_K2 = K2; },
             "Fringe field integral (unitless)"
         )
-        .def_property("K3",
+        .def_prop_rw("K3",
             [](DipEdge & dip_edge) { return dip_edge.m_K3; },
             [](DipEdge & dip_edge, amrex::ParticleReal K3) { dip_edge.m_K3 = K3; },
             "Fringe field integral (unitless)"
         )
-        .def_property("K4",
+        .def_prop_rw("K4",
             [](DipEdge & dip_edge) { return dip_edge.m_K4; },
             [](DipEdge & dip_edge, amrex::ParticleReal K4) { dip_edge.m_K4 = K4; },
             "Fringe field integral (unitless)"
         )
-        .def_property("K5",
+        .def_prop_rw("K5",
             [](DipEdge & dip_edge) { return dip_edge.m_K5; },
             [](DipEdge & dip_edge, amrex::ParticleReal K5) { dip_edge.m_K5 = K5; },
             "Fringe field integral (unitless)"
         )
-        .def_property("K6",
+        .def_prop_rw("K6",
             [](DipEdge & dip_edge) { return dip_edge.m_K6; },
             [](DipEdge & dip_edge, amrex::ParticleReal K6) { dip_edge.m_K6 = K6; },
             "Fringe field integral (unitless)"
         )
-        .def_property("model",
+        .def_prop_rw("model",
             [](DipEdge & dip_edge) { return amrex::getEnumNameString(dip_edge.m_model); },
             [](DipEdge & dip_edge, std::string const & model) {
                 dip_edge.m_model = amrex::getEnum<DipEdge::Model>(model);
             },
             "Fringe field model"
         )
-        .def_property("location",
+        .def_prop_rw("location",
             [](DipEdge & dip_edge) { return amrex::getEnumNameString(dip_edge.m_location); },
             [](DipEdge & dip_edge, std::string const & location) {
                 dip_edge.m_location = amrex::getEnum<DipEdge::Location>(location);
             },
             "Fringe field location (entry or exit)"
         )
-        .def_property("modify_ref_part",
+        .def_prop_rw("modify_ref_part",
             [](DipEdge & dip_edge) { return dip_edge.m_modify_ref_part; },
             [](DipEdge & dip_edge, bool modify_ref_part) { dip_edge.m_modify_ref_part = modify_ref_part; },
             "Apply DipEdge to reference particle (boolean)."
@@ -1308,7 +1232,7 @@ void init_elements(py::module& m)
     register_reverse(py_DipEdge);
     register_copy(py_DipEdge);
 
-    py::class_<QuadEdge, elements::mixin::Named, elements::mixin::Thin, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_QuadEdge(me, "QuadEdge");
+    auto py_QuadEdge = bind_element<QuadEdge, mixin::Named, mixin::Thin, mixin::Alignment, mixin::PipeAperture>(me, "QuadEdge");
     py_QuadEdge
         .def("__repr__",
              [](QuadEdge const & quadedge) {
@@ -1328,7 +1252,8 @@ void init_elements(py::module& m)
                 );
             }
         )
-        .def(py::init([](
+        .def("__init__", [](
+                QuadEdge * self,
                 amrex::ParticleReal k,
                 int unit,
                 std::string const & flag,
@@ -1341,26 +1266,26 @@ void init_elements(py::module& m)
              )
              {
                  QuadEdge::Location const fl = amrex::getEnum<QuadEdge::Location>(flag);
-                 return new QuadEdge(k, unit, fl, dx, dy, rotation_degree, aperture_x, aperture_y, name);
-             }),
-             py::kw_only(),
-             py::arg("k"),
-             py::arg("unit") = QuadEdge::DEFAULT_unit,
-             py::arg("flag") = amrex::getEnumNameString(QuadEdge::DEFAULT_flag),
-             py::arg("dx") = QuadEdge::DEFAULT_dx,
-             py::arg("dy") = QuadEdge::DEFAULT_dy,
-             py::arg("rotation") = QuadEdge::DEFAULT_rotation_degree,
-             py::arg("aperture_x") = QuadEdge::DEFAULT_aperture_x,
-             py::arg("aperture_y") = QuadEdge::DEFAULT_aperture_y,
-             py::arg("name") = py::none(),
+                 new (self) QuadEdge(k, unit, fl, dx, dy, rotation_degree, aperture_x, aperture_y, name);
+             },
+             nb::kw_only(),
+             nb::arg("k"),
+             nb::arg("unit") = QuadEdge::DEFAULT_unit,
+             nb::arg("flag") = amrex::getEnumNameString(QuadEdge::DEFAULT_flag),
+             nb::arg("dx") = QuadEdge::DEFAULT_dx,
+             nb::arg("dy") = QuadEdge::DEFAULT_dy,
+             nb::arg("rotation") = QuadEdge::DEFAULT_rotation_degree,
+             nb::arg("aperture_x") = QuadEdge::DEFAULT_aperture_x,
+             nb::arg("aperture_y") = QuadEdge::DEFAULT_aperture_y,
+             nb::arg("name") = nb::none(),
              R"(A thin quadrupole fringe field element. Flag must be "entry" or "exit".)"
         )
-        .def_property("k",
+        .def_prop_rw("k",
             [](QuadEdge & quadedge) { return quadedge.m_k; },
             [](QuadEdge & quadedge, amrex::ParticleReal k) { quadedge.m_k = k; },
             "quadrupole focusing strength (1/meter^2 OR T/m)"
         )
-        .def_property("unit",
+        .def_prop_rw("unit",
             [](QuadEdge & quadedge) { return quadedge.m_unit; },
             [](QuadEdge & quadedge, int unit) { quadedge.m_unit = unit; },
             "unit specification for quad strength"
@@ -1370,7 +1295,7 @@ void init_elements(py::module& m)
     register_reverse(py_QuadEdge);
     register_copy(py_QuadEdge);
 
-    py::class_<Drift, elements::mixin::Named, elements::mixin::Thick, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_Drift(me, "Drift");
+    auto py_Drift = bind_element<Drift, mixin::Named, mixin::Thick, mixin::Alignment, mixin::PipeAperture>(me, "Drift");
     py_Drift
         .def("__repr__",
              [](Drift const & drift) {
@@ -1382,7 +1307,7 @@ void init_elements(py::module& m)
                  return element_dict(drift);
              }
         )
-        .def(py::init<
+        .def(nb::init<
                 amrex::ParticleReal,
                 amrex::ParticleReal,
                 amrex::ParticleReal,
@@ -1392,15 +1317,15 @@ void init_elements(py::module& m)
                 int,
                 std::optional<std::string>
              >(),
-             py::kw_only(),
-             py::arg("ds"),
-             py::arg("dx") = Drift::DEFAULT_dx,
-             py::arg("dy") = Drift::DEFAULT_dy,
-             py::arg("rotation") = Drift::DEFAULT_rotation_degree,
-             py::arg("aperture_x") = Drift::DEFAULT_aperture_x,
-             py::arg("aperture_y") = Drift::DEFAULT_aperture_y,
-             py::arg("nslice") = Drift::DEFAULT_nslice,
-             py::arg("name") = py::none(),
+             nb::kw_only(),
+             nb::arg("ds"),
+             nb::arg("dx") = Drift::DEFAULT_dx,
+             nb::arg("dy") = Drift::DEFAULT_dy,
+             nb::arg("rotation") = Drift::DEFAULT_rotation_degree,
+             nb::arg("aperture_x") = Drift::DEFAULT_aperture_x,
+             nb::arg("aperture_y") = Drift::DEFAULT_aperture_y,
+             nb::arg("nslice") = Drift::DEFAULT_nslice,
+             nb::arg("name") = nb::none(),
              "A drift."
         )
     ;
@@ -1408,7 +1333,7 @@ void init_elements(py::module& m)
     register_reverse(py_Drift);
     register_copy(py_Drift);
 
-    py::class_<ExactDrift, elements::mixin::Named, elements::mixin::Thick, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_ExactDrift(me, "ExactDrift");
+    auto py_ExactDrift = bind_element<ExactDrift, mixin::Named, mixin::Thick, mixin::Alignment, mixin::PipeAperture>(me, "ExactDrift");
     py_ExactDrift
         .def("__repr__",
              [](ExactDrift const & exact_drift) {
@@ -1420,7 +1345,7 @@ void init_elements(py::module& m)
                  return element_dict(exact_drift);
              }
         )
-        .def(py::init<
+        .def(nb::init<
                 amrex::ParticleReal,
                 amrex::ParticleReal,
                 amrex::ParticleReal,
@@ -1430,15 +1355,15 @@ void init_elements(py::module& m)
                 int,
                 std::optional<std::string>
              >(),
-             py::kw_only(),
-             py::arg("ds"),
-             py::arg("dx") = ExactDrift::DEFAULT_dx,
-             py::arg("dy") = ExactDrift::DEFAULT_dy,
-             py::arg("rotation") = ExactDrift::DEFAULT_rotation_degree,
-             py::arg("aperture_x") = ExactDrift::DEFAULT_aperture_x,
-             py::arg("aperture_y") = ExactDrift::DEFAULT_aperture_y,
-             py::arg("nslice") = ExactDrift::DEFAULT_nslice,
-             py::arg("name") = py::none(),
+             nb::kw_only(),
+             nb::arg("ds"),
+             nb::arg("dx") = ExactDrift::DEFAULT_dx,
+             nb::arg("dy") = ExactDrift::DEFAULT_dy,
+             nb::arg("rotation") = ExactDrift::DEFAULT_rotation_degree,
+             nb::arg("aperture_x") = ExactDrift::DEFAULT_aperture_x,
+             nb::arg("aperture_y") = ExactDrift::DEFAULT_aperture_y,
+             nb::arg("nslice") = ExactDrift::DEFAULT_nslice,
+             nb::arg("name") = nb::none(),
              "A Drift using the exact nonlinear map."
         )
     ;
@@ -1446,7 +1371,7 @@ void init_elements(py::module& m)
     register_reverse(py_ExactDrift);
     register_copy(py_ExactDrift);
 
-    py::class_<ExactMultipole, elements::mixin::Named, elements::mixin::Thick, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_ExactMultipole(me, "ExactMultipole");
+    auto py_ExactMultipole = bind_element<ExactMultipole, mixin::Named, mixin::Thick, mixin::Alignment, mixin::PipeAperture>(me, "ExactMultipole");
     py_ExactMultipole
         .def("__repr__",
              [](ExactMultipole const & exact_multipole) {
@@ -1456,7 +1381,7 @@ void init_elements(py::module& m)
                  );
              }
         )
-        .def_property("k_normal",
+        .def_prop_rw("k_normal",
             [](elements::ExactMultipole const & el) { return el.k_normal_coefficients(); },
             [](elements::ExactMultipole & el, std::vector<amrex::ParticleReal> v) {
                 el.set_coefficients(std::move(v), el.k_skew_coefficients());
@@ -1465,7 +1390,7 @@ void init_elements(py::module& m)
             "Both arrays are always the same length. To change the length, set both at\n"
             "once with ``set_coefficients()``."
         )
-        .def_property("k_skew",
+        .def_prop_rw("k_skew",
             [](elements::ExactMultipole const & el) { return el.k_skew_coefficients(); },
             [](elements::ExactMultipole & el, std::vector<amrex::ParticleReal> v) {
                 el.set_coefficients(el.k_normal_coefficients(), std::move(v));
@@ -1478,7 +1403,7 @@ void init_elements(py::module& m)
             [](elements::ExactMultipole & el, std::vector<amrex::ParticleReal> f, std::vector<amrex::ParticleReal> s) {
                 el.set_coefficients(std::move(f), std::move(s));
             },
-            py::arg("k_normal"), py::arg("k_skew"),
+            nb::arg("k_normal"), nb::arg("k_skew"),
             "Replace both arrays at once.\n\n"
             "They are validated together and applied as one step, so a rejected update\n"
             "leaves the element unchanged."
@@ -1495,7 +1420,7 @@ void init_elements(py::module& m)
                  );
              }
         )
-        .def(py::init<
+        .def(nb::init<
                 amrex::ParticleReal,
                 std::vector<amrex::ParticleReal>,
                 std::vector<amrex::ParticleReal>,
@@ -1510,28 +1435,28 @@ void init_elements(py::module& m)
                 int,
                 std::optional<std::string>
              >(),
-             py::kw_only(),
-             py::arg("ds"),
-             py::arg("k_normal"),
-             py::arg("k_skew"),
-             py::arg("unit") = ExactMultipole::DEFAULT_unit,
-             py::arg("dx") = ExactMultipole::DEFAULT_dx,
-             py::arg("dy") = ExactMultipole::DEFAULT_dy,
-             py::arg("rotation") = ExactMultipole::DEFAULT_rotation_degree,
-             py::arg("aperture_x") = ExactMultipole::DEFAULT_aperture_x,
-             py::arg("aperture_y") = ExactMultipole::DEFAULT_aperture_y,
-             py::arg("int_order") = ExactMultipole::DEFAULT_int_order,
-             py::arg("mapsteps") = ExactMultipole::DEFAULT_mapsteps,
-             py::arg("nslice") = ExactMultipole::DEFAULT_nslice,
-             py::arg("name") = py::none(),
+             nb::kw_only(),
+             nb::arg("ds"),
+             nb::arg("k_normal"),
+             nb::arg("k_skew"),
+             nb::arg("unit") = ExactMultipole::DEFAULT_unit,
+             nb::arg("dx") = ExactMultipole::DEFAULT_dx,
+             nb::arg("dy") = ExactMultipole::DEFAULT_dy,
+             nb::arg("rotation") = ExactMultipole::DEFAULT_rotation_degree,
+             nb::arg("aperture_x") = ExactMultipole::DEFAULT_aperture_x,
+             nb::arg("aperture_y") = ExactMultipole::DEFAULT_aperture_y,
+             nb::arg("int_order") = ExactMultipole::DEFAULT_int_order,
+             nb::arg("mapsteps") = ExactMultipole::DEFAULT_mapsteps,
+             nb::arg("nslice") = ExactMultipole::DEFAULT_nslice,
+             nb::arg("name") = nb::none(),
              "A thick Multipole magnet using the exact nonlinear Hamiltonian."
         )
-        .def_property("unit",
+        .def_prop_rw("unit",
             [](ExactMultipole & exact_multipole) { return exact_multipole.m_unit; },
             [](ExactMultipole & exact_multipole, int unit) { exact_multipole.m_unit = unit; },
             "unit specification for multipole strength"
         )
-        .def_property("int_order",
+        .def_prop_rw("int_order",
             [](ExactMultipole & exact_multipole) { return exact_multipole.m_int_order; },
             [](ExactMultipole & exact_multipole, int int_order) {
                 if (int_order != 2 && int_order != 4 && int_order != 6)
@@ -1540,7 +1465,7 @@ void init_elements(py::module& m)
             },
             "order of symplectic integration used for particle push in applied fields"
         )
-        .def_property("mapsteps",
+        .def_prop_rw("mapsteps",
             [](ExactMultipole & exact_multipole) { return exact_multipole.m_mapsteps; },
             [](ExactMultipole & exact_multipole, int mapsteps) {
                 if (mapsteps <= 0)
@@ -1554,7 +1479,7 @@ void init_elements(py::module& m)
     register_reverse(py_ExactMultipole);
     register_copy(py_ExactMultipole);
 
-    py::class_<ExactCFbend, elements::mixin::Named, elements::mixin::Thick, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_ExactCFbend(me, "ExactCFbend");
+    auto py_ExactCFbend = bind_element<ExactCFbend, mixin::Named, mixin::Thick, mixin::Alignment, mixin::PipeAperture>(me, "ExactCFbend");
     py_ExactCFbend
         .def("__repr__",
              [](ExactCFbend const & exact_cfbend) {
@@ -1564,7 +1489,7 @@ void init_elements(py::module& m)
                  );
              }
         )
-        .def_property("k_normal",
+        .def_prop_rw("k_normal",
             [](elements::ExactCFbend const & el) { return el.k_normal_coefficients(); },
             [](elements::ExactCFbend & el, std::vector<amrex::ParticleReal> v) {
                 el.set_coefficients(std::move(v), el.k_skew_coefficients());
@@ -1573,7 +1498,7 @@ void init_elements(py::module& m)
             "Both arrays are always the same length. To change the length, set both at\n"
             "once with ``set_coefficients()``."
         )
-        .def_property("k_skew",
+        .def_prop_rw("k_skew",
             [](elements::ExactCFbend const & el) { return el.k_skew_coefficients(); },
             [](elements::ExactCFbend & el, std::vector<amrex::ParticleReal> v) {
                 el.set_coefficients(el.k_normal_coefficients(), std::move(v));
@@ -1586,7 +1511,7 @@ void init_elements(py::module& m)
             [](elements::ExactCFbend & el, std::vector<amrex::ParticleReal> f, std::vector<amrex::ParticleReal> s) {
                 el.set_coefficients(std::move(f), std::move(s));
             },
-            py::arg("k_normal"), py::arg("k_skew"),
+            nb::arg("k_normal"), nb::arg("k_skew"),
             "Replace both arrays at once.\n\n"
             "They are validated together and applied as one step, so a rejected update\n"
             "leaves the element unchanged."
@@ -1603,7 +1528,7 @@ void init_elements(py::module& m)
                  );
              }
         )
-        .def(py::init<
+        .def(nb::init<
                 amrex::ParticleReal,
                 std::vector<amrex::ParticleReal>,
                 std::vector<amrex::ParticleReal>,
@@ -1618,28 +1543,28 @@ void init_elements(py::module& m)
                 int,
                 std::optional<std::string>
              >(),
-             py::kw_only(),
-             py::arg("ds"),
-             py::arg("k_normal"),
-             py::arg("k_skew"),
-             py::arg("unit") = ExactCFbend::DEFAULT_unit,
-             py::arg("dx") = ExactCFbend::DEFAULT_dx,
-             py::arg("dy") = ExactCFbend::DEFAULT_dy,
-             py::arg("rotation") = ExactCFbend::DEFAULT_rotation_degree,
-             py::arg("aperture_x") = ExactCFbend::DEFAULT_aperture_x,
-             py::arg("aperture_y") = ExactCFbend::DEFAULT_aperture_y,
-             py::arg("int_order") = ExactCFbend::DEFAULT_int_order,
-             py::arg("mapsteps") = ExactCFbend::DEFAULT_mapsteps,
-             py::arg("nslice") = ExactCFbend::DEFAULT_nslice,
-             py::arg("name") = py::none(),
+             nb::kw_only(),
+             nb::arg("ds"),
+             nb::arg("k_normal"),
+             nb::arg("k_skew"),
+             nb::arg("unit") = ExactCFbend::DEFAULT_unit,
+             nb::arg("dx") = ExactCFbend::DEFAULT_dx,
+             nb::arg("dy") = ExactCFbend::DEFAULT_dy,
+             nb::arg("rotation") = ExactCFbend::DEFAULT_rotation_degree,
+             nb::arg("aperture_x") = ExactCFbend::DEFAULT_aperture_x,
+             nb::arg("aperture_y") = ExactCFbend::DEFAULT_aperture_y,
+             nb::arg("int_order") = ExactCFbend::DEFAULT_int_order,
+             nb::arg("mapsteps") = ExactCFbend::DEFAULT_mapsteps,
+             nb::arg("nslice") = ExactCFbend::DEFAULT_nslice,
+             nb::arg("name") = nb::none(),
              "A thick combined function bending magnet using the exact nonlinear Hamiltonian."
         )
-        .def_property("unit",
+        .def_prop_rw("unit",
             [](ExactCFbend & exact_cfbend) { return exact_cfbend.m_unit; },
             [](ExactCFbend & exact_cfbend, int unit) { exact_cfbend.m_unit = unit; },
             "unit specification for multipole strength"
         )
-        .def_property("int_order",
+        .def_prop_rw("int_order",
             [](ExactCFbend & exact_cfbend) { return exact_cfbend.m_int_order; },
             [](ExactCFbend & exact_cfbend, int int_order) {
                 if (int_order != 2 && int_order != 4 && int_order != 6)
@@ -1648,7 +1573,7 @@ void init_elements(py::module& m)
             },
             "order of symplectic integration used for particle push in applied fields"
         )
-        .def_property("mapsteps",
+        .def_prop_rw("mapsteps",
             [](ExactCFbend & exact_cfbend) { return exact_cfbend.m_mapsteps; },
             [](ExactCFbend & exact_cfbend, int mapsteps) {
                 if (mapsteps <= 0)
@@ -1662,7 +1587,7 @@ void init_elements(py::module& m)
     register_reverse(py_ExactCFbend);
     register_copy(py_ExactCFbend);
 
-    py::class_<ExactQuad, elements::mixin::Named, elements::mixin::Thick, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_ExactQuad(me, "ExactQuad");
+    auto py_ExactQuad = bind_element<ExactQuad, mixin::Named, mixin::Thick, mixin::Alignment, mixin::PipeAperture>(me, "ExactQuad");
     py_ExactQuad
         .def("__repr__",
              [](ExactQuad const & exact_quad) {
@@ -1684,7 +1609,7 @@ void init_elements(py::module& m)
                  );
              }
         )
-        .def(py::init<
+        .def(nb::init<
                 amrex::ParticleReal,
                 amrex::ParticleReal,
                 int,
@@ -1698,32 +1623,32 @@ void init_elements(py::module& m)
                 int,
                 std::optional<std::string>
              >(),
-             py::kw_only(),
-             py::arg("ds"),
-             py::arg("k"),
-             py::arg("unit") = ExactQuad::DEFAULT_unit,
-             py::arg("dx") = ExactQuad::DEFAULT_dx,
-             py::arg("dy") = ExactQuad::DEFAULT_dy,
-             py::arg("rotation") = ExactQuad::DEFAULT_rotation_degree,
-             py::arg("aperture_x") = ExactQuad::DEFAULT_aperture_x,
-             py::arg("aperture_y") = ExactQuad::DEFAULT_aperture_y,
-             py::arg("int_order") = ExactQuad::DEFAULT_int_order,
-             py::arg("mapsteps") = ExactQuad::DEFAULT_mapsteps,
-             py::arg("nslice") = ExactQuad::DEFAULT_nslice,
-             py::arg("name") = py::none(),
+             nb::kw_only(),
+             nb::arg("ds"),
+             nb::arg("k"),
+             nb::arg("unit") = ExactQuad::DEFAULT_unit,
+             nb::arg("dx") = ExactQuad::DEFAULT_dx,
+             nb::arg("dy") = ExactQuad::DEFAULT_dy,
+             nb::arg("rotation") = ExactQuad::DEFAULT_rotation_degree,
+             nb::arg("aperture_x") = ExactQuad::DEFAULT_aperture_x,
+             nb::arg("aperture_y") = ExactQuad::DEFAULT_aperture_y,
+             nb::arg("int_order") = ExactQuad::DEFAULT_int_order,
+             nb::arg("mapsteps") = ExactQuad::DEFAULT_mapsteps,
+             nb::arg("nslice") = ExactQuad::DEFAULT_nslice,
+             nb::arg("name") = nb::none(),
              "A Quadrupole magnet using the exact nonlinear Hamiltonian."
         )
-        .def_property("k",
+        .def_prop_rw("k",
             [](ExactQuad & exact_quad) { return exact_quad.m_k; },
             [](ExactQuad & exact_quad, amrex::ParticleReal k) { exact_quad.m_k = k; },
             "quadrupole strength in 1/m^2 (or T/m)"
         )
-        .def_property("unit",
+        .def_prop_rw("unit",
             [](ExactQuad & exact_quad) { return exact_quad.m_unit; },
             [](ExactQuad & exact_quad, int unit) { exact_quad.m_unit = unit; },
             "unit specification for quad strength"
         )
-        .def_property("int_order",
+        .def_prop_rw("int_order",
             [](ExactQuad & exact_quad) { return exact_quad.m_int_order; },
             [](ExactQuad & exact_quad, int int_order) {
                 if (int_order != 2 && int_order != 4 && int_order != 6)
@@ -1732,7 +1657,7 @@ void init_elements(py::module& m)
             },
             "order of symplectic integration used for particle push in applied fields"
         )
-        .def_property("mapsteps",
+        .def_prop_rw("mapsteps",
             [](ExactQuad & exact_quad) { return exact_quad.m_mapsteps; },
             [](ExactQuad & exact_quad, int mapsteps) {
                 if (mapsteps <= 0)
@@ -1746,7 +1671,7 @@ void init_elements(py::module& m)
     register_reverse(py_ExactQuad);
     register_copy(py_ExactQuad);
 
-    py::class_<ExactSbend, elements::mixin::Named, elements::mixin::Thick, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_ExactSbend(me, "ExactSbend");
+    auto py_ExactSbend = bind_element<ExactSbend, mixin::Named, mixin::Thick, mixin::Alignment, mixin::PipeAperture>(me, "ExactSbend");
     py_ExactSbend
         .def("__repr__",
              [](ExactSbend const & exact_sbend) {
@@ -1768,7 +1693,7 @@ void init_elements(py::module& m)
                     );
                 } else {
                     // legacy: buggy radians instead of degrees
-                    py::warnings::warn(
+                    impactx::python::warn(
                         "Warning: ExactSbend.to_dict() has a known bug, "
                         "returning phi in radians than degrees. "
                         "Please use ExactSbend.to_dict(in_degrees=True) instead.",
@@ -1782,9 +1707,9 @@ void init_elements(py::module& m)
                     );
                 }
             },
-            py::arg("in_degrees") = false
+            nb::arg("in_degrees") = false
         )
-        .def(py::init<
+        .def(nb::init<
                 amrex::ParticleReal,
                 amrex::ParticleReal,
                 amrex::ParticleReal,
@@ -1796,30 +1721,30 @@ void init_elements(py::module& m)
                 int,
                 std::optional<std::string>
              >(),
-             py::kw_only(),
-             py::arg("ds"),
-             py::arg("phi"),
-             py::arg("B") = ExactSbend::DEFAULT_B,
-             py::arg("dx") = ExactSbend::DEFAULT_dx,
-             py::arg("dy") = ExactSbend::DEFAULT_dy,
-             py::arg("rotation") = ExactSbend::DEFAULT_rotation_degree,
-             py::arg("aperture_x") = ExactSbend::DEFAULT_aperture_x,
-             py::arg("aperture_y") = ExactSbend::DEFAULT_aperture_y,
-             py::arg("nslice") = ExactSbend::DEFAULT_nslice,
-             py::arg("name") = py::none(),
+             nb::kw_only(),
+             nb::arg("ds"),
+             nb::arg("phi"),
+             nb::arg("B") = ExactSbend::DEFAULT_B,
+             nb::arg("dx") = ExactSbend::DEFAULT_dx,
+             nb::arg("dy") = ExactSbend::DEFAULT_dy,
+             nb::arg("rotation") = ExactSbend::DEFAULT_rotation_degree,
+             nb::arg("aperture_x") = ExactSbend::DEFAULT_aperture_x,
+             nb::arg("aperture_y") = ExactSbend::DEFAULT_aperture_y,
+             nb::arg("nslice") = ExactSbend::DEFAULT_nslice,
+             nb::arg("name") = nb::none(),
              "An ideal sector bend using the exact nonlinear map.  When B = 0, the reference bending radius is defined by r0 = length / (angle in rad), corresponding to a magnetic field of B = rigidity / r0; otherwise the reference bending radius is defined by r0 = rigidity / B."
         )
         .def("rc", &ExactSbend::rc,
-            py::arg("ref"),
+            nb::arg("ref"),
             "Radius of curvature in m"
         )
-        .def_property("phi",
+        .def_prop_rw("phi",
             [](ExactSbend & exact_sbend) { return exact_sbend.m_phi; },
             [](ExactSbend & exact_sbend, amrex::ParticleReal phi) { exact_sbend.m_phi = phi; },
             "Bend angle in radian"
         )
         /* BUG, should be in degrees like this:
-        .def_property("phi",
+        .def_prop_rw("phi",
             [](ExactSbend & exact_sbend) { return exact_sbend.m_phi / ExactSbend::degree2rad; },
             [](ExactSbend & exact_sbend, amrex::ParticleReal phi_deg) {
                 exact_sbend.m_phi = phi_deg * ExactSbend::degree2rad;
@@ -1827,7 +1752,7 @@ void init_elements(py::module& m)
             "Bend angle in degrees"
         )
         */
-        .def_property("B",
+        .def_prop_rw("B",
             [](ExactSbend & exact_sbend) { return exact_sbend.m_B; },
             [](ExactSbend & exact_sbend, amrex::ParticleReal B) { exact_sbend.m_B = B; },
             "Magnetic field in Tesla; when B = 0 (default), the reference bending radius is defined by r0 = length / (angle in rad), corresponding to a magnetic field of B = rigidity / r0; otherwise the reference bending radius is defined by r0 = rigidity / B"
@@ -1837,7 +1762,7 @@ void init_elements(py::module& m)
     register_reverse(py_ExactSbend);
     register_copy(py_ExactSbend);
 
-    py::class_<Kicker, elements::mixin::Named, elements::mixin::Thin, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_Kicker(me, "Kicker");
+    auto py_Kicker = bind_element<Kicker, mixin::Named, mixin::Thin, mixin::Alignment, mixin::PipeAperture>(me, "Kicker");
     py_Kicker
         .def("__repr__",
              [](Kicker const & kicker) {
@@ -1858,7 +1783,8 @@ void init_elements(py::module& m)
                 );
             }
         )
-        .def(py::init([](
+        .def("__init__", [](
+                Kicker * self,
                 amrex::ParticleReal xkick,
                 amrex::ParticleReal ykick,
                 std::string const & unit,
@@ -1871,26 +1797,26 @@ void init_elements(py::module& m)
              )
              {
                  Kicker::UnitSystem const u = Kicker::unit_from_name(unit);
-                 return new Kicker(xkick, ykick, u, dx, dy, rotation_degree, aperture_x, aperture_y, name);
-             }),
-             py::kw_only(),
-             py::arg("xkick"),
-             py::arg("ykick"),
-             py::arg("unit") = Kicker::unit_name(Kicker::DEFAULT_unit),
-             py::arg("dx") = Kicker::DEFAULT_dx,
-             py::arg("dy") = Kicker::DEFAULT_dy,
-             py::arg("rotation") = Kicker::DEFAULT_rotation_degree,
-             py::arg("aperture_x") = Kicker::DEFAULT_aperture_x,
-             py::arg("aperture_y") = Kicker::DEFAULT_aperture_y,
-             py::arg("name") = py::none(),
+                 new (self) Kicker(xkick, ykick, u, dx, dy, rotation_degree, aperture_x, aperture_y, name);
+             },
+             nb::kw_only(),
+             nb::arg("xkick"),
+             nb::arg("ykick"),
+             nb::arg("unit") = Kicker::unit_name(Kicker::DEFAULT_unit),
+             nb::arg("dx") = Kicker::DEFAULT_dx,
+             nb::arg("dy") = Kicker::DEFAULT_dy,
+             nb::arg("rotation") = Kicker::DEFAULT_rotation_degree,
+             nb::arg("aperture_x") = Kicker::DEFAULT_aperture_x,
+             nb::arg("aperture_y") = Kicker::DEFAULT_aperture_y,
+             nb::arg("name") = nb::none(),
              R"(A thin transverse kicker element. Kicks are for unit "dimensionless" or in "T-m".)"
         )
-        .def_property("xkick",
+        .def_prop_rw("xkick",
             [](Kicker & kicker) { return kicker.m_xkick; },
             [](Kicker & kicker, amrex::ParticleReal xkick) { kicker.m_xkick = xkick; },
             "horizontal kick strength (dimensionless OR T-m)"
         )
-        .def_property("ykick",
+        .def_prop_rw("ykick",
             [](Kicker & kicker) { return kicker.m_ykick; },
             [](Kicker & kicker, amrex::ParticleReal ykick) { kicker.m_ykick = ykick; },
             "vertical kick strength (dimensionless OR T-m)"
@@ -1901,7 +1827,7 @@ void init_elements(py::module& m)
     register_reverse(py_Kicker);
     register_copy(py_Kicker);
 
-    py::class_<Multipole, elements::mixin::Named, elements::mixin::Thin, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_Multipole(me, "Multipole");
+    auto py_Multipole = bind_element<Multipole, mixin::Named, mixin::Thin, mixin::Alignment, mixin::PipeAperture>(me, "Multipole");
     py_Multipole
         .def("__repr__",
              [](Multipole const & multipole) {
@@ -1923,7 +1849,7 @@ void init_elements(py::module& m)
                 );
             }
         )
-        .def(py::init<
+        .def(nb::init<
                 int,
                 amrex::ParticleReal,
                 amrex::ParticleReal,
@@ -1934,31 +1860,31 @@ void init_elements(py::module& m)
                 amrex::ParticleReal,
                 std::optional<std::string>
              >(),
-             py::kw_only(),
-             py::arg("multipole"),
-             py::arg("K_normal"),
-             py::arg("K_skew"),
-             py::arg("dx") = Multipole::DEFAULT_dx,
-             py::arg("dy") = Multipole::DEFAULT_dy,
-             py::arg("rotation") = Multipole::DEFAULT_rotation_degree,
-             py::arg("aperture_x") = Multipole::DEFAULT_aperture_x,
-             py::arg("aperture_y") = Multipole::DEFAULT_aperture_y,
-             py::arg("name") = py::none(),
+             nb::kw_only(),
+             nb::arg("multipole"),
+             nb::arg("K_normal"),
+             nb::arg("K_skew"),
+             nb::arg("dx") = Multipole::DEFAULT_dx,
+             nb::arg("dy") = Multipole::DEFAULT_dy,
+             nb::arg("rotation") = Multipole::DEFAULT_rotation_degree,
+             nb::arg("aperture_x") = Multipole::DEFAULT_aperture_x,
+             nb::arg("aperture_y") = Multipole::DEFAULT_aperture_y,
+             nb::arg("name") = nb::none(),
              "A general thin multipole element."
         )
-        .def_property("multipole",
+        .def_prop_rw("multipole",
             [](Multipole & multipole) { return multipole.m_multipole; },
             [](Multipole & multipole, int multipole_index) {
                 multipole.set_multipole(multipole_index);
             },
             "index m (m=1 dipole, m=2 quadrupole, m=3 sextupole etc., up to m=13)"
         )
-        .def_property("K_normal",
+        .def_prop_rw("K_normal",
             [](Multipole & multipole) { return multipole.m_Kn; },
             [](Multipole & multipole, amrex::ParticleReal K_normal) { multipole.m_Kn = K_normal; },
             "Integrated normal multipole coefficient (1/meter^m)"
         )
-        .def_property("K_skew",
+        .def_prop_rw("K_skew",
             [](Multipole & multipole) { return multipole.m_Ks; },
             [](Multipole & multipole, amrex::ParticleReal K_skew) { multipole.m_Ks = K_skew; },
             "Integrated skew multipole coefficient (1/meter^m)"
@@ -1968,7 +1894,7 @@ void init_elements(py::module& m)
     register_reverse(py_Multipole);
     register_copy(py_Multipole);
 
-    py::class_<Empty, elements::mixin::Named, elements::mixin::Thin, py::smart_holder> py_Empty(me, "Empty");
+    auto py_Empty = bind_element<Empty, mixin::Named, mixin::Thin>(me, "Empty");
     py_Empty
         .def("__repr__",
              [](Empty const & /* empty */) {
@@ -1980,7 +1906,7 @@ void init_elements(py::module& m)
                 return element_dict(empty);
             }
         )
-        .def(py::init<>(),
+        .def(nb::init<>(),
              "This element does nothing."
         )
     ;
@@ -1988,7 +1914,7 @@ void init_elements(py::module& m)
     register_reverse(py_Empty);
     register_copy(py_Empty);
 
-    py::class_<Marker, elements::mixin::Named, elements::mixin::Thin, py::smart_holder> py_Marker(me, "Marker");
+    auto py_Marker = bind_element<Marker, mixin::Named, mixin::Thin>(me, "Marker");
     py_Marker
         .def("__repr__",
              [](Marker const & marker) {
@@ -2000,8 +1926,8 @@ void init_elements(py::module& m)
                 return element_dict(marker);
             }
         )
-        .def(py::init<std::string>(),
-             py::arg("name"),
+        .def(nb::init<std::string>(),
+             nb::arg("name"),
              "This named element does nothing."
         )
     ;
@@ -2009,7 +1935,7 @@ void init_elements(py::module& m)
     register_reverse(py_Marker);
     register_copy(py_Marker);
 
-    py::class_<NonlinearLens, elements::mixin::Named, elements::mixin::Thin, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_NonlinearLens(me, "NonlinearLens");
+    auto py_NonlinearLens = bind_element<NonlinearLens, mixin::Named, mixin::Thin, mixin::Alignment, mixin::PipeAperture>(me, "NonlinearLens");
     py_NonlinearLens
         .def("__repr__",
              [](NonlinearLens const & nl) {
@@ -2029,7 +1955,7 @@ void init_elements(py::module& m)
                 );
             }
         )
-        .def(py::init<
+        .def(nb::init<
                 amrex::ParticleReal,
                 amrex::ParticleReal,
                 amrex::ParticleReal,
@@ -2039,23 +1965,23 @@ void init_elements(py::module& m)
                 amrex::ParticleReal,
                 std::optional<std::string>
              >(),
-             py::kw_only(),
-             py::arg("knll"),
-             py::arg("cnll"),
-             py::arg("dx") = NonlinearLens::DEFAULT_dx,
-             py::arg("dy") = NonlinearLens::DEFAULT_dy,
-             py::arg("rotation") = NonlinearLens::DEFAULT_rotation_degree,
-             py::arg("aperture_x") = NonlinearLens::DEFAULT_aperture_x,
-             py::arg("aperture_y") = NonlinearLens::DEFAULT_aperture_y,
-             py::arg("name") = py::none(),
+             nb::kw_only(),
+             nb::arg("knll"),
+             nb::arg("cnll"),
+             nb::arg("dx") = NonlinearLens::DEFAULT_dx,
+             nb::arg("dy") = NonlinearLens::DEFAULT_dy,
+             nb::arg("rotation") = NonlinearLens::DEFAULT_rotation_degree,
+             nb::arg("aperture_x") = NonlinearLens::DEFAULT_aperture_x,
+             nb::arg("aperture_y") = NonlinearLens::DEFAULT_aperture_y,
+             nb::arg("name") = nb::none(),
              "Single short segment of the nonlinear magnetic insert element."
         )
-        .def_property("knll",
+        .def_prop_rw("knll",
             [](NonlinearLens & nl) { return nl.m_knll; },
             [](NonlinearLens & nl, amrex::ParticleReal knll) { nl.m_knll = knll; },
             "integrated strength of the nonlinear lens (m)"
         )
-        .def_property("cnll",
+        .def_prop_rw("cnll",
             [](NonlinearLens & nl) { return nl.m_cnll; },
             [](NonlinearLens & nl, amrex::ParticleReal cnll) { nl.m_cnll = cnll; },
             "distance of singularities from the origin (m)"
@@ -2065,7 +1991,7 @@ void init_elements(py::module& m)
     register_reverse(py_NonlinearLens);
     register_copy(py_NonlinearLens);
 
-    py::class_<PlaneXYRot, elements::mixin::Named, elements::mixin::Thin, elements::mixin::Alignment, py::smart_holder> py_PlaneXYRot(me, "PlaneXYRot");
+    auto py_PlaneXYRot = bind_element<PlaneXYRot, mixin::Named, mixin::Thin, mixin::Alignment>(me, "PlaneXYRot");
     py_PlaneXYRot
         .def("__repr__",
              [](PlaneXYRot const & plane_xyrot) {
@@ -2085,7 +2011,7 @@ void init_elements(py::module& m)
                     );
                 } else {
                     // legacy: buggy radians instead of degrees
-                    py::warnings::warn(
+                    impactx::python::warn(
                         "Warning: PlaneXYRot.to_dict() has a known bug, "
                         "returning angle in radians than degrees. "
                         "Please use PlaneXYRot.to_dict(in_degrees=True) instead.",
@@ -2098,30 +2024,30 @@ void init_elements(py::module& m)
                     );
                 }
             },
-            py::arg("in_degrees") = false
+            nb::arg("in_degrees") = false
         )
-        .def(py::init<
+        .def(nb::init<
                 amrex::ParticleReal,
                 amrex::ParticleReal,
                 amrex::ParticleReal,
                 amrex::ParticleReal,
                 std::optional<std::string>
              >(),
-             py::kw_only(),
-             py::arg("angle"),
-             py::arg("dx") = PlaneXYRot::DEFAULT_dx,
-             py::arg("dy") = PlaneXYRot::DEFAULT_dy,
-             py::arg("rotation") = PlaneXYRot::DEFAULT_rotation_degree,
-             py::arg("name") = py::none(),
+             nb::kw_only(),
+             nb::arg("angle"),
+             nb::arg("dx") = PlaneXYRot::DEFAULT_dx,
+             nb::arg("dy") = PlaneXYRot::DEFAULT_dy,
+             nb::arg("rotation") = PlaneXYRot::DEFAULT_rotation_degree,
+             nb::arg("name") = nb::none(),
              "A rotation in the x-y plane."
         )
-        .def_property("angle",
+        .def_prop_rw("angle",
             [](PlaneXYRot & plane_xyrot) { return plane_xyrot.m_phi; },
             [](PlaneXYRot & plane_xyrot, amrex::ParticleReal phi) { plane_xyrot.m_phi = phi; },
             "Rotation angle (rad)."
         )
         /* BUG: should be in degrees
-        .def_property("angle",
+        .def_prop_rw("angle",
             [](PlaneXYRot & plane_xyrot) { return plane_xyrot.m_phi / PlaneXYRot::degree2rad; },
             [](PlaneXYRot & plane_xyrot, amrex::ParticleReal phi_deg) {
                 plane_xyrot.m_phi = phi_deg * PlaneXYRot::degree2rad;
@@ -2134,7 +2060,7 @@ void init_elements(py::module& m)
     register_reverse(py_PlaneXYRot);
     register_copy(py_PlaneXYRot);
 
-    py::class_<PolygonAperture, elements::mixin::Named, elements::mixin::Thin, elements::mixin::Alignment, elements::mixin::RepeatedMask, py::smart_holder> py_PolygonAperture(me, "PolygonAperture");
+    auto py_PolygonAperture = bind_element<PolygonAperture, mixin::Named, mixin::Thin, mixin::Alignment, mixin::RepeatedMask>(me, "PolygonAperture");
     py_PolygonAperture
         .def("__repr__",
              [](PolygonAperture const & polygon_aperture) {
@@ -2144,7 +2070,7 @@ void init_elements(py::module& m)
                 );
              }
         )
-        .def_property("vertices_x",
+        .def_prop_rw("vertices_x",
             [](elements::PolygonAperture const & el) { return el.vertices_x(); },
             [](elements::PolygonAperture & el, std::vector<amrex::ParticleReal> v) {
                 el.set_vertices(std::move(v), el.vertices_y());
@@ -2153,7 +2079,7 @@ void init_elements(py::module& m)
             "Both arrays are always the same length. To change the length, set both at\n"
             "once with ``set_vertices()``."
         )
-        .def_property("vertices_y",
+        .def_prop_rw("vertices_y",
             [](elements::PolygonAperture const & el) { return el.vertices_y(); },
             [](elements::PolygonAperture & el, std::vector<amrex::ParticleReal> v) {
                 el.set_vertices(el.vertices_x(), std::move(v));
@@ -2166,7 +2092,7 @@ void init_elements(py::module& m)
             [](elements::PolygonAperture & el, std::vector<amrex::ParticleReal> f, std::vector<amrex::ParticleReal> s) {
                 el.set_vertices(std::move(f), std::move(s));
             },
-            py::arg("vertices_x"), py::arg("vertices_y"),
+            nb::arg("vertices_x"), nb::arg("vertices_y"),
             "Replace both arrays at once.\n\n"
             "They are validated together and applied as one step, so a rejected update\n"
             "leaves the element unchanged."
@@ -2183,7 +2109,8 @@ void init_elements(py::module& m)
                 );
             }
         )
-        .def(py::init([](
+        .def("__init__", [](
+                 PolygonAperture * self,
                  std::vector<amrex::ParticleReal> vertices_x,
                  std::vector<amrex::ParticleReal> vertices_y,
                  amrex::ParticleReal min_radius2,
@@ -2197,27 +2124,27 @@ void init_elements(py::module& m)
                  std::optional<std::string> name
              )
              {
-                 return new PolygonAperture(
+                 new (self) PolygonAperture(
                      vertices_x, vertices_y, min_radius2, repeat_x, repeat_y, shift_odd_x,
                      amrex::getEnum<PolygonAperture::Action>(action),
                      dx, dy, rotation_degree, name
                  );
-             }),
-             py::kw_only(),
-             py::arg("vertices_x"),
-             py::arg("vertices_y"),
-             py::arg("min_radius2") = PolygonAperture::DEFAULT_min_radius2,
-             py::arg("repeat_x") = PolygonAperture::DEFAULT_repeat_x,
-             py::arg("repeat_y") = PolygonAperture::DEFAULT_repeat_y,
-             py::arg("shift_odd_x") = PolygonAperture::DEFAULT_shift_odd_x,
-             py::arg("action") = amrex::getEnumNameString(PolygonAperture::DEFAULT_action),
-             py::arg("dx") = PolygonAperture::DEFAULT_dx,
-             py::arg("dy") = PolygonAperture::DEFAULT_dy,
-             py::arg("rotation") = PolygonAperture::DEFAULT_rotation_degree,
-             py::arg("name") = py::none(),
+             },
+             nb::kw_only(),
+             nb::arg("vertices_x"),
+             nb::arg("vertices_y"),
+             nb::arg("min_radius2") = PolygonAperture::DEFAULT_min_radius2,
+             nb::arg("repeat_x") = PolygonAperture::DEFAULT_repeat_x,
+             nb::arg("repeat_y") = PolygonAperture::DEFAULT_repeat_y,
+             nb::arg("shift_odd_x") = PolygonAperture::DEFAULT_shift_odd_x,
+             nb::arg("action") = amrex::getEnumNameString(PolygonAperture::DEFAULT_action),
+             nb::arg("dx") = PolygonAperture::DEFAULT_dx,
+             nb::arg("dy") = PolygonAperture::DEFAULT_dy,
+             nb::arg("rotation") = PolygonAperture::DEFAULT_rotation_degree,
+             nb::arg("name") = nb::none(),
              "A short collimator element described by a polygon with vertices given by their x and y coordinates."
         )
-        .def_property("action",
+        .def_prop_rw("action",
             [](PolygonAperture & ap)
             {
                 return ap.action_name(ap.m_action);
@@ -2228,7 +2155,7 @@ void init_elements(py::module& m)
             },
             "action type (transmit, absorb)"
         )
-        .def_property("min_radius2",
+        .def_prop_rw("min_radius2",
             [](PolygonAperture & pa) { return pa.m_min_radius2; },
             [](PolygonAperture & pa, amrex::ParticleReal mr2) { pa.m_min_radius2 = mr2; },
             "All particles with radius squared smaller than min_radius2 pass the aperture"
@@ -2238,7 +2165,8 @@ void init_elements(py::module& m)
     register_reverse(py_PolygonAperture);
     register_copy(py_PolygonAperture);
 
-    py::class_<Programmable, elements::mixin::Named, py::smart_holder> py_Programmable(me, "Programmable", py::dynamic_attr());
+    auto py_Programmable = bind_element<Programmable, mixin::Named>(me, "Programmable", nb::dynamic_attr(), nb::type_slots(programmable_slots));
+    impactx::python::register_attributes(py_Programmable);
     py_Programmable
         .def("__repr__",
              [](Programmable const & prg) {
@@ -2255,25 +2183,21 @@ void init_elements(py::module& m)
                 );
             }
         )
-        .def(py::init(
-                 [](
-                     amrex::ParticleReal ds,
-                     bool includes_collective_effects,
-                     int nslice,
-                     std::optional<std::string> name
-                 ) {
-                     return Programmable(ds, includes_collective_effects, nslice, name);
-                 }
-             ),
-             py::kw_only(),
-             py::arg("ds") = Programmable::DEFAULT_ds,
-             py::arg("includes_collective_effects").noconvert() =
+        .def(nb::init<
+                amrex::ParticleReal,
+                bool,
+                int,
+                std::optional<std::string>
+             >(),
+             nb::kw_only(),
+             nb::arg("ds") = Programmable::DEFAULT_ds,
+             nb::arg("includes_collective_effects").noconvert() =
                  Programmable::DEFAULT_includes_collective_effects,
-             py::arg("nslice") = Programmable::DEFAULT_nslice,
-             py::arg("name") = py::none(),
+             nb::arg("nslice") = Programmable::DEFAULT_nslice,
+             nb::arg("name") = nb::none(),
              "A programmable beam optics element."
         )
-        .def_property("nslice",
+        .def_prop_rw("nslice",
             [](Programmable & p) { return p.nslice(); },
             [](Programmable & p, int nslice) {
                 if (nslice <= 0)
@@ -2281,16 +2205,16 @@ void init_elements(py::module& m)
                 p.m_nslice = nslice;
             }
         )
-        .def_property("ds",
+        .def_prop_rw("ds",
               [](Programmable & p) { return p.ds(); },
               [](Programmable & p, amrex::ParticleReal ds) { p.m_ds = ds; }
         )
-        .def_property("threadsafe",
+        .def_prop_rw("threadsafe",
             [](Programmable & p) { return p.m_threadsafe; },
             [](Programmable & p, bool threadsafe) { p.m_threadsafe = threadsafe; },
             "allow threading via OpenMP for the particle iterator loop, default=False (note: if OMP backend is active)"
         )
-        .def_property("includes_collective_effects",
+        .def_prop_rw("includes_collective_effects",
             [](Programmable & p) { return p.includes_collective_effects(); },
             [](Programmable & p, bool includes_collective_effects) {
                 p.m_includes_collective_effects = includes_collective_effects;
@@ -2299,31 +2223,35 @@ void init_elements(py::module& m)
             "if True, no additional space charge, wakefield, CSR or ISR kicks are applied by "
             "ImpactX, default=False"
         )
-        .def_property("push",
+        .def_prop_rw("push",
               [](Programmable & p) { return p.m_push; },
               [](Programmable & p,
                  std::function<void(ImpactXParticleContainer *, int, int)> new_hook
               ) { p.m_push = std::move(new_hook); },
+              nb::for_setter(nb::arg("hook").none()),
               "hook for push of whole container (pc, step, period)"
         )
-        .def_property("beam_particles",
+        .def_prop_rw("beam_particles",
               [](Programmable & p) { return p.m_beam_particles; },
               [](Programmable & p,
-                 std::function<void(ImpactXParticleContainer::iterator *, RefPart &)> new_hook
+                 std::function<void(ImpactXParticleContainer::iterator *, RefPart)> new_hook
               ) { p.m_beam_particles = std::move(new_hook); },
-              "hook for beam particles (pti, RefPart)"
+              nb::for_setter(nb::arg("hook").none()),
+              "hook for beam particles (pti, RefPart), called for every tile "
+              "with a copy of the reference particle"
         )
-        .def_property("ref_particle",
+        .def_prop_rw("ref_particle",
               [](Programmable & p) { return p.m_ref_particle; },
               [](Programmable & p,
-                 std::function<void(RefPart &)> new_hook
+                 std::function<void(RefPart *)> new_hook
               ) { p.m_ref_particle = std::move(new_hook); },
-              "hook for reference particle (RefPart)"
+              nb::for_setter(nb::arg("hook").none()),
+              "hook for reference particle (RefPart), called once per slice"
         )
     ;
     register_copy(py_Programmable);
 
-    py::class_<Quad, elements::mixin::Named, elements::mixin::Thick, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_Quad(me, "Quad");
+    auto py_Quad = bind_element<Quad, mixin::Named, mixin::Thick, mixin::Alignment, mixin::PipeAperture>(me, "Quad");
     py_Quad
         .def("__repr__",
              [](Quad const & quad) {
@@ -2341,7 +2269,7 @@ void init_elements(py::module& m)
                  );
              }
         )
-        .def(py::init<
+        .def(nb::init<
                 amrex::ParticleReal,
                 amrex::ParticleReal,
                 amrex::ParticleReal,
@@ -2352,19 +2280,19 @@ void init_elements(py::module& m)
                 int,
                 std::optional<std::string>
              >(),
-             py::kw_only(),
-             py::arg("ds"),
-             py::arg("k"),
-             py::arg("dx") = Quad::DEFAULT_dx,
-             py::arg("dy") = Quad::DEFAULT_dy,
-             py::arg("rotation") = Quad::DEFAULT_rotation_degree,
-             py::arg("aperture_x") = Quad::DEFAULT_aperture_x,
-             py::arg("aperture_y") = Quad::DEFAULT_aperture_y,
-             py::arg("nslice") = Quad::DEFAULT_nslice,
-             py::arg("name") = py::none(),
+             nb::kw_only(),
+             nb::arg("ds"),
+             nb::arg("k"),
+             nb::arg("dx") = Quad::DEFAULT_dx,
+             nb::arg("dy") = Quad::DEFAULT_dy,
+             nb::arg("rotation") = Quad::DEFAULT_rotation_degree,
+             nb::arg("aperture_x") = Quad::DEFAULT_aperture_x,
+             nb::arg("aperture_y") = Quad::DEFAULT_aperture_y,
+             nb::arg("nslice") = Quad::DEFAULT_nslice,
+             nb::arg("name") = nb::none(),
              "A Quadrupole magnet."
         )
-        .def_property("k",
+        .def_prop_rw("k",
             [](Quad & quad) { return quad.m_k; },
             [](Quad & quad, amrex::ParticleReal k) { quad.m_k = k; },
             "Quadrupole strength in m^(-2) (MADX convention) = (gradient in T/m) / (rigidity in T-m) k > 0 horizontal focusing k < 0 horizontal defocusing"
@@ -2374,7 +2302,7 @@ void init_elements(py::module& m)
     register_reverse(py_Quad);
     register_copy(py_Quad);
 
-    py::class_<RFCavity, elements::mixin::Named, elements::mixin::Thick, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_RFCavity(me, "RFCavity");
+    auto py_RFCavity = bind_element<RFCavity, mixin::Named, mixin::Thick, mixin::Alignment, mixin::PipeAperture>(me, "RFCavity", nb::type_slots(impactx::python::replaceable_init));
     py_RFCavity
         .def("__repr__",
              [](RFCavity const & rfc) {
@@ -2386,7 +2314,7 @@ void init_elements(py::module& m)
                  );
              }
         )
-        .def_property("cos_coefficients",
+        .def_prop_rw("cos_coefficients",
             [](elements::RFCavity const & el) { return el.cos_coefficients(); },
             [](elements::RFCavity & el, std::vector<amrex::ParticleReal> v) {
                 el.set_coefficients(std::move(v), el.sin_coefficients());
@@ -2395,7 +2323,7 @@ void init_elements(py::module& m)
             "Both arrays are always the same length. To change the length, set both at\n"
             "once with ``set_coefficients()``."
         )
-        .def_property("sin_coefficients",
+        .def_prop_rw("sin_coefficients",
             [](elements::RFCavity const & el) { return el.sin_coefficients(); },
             [](elements::RFCavity & el, std::vector<amrex::ParticleReal> v) {
                 el.set_coefficients(el.cos_coefficients(), std::move(v));
@@ -2408,7 +2336,7 @@ void init_elements(py::module& m)
             [](elements::RFCavity & el, std::vector<amrex::ParticleReal> f, std::vector<amrex::ParticleReal> s) {
                 el.set_coefficients(std::move(f), std::move(s));
             },
-            py::arg("cos_coefficients"), py::arg("sin_coefficients"),
+            nb::arg("cos_coefficients"), nb::arg("sin_coefficients"),
             "Replace both arrays at once.\n\n"
             "They are validated together and applied as one step, so a rejected update\n"
             "leaves the element unchanged."
@@ -2430,7 +2358,7 @@ void init_elements(py::module& m)
                 );
             }
         )
-        .def(py::init<
+        .def(nb::init<
                 amrex::ParticleReal,
                 amrex::ParticleReal,
                 amrex::ParticleReal,
@@ -2450,45 +2378,45 @@ void init_elements(py::module& m)
                 int,
                 std::optional<std::string>
              >(),
-             py::kw_only(),
-             py::arg("ds"),
-             py::arg("escale"),
-             py::arg("freq"),
-             py::arg("phase"),
-             py::arg("cos_coefficients"),
-             py::arg("sin_coefficients"),
-             py::arg("z_data") = py::none(),
-             py::arg("wake_x_data") = py::none(),
-             py::arg("wake_y_data") = py::none(),
-             py::arg("wake_z_data") = py::none(),
-             py::arg("dx") = RFCavity::DEFAULT_dx,
-             py::arg("dy") = RFCavity::DEFAULT_dy,
-             py::arg("rotation") = RFCavity::DEFAULT_rotation_degree,
-             py::arg("aperture_x") = RFCavity::DEFAULT_aperture_x,
-             py::arg("aperture_y") = RFCavity::DEFAULT_aperture_y,
-             py::arg("mapsteps") = RFCavity::DEFAULT_mapsteps,
-             py::arg("nslice") = RFCavity::DEFAULT_nslice,
-             py::arg("name") = py::none(),
+             nb::kw_only(),
+             nb::arg("ds"),
+             nb::arg("escale"),
+             nb::arg("freq"),
+             nb::arg("phase"),
+             nb::arg("cos_coefficients"),
+             nb::arg("sin_coefficients"),
+             nb::arg("z_data") = nb::none(),
+             nb::arg("wake_x_data") = nb::none(),
+             nb::arg("wake_y_data") = nb::none(),
+             nb::arg("wake_z_data") = nb::none(),
+             nb::arg("dx") = RFCavity::DEFAULT_dx,
+             nb::arg("dy") = RFCavity::DEFAULT_dy,
+             nb::arg("rotation") = RFCavity::DEFAULT_rotation_degree,
+             nb::arg("aperture_x") = RFCavity::DEFAULT_aperture_x,
+             nb::arg("aperture_y") = RFCavity::DEFAULT_aperture_y,
+             nb::arg("mapsteps") = RFCavity::DEFAULT_mapsteps,
+             nb::arg("nslice") = RFCavity::DEFAULT_nslice,
+             nb::arg("name") = nb::none(),
              "An RF cavity."
         )
-        .def_property("escale",
+        .def_prop_rw("escale",
             [](RFCavity & rfc) { return rfc.m_escale; },
             [](RFCavity & rfc, amrex::ParticleReal escale) { rfc.m_escale = escale; },
             "scaling factor for on-axis RF electric field in 1/m = (peak on-axis electric field Ez in MV/m) / (particle rest energy in MeV)"
         )
-        .def_property("freq",
+        .def_prop_rw("freq",
             [](RFCavity & rfc) { return rfc.m_freq; },
             [](RFCavity & rfc, amrex::ParticleReal freq) { rfc.m_freq = freq; },
             "RF frequency in Hz"
         )
-        .def_property("phase",
+        .def_prop_rw("phase",
             [](RFCavity & rfc) { return rfc.m_phase; },
             [](RFCavity & rfc, amrex::ParticleReal phase) { rfc.m_phase = phase; },
             "RF driven phase in degrees"
         )
         // TODO cos_coefficients
         // TODO sin_coefficients
-        .def_property("mapsteps",
+        .def_prop_rw("mapsteps",
             [](RFCavity & rfc) { return rfc.m_mapsteps; },
             [](RFCavity & rfc, int mapsteps) {
                 if (mapsteps <= 0)
@@ -2497,11 +2425,11 @@ void init_elements(py::module& m)
             },
             "number of integration steps per slice used for map and reference particle push in applied fields"
         )
-        .def_property_readonly("map",
+        .def_prop_ro("map",
             [](RFCavity const & rfc) { return rfc.m_map; },
             "linearized transport map around the reference particle (valid after a reference-particle push)"
         )
-        .def_property_readonly("spin_coupling",
+        .def_prop_ro("spin_coupling",
             [](RFCavity const & rfc) { return rfc.m_spin_coupling; },
             "linearized spin-orbit coupling matrix (valid after a reference-particle push)"
         )
@@ -2510,7 +2438,7 @@ void init_elements(py::module& m)
     register_reverse(py_RFCavity);
     register_copy(py_RFCavity);
 
-    py::class_<Sbend, elements::mixin::Named, elements::mixin::Thick, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_Sbend(me, "Sbend");
+    auto py_Sbend = bind_element<Sbend, mixin::Named, mixin::Thick, mixin::Alignment, mixin::PipeAperture>(me, "Sbend");
     py_Sbend
         .def("__repr__",
              [](Sbend const & sbend) {
@@ -2528,7 +2456,7 @@ void init_elements(py::module& m)
                 );
             }
         )
-        .def(py::init<
+        .def(nb::init<
                 amrex::ParticleReal,
                 amrex::ParticleReal,
                 amrex::ParticleReal,
@@ -2539,20 +2467,20 @@ void init_elements(py::module& m)
                 int,
                 std::optional<std::string>
              >(),
-             py::kw_only(),
-             py::arg("ds"),
-             py::arg("rc"),
-             py::arg("dx") = Sbend::DEFAULT_dx,
-             py::arg("dy") = Sbend::DEFAULT_dy,
-             py::arg("rotation") = Sbend::DEFAULT_rotation_degree,
-             py::arg("aperture_x") = Sbend::DEFAULT_aperture_x,
-             py::arg("aperture_y") = Sbend::DEFAULT_aperture_y,
-             py::arg("nslice") = Sbend::DEFAULT_nslice,
-             py::arg("name") = py::none(),
+             nb::kw_only(),
+             nb::arg("ds"),
+             nb::arg("rc"),
+             nb::arg("dx") = Sbend::DEFAULT_dx,
+             nb::arg("dy") = Sbend::DEFAULT_dy,
+             nb::arg("rotation") = Sbend::DEFAULT_rotation_degree,
+             nb::arg("aperture_x") = Sbend::DEFAULT_aperture_x,
+             nb::arg("aperture_y") = Sbend::DEFAULT_aperture_y,
+             nb::arg("nslice") = Sbend::DEFAULT_nslice,
+             nb::arg("name") = nb::none(),
              "An ideal sector bend."
         )
         .def("rc", &Sbend::rc,
-            py::arg("ref") = py::none(),
+            nb::arg("ref") = nb::none(),
             "Radius of curvature in m"
         )
     ;
@@ -2560,7 +2488,7 @@ void init_elements(py::module& m)
     register_reverse(py_Sbend);
     register_copy(py_Sbend);
 
-    py::class_<CFbend, elements::mixin::Named, elements::mixin::Thick, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_CFbend(me, "CFbend");
+    auto py_CFbend = bind_element<CFbend, mixin::Named, mixin::Thick, mixin::Alignment, mixin::PipeAperture>(me, "CFbend");
     py_CFbend
         .def("__repr__",
              [](CFbend const & cfbend) {
@@ -2580,7 +2508,7 @@ void init_elements(py::module& m)
                 );
             }
         )
-        .def(py::init<
+        .def(nb::init<
                 amrex::ParticleReal,
                 amrex::ParticleReal,
                 amrex::ParticleReal,
@@ -2592,25 +2520,25 @@ void init_elements(py::module& m)
                 int,
                 std::optional<std::string>
              >(),
-             py::kw_only(),
-             py::arg("ds"),
-             py::arg("rc"),
-             py::arg("k"),
-             py::arg("dx") = CFbend::DEFAULT_dx,
-             py::arg("dy") = CFbend::DEFAULT_dy,
-             py::arg("rotation") = CFbend::DEFAULT_rotation_degree,
-             py::arg("aperture_x") = CFbend::DEFAULT_aperture_x,
-             py::arg("aperture_y") = CFbend::DEFAULT_aperture_y,
-             py::arg("nslice") = CFbend::DEFAULT_nslice,
-             py::arg("name") = py::none(),
+             nb::kw_only(),
+             nb::arg("ds"),
+             nb::arg("rc"),
+             nb::arg("k"),
+             nb::arg("dx") = CFbend::DEFAULT_dx,
+             nb::arg("dy") = CFbend::DEFAULT_dy,
+             nb::arg("rotation") = CFbend::DEFAULT_rotation_degree,
+             nb::arg("aperture_x") = CFbend::DEFAULT_aperture_x,
+             nb::arg("aperture_y") = CFbend::DEFAULT_aperture_y,
+             nb::arg("nslice") = CFbend::DEFAULT_nslice,
+             nb::arg("name") = nb::none(),
              "An ideal combined function bend (sector bend with quadrupole component)."
         )
-        .def_property("rc",
+        .def_prop_rw("rc",
             [](CFbend & cfbend) { return cfbend.m_rc; },
             [](CFbend & cfbend, amrex::ParticleReal rc) { cfbend.m_rc = rc; },
             "Radius of curvature in m"
         )
-        .def_property("k",
+        .def_prop_rw("k",
             [](CFbend & cfbend) { return cfbend.m_k; },
             [](CFbend & cfbend, amrex::ParticleReal k) { cfbend.m_k = k; },
             "Quadrupole strength in m^(-2) (MADX convention) = (gradient in T/m) / (rigidity in T-m) k > 0 horizontal focusing k < 0 horizontal defocusing"
@@ -2620,7 +2548,7 @@ void init_elements(py::module& m)
     register_reverse(py_CFbend);
     register_copy(py_CFbend);
 
-    py::class_<Buncher, elements::mixin::Named, elements::mixin::Thin, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_Buncher(me, "Buncher");
+    auto py_Buncher = bind_element<Buncher, mixin::Named, mixin::Thin, mixin::Alignment, mixin::PipeAperture>(me, "Buncher");
     py_Buncher
         .def("__repr__",
              [](Buncher const & buncher) {
@@ -2640,7 +2568,7 @@ void init_elements(py::module& m)
                 );
             }
         )
-        .def(py::init<
+        .def(nb::init<
                 amrex::ParticleReal,
                 amrex::ParticleReal,
                 amrex::ParticleReal,
@@ -2650,23 +2578,23 @@ void init_elements(py::module& m)
                 amrex::ParticleReal,
                 std::optional<std::string>
              >(),
-             py::kw_only(),
-             py::arg("V"),
-             py::arg("k"),
-             py::arg("dx") = Buncher::DEFAULT_dx,
-             py::arg("dy") = Buncher::DEFAULT_dy,
-             py::arg("rotation") = Buncher::DEFAULT_rotation_degree,
-             py::arg("aperture_x") = Buncher::DEFAULT_aperture_x,
-             py::arg("aperture_y") = Buncher::DEFAULT_aperture_y,
-             py::arg("name") = py::none(),
+             nb::kw_only(),
+             nb::arg("V"),
+             nb::arg("k"),
+             nb::arg("dx") = Buncher::DEFAULT_dx,
+             nb::arg("dy") = Buncher::DEFAULT_dy,
+             nb::arg("rotation") = Buncher::DEFAULT_rotation_degree,
+             nb::arg("aperture_x") = Buncher::DEFAULT_aperture_x,
+             nb::arg("aperture_y") = Buncher::DEFAULT_aperture_y,
+             nb::arg("name") = nb::none(),
              "A short linear RF cavity element at zero-crossing for bunching."
         )
-        .def_property("V",
+        .def_prop_rw("V",
             [](Buncher & buncher) { return buncher.m_V; },
             [](Buncher & buncher, amrex::ParticleReal V) { buncher.m_V = V; },
             "Normalized RF voltage drop V = Emax*L/(c*Brho)"
         )
-        .def_property("k",
+        .def_prop_rw("k",
             [](Buncher & buncher) { return buncher.m_k; },
             [](Buncher & buncher, amrex::ParticleReal k) { buncher.m_k = k; },
             "Wavenumber of RF in 1/m"
@@ -2676,7 +2604,7 @@ void init_elements(py::module& m)
     register_reverse(py_Buncher);
     register_copy(py_Buncher);
 
-    py::class_<ShortRF, elements::mixin::Named, elements::mixin::Thin, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_ShortRF(me, "ShortRF");
+    auto py_ShortRF = bind_element<ShortRF, mixin::Named, mixin::Thin, mixin::Alignment, mixin::PipeAperture>(me, "ShortRF");
     py_ShortRF
         .def("__repr__",
              [](ShortRF const & short_rf) {
@@ -2698,7 +2626,7 @@ void init_elements(py::module& m)
                 );
             }
         )
-        .def(py::init<
+        .def(nb::init<
                 amrex::ParticleReal,
                 amrex::ParticleReal,
                 amrex::ParticleReal,
@@ -2709,29 +2637,29 @@ void init_elements(py::module& m)
                 amrex::ParticleReal,
                 std::optional<std::string>
              >(),
-             py::kw_only(),
-             py::arg("V"),
-             py::arg("freq"),
-             py::arg("phase") = ShortRF::DEFAULT_phase,
-             py::arg("dx") = ShortRF::DEFAULT_dx,
-             py::arg("dy") = ShortRF::DEFAULT_dy,
-             py::arg("rotation") = ShortRF::DEFAULT_rotation_degree,
-             py::arg("aperture_x") = ShortRF::DEFAULT_aperture_x,
-             py::arg("aperture_y") = ShortRF::DEFAULT_aperture_y,
-             py::arg("name") = py::none(),
+             nb::kw_only(),
+             nb::arg("V"),
+             nb::arg("freq"),
+             nb::arg("phase") = ShortRF::DEFAULT_phase,
+             nb::arg("dx") = ShortRF::DEFAULT_dx,
+             nb::arg("dy") = ShortRF::DEFAULT_dy,
+             nb::arg("rotation") = ShortRF::DEFAULT_rotation_degree,
+             nb::arg("aperture_x") = ShortRF::DEFAULT_aperture_x,
+             nb::arg("aperture_y") = ShortRF::DEFAULT_aperture_y,
+             nb::arg("name") = nb::none(),
              "A short RF cavity element."
         )
-        .def_property("V",
+        .def_prop_rw("V",
             [](ShortRF & short_rf) { return short_rf.m_V; },
             [](ShortRF & short_rf, amrex::ParticleReal V) { short_rf.m_V = V; },
             "Normalized RF voltage V = maximum energy gain/(m*c^2)"
         )
-        .def_property("freq",
+        .def_prop_rw("freq",
             [](ShortRF & short_rf) { return short_rf.m_freq; },
             [](ShortRF & short_rf, amrex::ParticleReal freq) { short_rf.m_freq = freq; },
             "RF frequency in Hz"
         )
-        .def_property("phase",
+        .def_prop_rw("phase",
             [](ShortRF & short_rf) { return short_rf.m_phase; },
             [](ShortRF & short_rf, amrex::ParticleReal phase) { short_rf.m_phase = phase; },
             "RF synchronous phase in degrees (phase = 0 corresponds to maximum energy gain, phase = -90 corresponds go zero energy gain for bunching)"
@@ -2741,7 +2669,7 @@ void init_elements(py::module& m)
     register_reverse(py_ShortRF);
     register_copy(py_ShortRF);
 
-    py::class_<SoftSolenoid, elements::mixin::Named, elements::mixin::Thick, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_SoftSolenoid(me, "SoftSolenoid");
+    auto py_SoftSolenoid = bind_element<SoftSolenoid, mixin::Named, mixin::Thick, mixin::Alignment, mixin::PipeAperture>(me, "SoftSolenoid", nb::type_slots(impactx::python::replaceable_init));
     py_SoftSolenoid
         .def("__repr__",
              [](SoftSolenoid const & soft_sol) {
@@ -2751,7 +2679,7 @@ void init_elements(py::module& m)
                  );
              }
         )
-        .def_property("cos_coefficients",
+        .def_prop_rw("cos_coefficients",
             [](elements::SoftSolenoid const & el) { return el.cos_coefficients(); },
             [](elements::SoftSolenoid & el, std::vector<amrex::ParticleReal> v) {
                 el.set_coefficients(std::move(v), el.sin_coefficients());
@@ -2760,7 +2688,7 @@ void init_elements(py::module& m)
             "Both arrays are always the same length. To change the length, set both at\n"
             "once with ``set_coefficients()``."
         )
-        .def_property("sin_coefficients",
+        .def_prop_rw("sin_coefficients",
             [](elements::SoftSolenoid const & el) { return el.sin_coefficients(); },
             [](elements::SoftSolenoid & el, std::vector<amrex::ParticleReal> v) {
                 el.set_coefficients(el.cos_coefficients(), std::move(v));
@@ -2773,7 +2701,7 @@ void init_elements(py::module& m)
             [](elements::SoftSolenoid & el, std::vector<amrex::ParticleReal> f, std::vector<amrex::ParticleReal> s) {
                 el.set_coefficients(std::move(f), std::move(s));
             },
-            py::arg("cos_coefficients"), py::arg("sin_coefficients"),
+            nb::arg("cos_coefficients"), nb::arg("sin_coefficients"),
             "Replace both arrays at once.\n\n"
             "They are validated together and applied as one step, so a rejected update\n"
             "leaves the element unchanged."
@@ -2790,7 +2718,7 @@ void init_elements(py::module& m)
                 );
             }
         )
-        .def(py::init<
+        .def(nb::init<
                  amrex::ParticleReal,
                  amrex::ParticleReal,
                  std::vector<amrex::ParticleReal>,
@@ -2805,33 +2733,33 @@ void init_elements(py::module& m)
                  int,
                  std::optional<std::string>
              >(),
-             py::kw_only(),
-             py::arg("ds"),
-             py::arg("bscale"),
-             py::arg("cos_coefficients"),
-             py::arg("sin_coefficients"),
-             py::arg("unit") = SoftSolenoid::DEFAULT_unit,
-             py::arg("dx") = SoftSolenoid::DEFAULT_dx,
-             py::arg("dy") = SoftSolenoid::DEFAULT_dy,
-             py::arg("rotation") = SoftSolenoid::DEFAULT_rotation_degree,
-             py::arg("aperture_x") = SoftSolenoid::DEFAULT_aperture_x,
-             py::arg("aperture_y") = SoftSolenoid::DEFAULT_aperture_y,
-             py::arg("mapsteps") = SoftSolenoid::DEFAULT_mapsteps,
-             py::arg("nslice") = SoftSolenoid::DEFAULT_nslice,
-             py::arg("name") = py::none(),
+             nb::kw_only(),
+             nb::arg("ds"),
+             nb::arg("bscale"),
+             nb::arg("cos_coefficients"),
+             nb::arg("sin_coefficients"),
+             nb::arg("unit") = SoftSolenoid::DEFAULT_unit,
+             nb::arg("dx") = SoftSolenoid::DEFAULT_dx,
+             nb::arg("dy") = SoftSolenoid::DEFAULT_dy,
+             nb::arg("rotation") = SoftSolenoid::DEFAULT_rotation_degree,
+             nb::arg("aperture_x") = SoftSolenoid::DEFAULT_aperture_x,
+             nb::arg("aperture_y") = SoftSolenoid::DEFAULT_aperture_y,
+             nb::arg("mapsteps") = SoftSolenoid::DEFAULT_mapsteps,
+             nb::arg("nslice") = SoftSolenoid::DEFAULT_nslice,
+             nb::arg("name") = nb::none(),
              "A soft-edge solenoid."
         )
-        .def_property("bscale",
+        .def_prop_rw("bscale",
             [](SoftSolenoid & soft_sol) { return soft_sol.m_bscale; },
             [](SoftSolenoid & soft_sol, amrex::ParticleReal bscale) { soft_sol.m_bscale = bscale; },
             "Scaling factor for on-axis magnetic field Bz in inverse meters (if unit = 0) or magnetic field Bz in T (SI units, if unit = 1)"
         )
-        .def_property("unit",
+        .def_prop_rw("unit",
             [](SoftSolenoid & soft_sol) { return soft_sol.m_unit; },
             [](SoftSolenoid & soft_sol, int unit) { soft_sol.m_unit = unit; },
             "specification of units for scaling of the on-axis longitudinal magnetic field"
         )
-        .def_property("mapsteps",
+        .def_prop_rw("mapsteps",
             [](SoftSolenoid & soft_sol) { return soft_sol.m_mapsteps; },
             [](SoftSolenoid & soft_sol, int mapsteps) {
                 if (mapsteps <= 0)
@@ -2840,15 +2768,15 @@ void init_elements(py::module& m)
             },
             "number of integration steps per slice used for map and reference particle push in applied fields"
         )
-        .def_property_readonly("map",
+        .def_prop_ro("map",
             [](SoftSolenoid const & soft_sol) { return soft_sol.m_map; },
             "linearized transport map around the reference particle (valid after a reference-particle push)"
         )
-        .def_property_readonly("spin_coupling",
+        .def_prop_ro("spin_coupling",
             [](SoftSolenoid const & soft_sol) { return soft_sol.m_spin_coupling; },
             "linearized spin-orbit coupling matrix (valid after a reference-particle push)"
         )
-        .def_property_readonly("spin_rotation_vector",
+        .def_prop_ro("spin_rotation_vector",
             [](SoftSolenoid const & soft_sol) { return soft_sol.m_spin_rotation_vector; },
             "reference spin rotation vector (valid after a reference-particle push)"
         )
@@ -2857,7 +2785,7 @@ void init_elements(py::module& m)
     register_reverse(py_SoftSolenoid);
     register_copy(py_SoftSolenoid);
 
-    py::class_<Source, elements::mixin::Named, elements::mixin::Thin, py::smart_holder> py_Source(me, "Source");
+    auto py_Source = bind_element<Source, mixin::Named, mixin::Thin>(me, "Source");
     py_Source
         .def("__repr__",
              [](Source const & src) {
@@ -2875,9 +2803,9 @@ void init_elements(py::module& m)
         .def("to_dict",
             [](Source const & src) {
                 // an unset option is None, so that the dict can be passed to the constructor
-                ElementPropertyTypes load_step = py::none();
+                ElementPropertyTypes load_step = std::monostate{};
                 if (src.m_load_step.has_value()) { load_step = src.m_load_step.value(); }
-                ElementPropertyTypes load_step_index = py::none();
+                ElementPropertyTypes load_step_index = std::monostate{};
                 if (src.m_load_step_index.has_value()) { load_step_index = src.m_load_step_index.value(); }
 
                 return element_dict(
@@ -2891,7 +2819,7 @@ void init_elements(py::module& m)
                 );
             }
         )
-        .def(py::init<
+        .def(nb::init<
              std::string,
              std::string,
              bool,
@@ -2900,37 +2828,37 @@ void init_elements(py::module& m)
              std::optional<int>,
              std::optional<std::string>
          >(),
-             py::arg("distribution"),
-             py::arg("openpmd_path"),
-             py::kw_only(),
-             py::arg("active_once") = Source::DEFAULT_active_once,
-             py::arg("load_ref_particle") = Source::DEFAULT_load_ref_particle,
-             py::arg("load_step") = Source::DEFAULT_load_step,
-             py::arg("load_step_index") = Source::DEFAULT_load_step_index,
-             py::arg("name") = py::none(),
+             nb::arg("distribution"),
+             nb::arg("openpmd_path"),
+             nb::kw_only(),
+             nb::arg("active_once") = Source::DEFAULT_active_once,
+             nb::arg("load_ref_particle") = Source::DEFAULT_load_ref_particle,
+             nb::arg("load_step") = Source::DEFAULT_load_step,
+             nb::arg("load_step_index") = Source::DEFAULT_load_step_index,
+             nb::arg("name") = nb::none(),
              "A particle source."
         )
-        .def_property("distribution",
+        .def_prop_rw("distribution",
             [](Source & src) { return src.m_distribution; },
             [](Source & src, std::string distribution) { src.m_distribution = distribution; },
             "Distribution type of particles in the source"
         )
-        .def_property("series_name",
+        .def_prop_rw("series_name",
             [](Source & src) { return src.m_series_name; },
             [](Source & src, std::string series_name) { src.m_series_name = series_name; },
             "Path to openPMD series as accepted by openPMD_api.Series"
         )
-        .def_property("active_once",
+        .def_prop_rw("active_once",
             [](Source & src) { return src.m_active_once; },
             [](Source & src, bool actice_once) { src.m_active_once = actice_once; },
             "Inject particles only for the first lattice period."
         )
-        .def_property("load_ref_particle",
+        .def_prop_rw("load_ref_particle",
             [](Source & src) { return src.m_load_ref_particle; },
             [](Source & src, bool load_ref_particle) { src.m_load_ref_particle = load_ref_particle; },
             "Restore the reference particle from the species metadata of the openPMD file (particle tracking only)."
         )
-        .def_property("load_step",
+        .def_prop_rw("load_step",
             [](Source & src) { return src.m_load_step; },
             [](Source & src, std::optional<int> load_step) { src.m_load_step = load_step; },
             "Which step (iteration) to load from the openPMD series: the ImpactX step at which "
@@ -2938,7 +2866,7 @@ void init_elements(py::module& m)
             "file. Set at most one of load_step and load_step_index; if neither is set, the "
             "last step in the file is loaded."
         )
-        .def_property("load_step_index",
+        .def_prop_rw("load_step_index",
             [](Source & src) { return src.m_load_step_index; },
             [](Source & src, std::optional<int> load_step_index) { src.m_load_step_index = load_step_index; },
             "Which step (iteration) to load from the openPMD series, by position in the file: "
@@ -2951,7 +2879,7 @@ void init_elements(py::module& m)
     register_reverse(py_Source);
     register_copy(py_Source);
 
-    py::class_<Sol, elements::mixin::Named, elements::mixin::Thick, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_Sol(me, "Sol");
+    auto py_Sol = bind_element<Sol, mixin::Named, mixin::Thick, mixin::Alignment, mixin::PipeAperture>(me, "Sol");
     py_Sol
         .def("__repr__",
              [](Sol const & sol) {
@@ -2969,7 +2897,7 @@ void init_elements(py::module& m)
                 );
             }
         )
-        .def(py::init<
+        .def(nb::init<
                 amrex::ParticleReal,
                 amrex::ParticleReal,
                 amrex::ParticleReal,
@@ -2980,19 +2908,19 @@ void init_elements(py::module& m)
                 int,
                 std::optional<std::string>
              >(),
-             py::kw_only(),
-             py::arg("ds"),
-             py::arg("ks"),
-             py::arg("dx") = Sol::DEFAULT_dx,
-             py::arg("dy") = Sol::DEFAULT_dy,
-             py::arg("rotation") = Sol::DEFAULT_rotation_degree,
-             py::arg("aperture_x") = Sol::DEFAULT_aperture_x,
-             py::arg("aperture_y") = Sol::DEFAULT_aperture_y,
-             py::arg("nslice") = Sol::DEFAULT_nslice,
-             py::arg("name") = py::none(),
+             nb::kw_only(),
+             nb::arg("ds"),
+             nb::arg("ks"),
+             nb::arg("dx") = Sol::DEFAULT_dx,
+             nb::arg("dy") = Sol::DEFAULT_dy,
+             nb::arg("rotation") = Sol::DEFAULT_rotation_degree,
+             nb::arg("aperture_x") = Sol::DEFAULT_aperture_x,
+             nb::arg("aperture_y") = Sol::DEFAULT_aperture_y,
+             nb::arg("nslice") = Sol::DEFAULT_nslice,
+             nb::arg("name") = nb::none(),
              "An ideal hard-edge Solenoid magnet."
         )
-        .def_property("ks",
+        .def_prop_rw("ks",
             [](Sol & soft_sol) { return soft_sol.m_ks; },
             [](Sol & soft_sol, amrex::ParticleReal ks) { soft_sol.m_ks = ks; },
             "Solenoid strength in m^(-1) (MADX convention) in (magnetic field Bz in T) / (rigidity in T-m)"
@@ -3002,7 +2930,7 @@ void init_elements(py::module& m)
     register_reverse(py_Sol);
     register_copy(py_Sol);
 
-    py::class_<PRot, elements::mixin::Named, elements::mixin::Thin, py::smart_holder> py_PRot(me, "PRot");
+    auto py_PRot = bind_element<PRot, mixin::Named, mixin::Thin>(me, "PRot");
     py_PRot
         .def("__repr__",
              [](PRot const & prot) {
@@ -3024,7 +2952,7 @@ void init_elements(py::module& m)
                     );
                 } else {
                     // legacy: buggy radians instead of degrees
-                    py::warnings::warn(
+                    impactx::python::warn(
                         "Warning: PRot.to_dict() has a known bug, "
                         "returning phi_in and phi_out in radians than degrees. "
                         "Please use PRot.to_dict(in_degrees=True) instead.",
@@ -3038,36 +2966,36 @@ void init_elements(py::module& m)
                     );
                 }
             },
-            py::arg("in_degrees") = false
+            nb::arg("in_degrees") = false
         )
-        .def(py::init<
+        .def(nb::init<
                 amrex::ParticleReal,
                 amrex::ParticleReal,
                 std::optional<std::string>
              >(),
-             py::kw_only(),
-             py::arg("phi_in"),
-             py::arg("phi_out"),
-             py::arg("name") = py::none(),
+             nb::kw_only(),
+             nb::arg("phi_in"),
+             nb::arg("phi_out"),
+             nb::arg("name") = nb::none(),
              "An exact pole-face rotation in the x-z plane. Both angles are in degrees."
         )
-        .def_property("phi_in",
+        .def_prop_rw("phi_in",
             [](PRot & prot) { return prot.m_phi_in; },
             [](PRot & prot, amrex::ParticleReal phi_in) { prot.m_phi_in = phi_in; },
             "angle of the reference particle with respect to the longitudinal (z) axis in the original frame in radian"
         )
-        .def_property("phi_out",
+        .def_prop_rw("phi_out",
             [](PRot & prot) { return prot.m_phi_out; },
             [](PRot & prot, amrex::ParticleReal phi_out) { prot.m_phi_out = phi_out; },
             "angle of the reference particle with respect to the longitudinal (z) axis in the rotated frame in radian"
         )
         /* BUG: this should be in degree
-        .def_property("phi_in",
+        .def_prop_rw("phi_in",
             [](PRot & prot) { return prot.m_phi_in / elements::mixin::Alignment::degree2rad; },
             [](PRot & prot, amrex::ParticleReal phi_in_deg) { prot.m_phi_in = phi_in_deg * elements::mixin::Alignment::degree2rad; },
             "angle of the reference particle with respect to the longitudinal (z) axis in the original frame in degrees"
         )
-        .def_property("phi_out",
+        .def_prop_rw("phi_out",
             [](PRot & prot) { return prot.m_phi_out / elements::mixin::Alignment::degree2rad; },
             [](PRot & prot, amrex::ParticleReal phi_out_deg) { prot.m_phi_out = phi_out_deg * elements::mixin::Alignment::degree2rad; },
             "angle of the reference particle with respect to the longitudinal (z) axis in the rotated frame in degrees"
@@ -3078,7 +3006,7 @@ void init_elements(py::module& m)
     register_reverse(py_PRot);
     register_copy(py_PRot);
 
-    py::class_<SoftQuadrupole, elements::mixin::Named, elements::mixin::Thick, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_SoftQuadrupole(me, "SoftQuadrupole");
+    auto py_SoftQuadrupole = bind_element<SoftQuadrupole, mixin::Named, mixin::Thick, mixin::Alignment, mixin::PipeAperture>(me, "SoftQuadrupole", nb::type_slots(impactx::python::replaceable_init));
     py_SoftQuadrupole
         .def("__repr__",
              [](SoftQuadrupole const & soft_quad) {
@@ -3088,7 +3016,7 @@ void init_elements(py::module& m)
                  );
              }
         )
-        .def_property("cos_coefficients",
+        .def_prop_rw("cos_coefficients",
             [](elements::SoftQuadrupole const & el) { return el.cos_coefficients(); },
             [](elements::SoftQuadrupole & el, std::vector<amrex::ParticleReal> v) {
                 el.set_coefficients(std::move(v), el.sin_coefficients());
@@ -3097,7 +3025,7 @@ void init_elements(py::module& m)
             "Both arrays are always the same length. To change the length, set both at\n"
             "once with ``set_coefficients()``."
         )
-        .def_property("sin_coefficients",
+        .def_prop_rw("sin_coefficients",
             [](elements::SoftQuadrupole const & el) { return el.sin_coefficients(); },
             [](elements::SoftQuadrupole & el, std::vector<amrex::ParticleReal> v) {
                 el.set_coefficients(el.cos_coefficients(), std::move(v));
@@ -3110,7 +3038,7 @@ void init_elements(py::module& m)
             [](elements::SoftQuadrupole & el, std::vector<amrex::ParticleReal> f, std::vector<amrex::ParticleReal> s) {
                 el.set_coefficients(std::move(f), std::move(s));
             },
-            py::arg("cos_coefficients"), py::arg("sin_coefficients"),
+            nb::arg("cos_coefficients"), nb::arg("sin_coefficients"),
             "Replace both arrays at once.\n\n"
             "They are validated together and applied as one step, so a rejected update\n"
             "leaves the element unchanged."
@@ -3126,7 +3054,7 @@ void init_elements(py::module& m)
                 );
             }
         )
-        .def(py::init<
+        .def(nb::init<
                  amrex::ParticleReal,
                  amrex::ParticleReal,
                  std::vector<amrex::ParticleReal>,
@@ -3140,29 +3068,29 @@ void init_elements(py::module& m)
                  int,
                  std::optional<std::string>
              >(),
-             py::kw_only(),
-             py::arg("ds"),
-             py::arg("gscale"),
-             py::arg("cos_coefficients"),
-             py::arg("sin_coefficients"),
-             py::arg("dx") = SoftQuadrupole::DEFAULT_dx,
-             py::arg("dy") = SoftQuadrupole::DEFAULT_dy,
-             py::arg("rotation") = SoftQuadrupole::DEFAULT_rotation_degree,
-             py::arg("aperture_x") = SoftQuadrupole::DEFAULT_aperture_x,
-             py::arg("aperture_y") = SoftQuadrupole::DEFAULT_aperture_y,
-             py::arg("mapsteps") = SoftQuadrupole::DEFAULT_mapsteps,
-             py::arg("nslice") = SoftQuadrupole::DEFAULT_nslice,
-             py::arg("name") = py::none(),
+             nb::kw_only(),
+             nb::arg("ds"),
+             nb::arg("gscale"),
+             nb::arg("cos_coefficients"),
+             nb::arg("sin_coefficients"),
+             nb::arg("dx") = SoftQuadrupole::DEFAULT_dx,
+             nb::arg("dy") = SoftQuadrupole::DEFAULT_dy,
+             nb::arg("rotation") = SoftQuadrupole::DEFAULT_rotation_degree,
+             nb::arg("aperture_x") = SoftQuadrupole::DEFAULT_aperture_x,
+             nb::arg("aperture_y") = SoftQuadrupole::DEFAULT_aperture_y,
+             nb::arg("mapsteps") = SoftQuadrupole::DEFAULT_mapsteps,
+             nb::arg("nslice") = SoftQuadrupole::DEFAULT_nslice,
+             nb::arg("name") = nb::none(),
              "A soft-edge quadrupole."
         )
-        .def_property("gscale",
+        .def_prop_rw("gscale",
             [](SoftQuadrupole & soft_quad) { return soft_quad.m_gscale; },
             [](SoftQuadrupole & soft_quad, amrex::ParticleReal gscale) { soft_quad.m_gscale = gscale; },
             "Scaling factor for on-axis field gradient in inverse meters"
         )
         // TODO cos_coefficients
         // TODO sin_coefficients
-        .def_property("mapsteps",
+        .def_prop_rw("mapsteps",
             [](SoftQuadrupole & soft_quad) { return soft_quad.m_mapsteps; },
             [](SoftQuadrupole & soft_quad, int mapsteps) {
                 if (mapsteps <= 0)
@@ -3171,11 +3099,11 @@ void init_elements(py::module& m)
             },
             "number of integration steps per slice used for map and reference particle push in applied fields"
         )
-        .def_property_readonly("map",
+        .def_prop_ro("map",
             [](SoftQuadrupole const & soft_quad) { return soft_quad.m_map; },
             "linearized transport map around the reference particle (valid after a reference-particle push)"
         )
-        .def_property_readonly("spin_coupling",
+        .def_prop_ro("spin_coupling",
             [](SoftQuadrupole const & soft_quad) { return soft_quad.m_spin_coupling; },
             "linearized spin-orbit coupling matrix (valid after a reference-particle push)"
         )
@@ -3184,7 +3112,7 @@ void init_elements(py::module& m)
     register_reverse(py_SoftQuadrupole);
     register_copy(py_SoftQuadrupole);
 
-    py::class_<ChrSoftQuadrupole, elements::mixin::Named, elements::mixin::Thick, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_ChrSoftQuadrupole(me, "ChrSoftQuadrupole");
+    auto py_ChrSoftQuadrupole = bind_element<ChrSoftQuadrupole, mixin::Named, mixin::Thick, mixin::Alignment, mixin::PipeAperture>(me, "ChrSoftQuadrupole");
     py_ChrSoftQuadrupole
         .def("__repr__",
              [](ChrSoftQuadrupole const & chr_soft_quad) {
@@ -3194,7 +3122,7 @@ void init_elements(py::module& m)
                  );
              }
         )
-        .def_property("cos_coefficients",
+        .def_prop_rw("cos_coefficients",
             [](elements::ChrSoftQuadrupole const & el) { return el.cos_coefficients(); },
             [](elements::ChrSoftQuadrupole & el, std::vector<amrex::ParticleReal> v) {
                 el.set_coefficients(std::move(v), el.sin_coefficients());
@@ -3203,7 +3131,7 @@ void init_elements(py::module& m)
             "Both arrays are always the same length. To change the length, set both at\n"
             "once with ``set_coefficients()``."
         )
-        .def_property("sin_coefficients",
+        .def_prop_rw("sin_coefficients",
             [](elements::ChrSoftQuadrupole const & el) { return el.sin_coefficients(); },
             [](elements::ChrSoftQuadrupole & el, std::vector<amrex::ParticleReal> v) {
                 el.set_coefficients(el.cos_coefficients(), std::move(v));
@@ -3216,7 +3144,7 @@ void init_elements(py::module& m)
             [](elements::ChrSoftQuadrupole & el, std::vector<amrex::ParticleReal> f, std::vector<amrex::ParticleReal> s) {
                 el.set_coefficients(std::move(f), std::move(s));
             },
-            py::arg("cos_coefficients"), py::arg("sin_coefficients"),
+            nb::arg("cos_coefficients"), nb::arg("sin_coefficients"),
             "Replace both arrays at once.\n\n"
             "They are validated together and applied as one step, so a rejected update\n"
             "leaves the element unchanged."
@@ -3233,7 +3161,7 @@ void init_elements(py::module& m)
                 );
             }
         )
-        .def(py::init<
+        .def(nb::init<
                  amrex::ParticleReal,
                  amrex::ParticleReal,
                  std::vector<amrex::ParticleReal>,
@@ -3248,29 +3176,29 @@ void init_elements(py::module& m)
                  int,
                  std::optional<std::string>
              >(),
-             py::arg("ds"),
-             py::arg("gscale"),
-             py::arg("cos_coefficients"),
-             py::arg("sin_coefficients"),
-             py::arg("dx") = ChrSoftQuadrupole::DEFAULT_dx,
-             py::arg("dy") = ChrSoftQuadrupole::DEFAULT_dy,
-             py::arg("rotation") = ChrSoftQuadrupole::DEFAULT_rotation_degree,
-             py::arg("aperture_x") = ChrSoftQuadrupole::DEFAULT_aperture_x,
-             py::arg("aperture_y") = ChrSoftQuadrupole::DEFAULT_aperture_y,
-             py::arg("unit") = ChrSoftQuadrupole::DEFAULT_unit,
-             py::arg("mapsteps") = ChrSoftQuadrupole::DEFAULT_mapsteps,
-             py::arg("nslice") = ChrSoftQuadrupole::DEFAULT_nslice,
-             py::arg("name") = py::none(),
+             nb::arg("ds"),
+             nb::arg("gscale"),
+             nb::arg("cos_coefficients"),
+             nb::arg("sin_coefficients"),
+             nb::arg("dx") = ChrSoftQuadrupole::DEFAULT_dx,
+             nb::arg("dy") = ChrSoftQuadrupole::DEFAULT_dy,
+             nb::arg("rotation") = ChrSoftQuadrupole::DEFAULT_rotation_degree,
+             nb::arg("aperture_x") = ChrSoftQuadrupole::DEFAULT_aperture_x,
+             nb::arg("aperture_y") = ChrSoftQuadrupole::DEFAULT_aperture_y,
+             nb::arg("unit") = ChrSoftQuadrupole::DEFAULT_unit,
+             nb::arg("mapsteps") = ChrSoftQuadrupole::DEFAULT_mapsteps,
+             nb::arg("nslice") = ChrSoftQuadrupole::DEFAULT_nslice,
+             nb::arg("name") = nb::none(),
              "A chromatic soft-edge quadrupole."
         )
-        .def_property("gscale",
+        .def_prop_rw("gscale",
             [](ChrSoftQuadrupole & chr_soft_quad) { return chr_soft_quad.m_gscale; },
             [](ChrSoftQuadrupole & chr_soft_quad, amrex::ParticleReal gscale) { chr_soft_quad.m_gscale = gscale; },
             "Scaling factor for on-axis field gradient in inverse meters"
         )
         // TODO cos_coefficients
         // TODO sin_coefficients
-        .def_property("mapsteps",
+        .def_prop_rw("mapsteps",
             [](ChrSoftQuadrupole & chr_soft_quad) { return chr_soft_quad.m_mapsteps; },
             [](ChrSoftQuadrupole & chr_soft_quad, int mapsteps) {
                 if (mapsteps <= 0)
@@ -3279,16 +3207,16 @@ void init_elements(py::module& m)
             },
             "number of integration steps per slice used for map and reference particle push in applied fields"
         )
-        .def_property("unit",
+        .def_prop_rw("unit",
             [](ChrSoftQuadrupole & chr_soft_quad) { return chr_soft_quad.m_unit; },
             [](ChrSoftQuadrupole & chr_soft_quad, int unit) { chr_soft_quad.m_unit = unit; },
             "unit specification for quad strength"
         )
-        .def_property_readonly("map",
+        .def_prop_ro("map",
             [](ChrSoftQuadrupole const & chr_soft_quad) { return chr_soft_quad.m_map; },
             "linearized transport map around the reference particle (valid after a reference-particle push)"
         )
-        .def_property_readonly("spin_coupling",
+        .def_prop_ro("spin_coupling",
             [](ChrSoftQuadrupole const & chr_soft_quad) { return chr_soft_quad.m_spin_coupling; },
             "linearized spin-orbit coupling matrix (valid after a reference-particle push)"
         )
@@ -3297,7 +3225,7 @@ void init_elements(py::module& m)
     register_reverse(py_ChrSoftQuadrupole);
     register_copy(py_ChrSoftQuadrupole);
 
-    py::class_<ThinDipole, elements::mixin::Named, elements::mixin::Thin, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_ThinDipole(me, "ThinDipole");
+    auto py_ThinDipole = bind_element<ThinDipole, mixin::Named, mixin::Thin, mixin::Alignment, mixin::PipeAperture>(me, "ThinDipole");
     py_ThinDipole
         .def("__repr__",
              [](ThinDipole const & thin_dp) {
@@ -3319,7 +3247,7 @@ void init_elements(py::module& m)
                     );
                 } else {
                     // legacy: buggy radians instead of degrees
-                    py::warnings::warn(
+                    impactx::python::warn(
                         "Warning: ThinDipole.to_dict() has a known bug, "
                         "returning theta in radians than degrees. "
                         "Please use ThinDipole.to_dict(in_degrees=True) instead.",
@@ -3333,9 +3261,9 @@ void init_elements(py::module& m)
                     );
                 }
             },
-            py::arg("in_degrees") = false
+            nb::arg("in_degrees") = false
         )
-        .def(py::init<
+        .def(nb::init<
                 amrex::ParticleReal,
                 amrex::ParticleReal,
                 amrex::ParticleReal,
@@ -3345,31 +3273,31 @@ void init_elements(py::module& m)
                 amrex::ParticleReal,
                 std::optional<std::string>
              >(),
-             py::kw_only(),
-             py::arg("theta"),
-             py::arg("rc"),
-             py::arg("dx") = ThinDipole::DEFAULT_dx,
-             py::arg("dy") = ThinDipole::DEFAULT_dy,
-             py::arg("rotation") = ThinDipole::DEFAULT_rotation_degree,
-             py::arg("aperture_x") = ThinDipole::DEFAULT_aperture_x,
-             py::arg("aperture_y") = ThinDipole::DEFAULT_aperture_y,
-             py::arg("name") = py::none(),
+             nb::kw_only(),
+             nb::arg("theta"),
+             nb::arg("rc"),
+             nb::arg("dx") = ThinDipole::DEFAULT_dx,
+             nb::arg("dy") = ThinDipole::DEFAULT_dy,
+             nb::arg("rotation") = ThinDipole::DEFAULT_rotation_degree,
+             nb::arg("aperture_x") = ThinDipole::DEFAULT_aperture_x,
+             nb::arg("aperture_y") = ThinDipole::DEFAULT_aperture_y,
+             nb::arg("name") = nb::none(),
              "A thin kick model of a dipole bend."
         )
-        .def_property("theta",
+        .def_prop_rw("theta",
             [](ThinDipole & thin_dp) { return thin_dp.m_theta; },
             [](ThinDipole & thin_dp, amrex::ParticleReal theta) { thin_dp.m_theta = theta; },
             "Bend angle (radian)"
         )
         /* BUG: this should be in degree
-        .def_property("theta",
+        .def_prop_rw("theta",
             [](ThinDipole & thin_dp) { return thin_dp.m_theta / ThinDipole::degree2rad; },
             [](ThinDipole & thin_dp, amrex::ParticleReal theta_deg) {
                 thin_dp.m_theta = theta_deg * ThinDipole::degree2rad;
             },
             "Bend angle (degrees)"
         )
-        .def_property("rc",
+        .def_prop_rw("rc",
             [](ThinDipole & thin_dp) { return thin_dp.m_rc; },
             [](ThinDipole & thin_dp, amrex::ParticleReal rc) { thin_dp.m_rc = rc; },
             "Effective curvature radius (meters)"
@@ -3380,7 +3308,7 @@ void init_elements(py::module& m)
     register_reverse(py_ThinDipole);
     register_copy(py_ThinDipole);
 
-    py::class_<TaperedPL, elements::mixin::Named, elements::mixin::Thin, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_TaperedPL(me, "TaperedPL");
+    auto py_TaperedPL = bind_element<TaperedPL, mixin::Named, mixin::Thin, mixin::Alignment, mixin::PipeAperture>(me, "TaperedPL");
     py_TaperedPL
         .def("__repr__",
              [](TaperedPL const & taperedpl) {
@@ -3401,7 +3329,7 @@ void init_elements(py::module& m)
                 );
             }
         )
-        .def(py::init<
+        .def(nb::init<
                 amrex::ParticleReal,
                 amrex::ParticleReal,
                 int,
@@ -3412,16 +3340,16 @@ void init_elements(py::module& m)
                 amrex::ParticleReal,
                 std::optional<std::string>
              >(),
-             py::kw_only(),
-             py::arg("k"),
-             py::arg("taper"),
-             py::arg("unit") = TaperedPL::DEFAULT_unit,
-             py::arg("dx") = TaperedPL::DEFAULT_dx,
-             py::arg("dy") = TaperedPL::DEFAULT_dy,
-             py::arg("rotation") = TaperedPL::DEFAULT_rotation_degree,
-             py::arg("aperture_x") = TaperedPL::DEFAULT_aperture_x,
-             py::arg("aperture_y") = TaperedPL::DEFAULT_aperture_y,
-             py::arg("name") = py::none(),
+             nb::kw_only(),
+             nb::arg("k"),
+             nb::arg("taper"),
+             nb::arg("unit") = TaperedPL::DEFAULT_unit,
+             nb::arg("dx") = TaperedPL::DEFAULT_dx,
+             nb::arg("dy") = TaperedPL::DEFAULT_dy,
+             nb::arg("rotation") = TaperedPL::DEFAULT_rotation_degree,
+             nb::arg("aperture_x") = TaperedPL::DEFAULT_aperture_x,
+             nb::arg("aperture_y") = TaperedPL::DEFAULT_aperture_y,
+             nb::arg("name") = nb::none(),
              R"doc(A thin nonlinear plasma lens with transverse (horizontal) taper
 
              .. math::
@@ -3431,17 +3359,17 @@ void init_elements(py::module& m)
              where :math:`g` is the (linear) field gradient in T/m and :math:`D_x` is the targeted horizontal dispersion in m.
              )doc"
         )
-        .def_property("k",
+        .def_prop_rw("k",
             [](TaperedPL & taperedpl) { return taperedpl.m_k; },
             [](TaperedPL & taperedpl, amrex::ParticleReal k) { taperedpl.m_k = k; },
             "integrated focusing strength in m^(-1) (if unit = 0) or integrated focusing strength in T (if unit = 1)"
         )
-        .def_property("taper",
+        .def_prop_rw("taper",
             [](TaperedPL & taperedpl) { return taperedpl.m_taper; },
             [](TaperedPL & taperedpl, amrex::ParticleReal taper) { taperedpl.m_taper = taper; },
             "horizontal taper parameter in m^(-1) = 1 / (target horizontal dispersion in m)"
         )
-        .def_property("unit",
+        .def_prop_rw("unit",
             [](TaperedPL & taperedpl) { return taperedpl.m_unit; },
             [](TaperedPL & taperedpl, int unit) { taperedpl.m_unit = unit; },
             "specification of units for plasma lens focusing strength"
@@ -3451,7 +3379,7 @@ void init_elements(py::module& m)
     register_reverse(py_TaperedPL);
     register_copy(py_TaperedPL);
 
-    py::class_<LinearMap, elements::mixin::Named, elements::mixin::Alignment, elements::mixin::PipeAperture, py::smart_holder> py_LinearMap(me, "LinearMap");
+    auto py_LinearMap = bind_element<LinearMap, mixin::Named, mixin::Alignment, mixin::PipeAperture>(me, "LinearMap");
     py_LinearMap
         .def("__repr__",
              [](LinearMap const & linearmap) {
@@ -3467,7 +3395,7 @@ void init_elements(py::module& m)
                 );
             }
         )
-        .def(py::init<
+        .def(nb::init<
                 Map6x6,
                 amrex::ParticleReal,
                 amrex::ParticleReal,
@@ -3477,32 +3405,32 @@ void init_elements(py::module& m)
                 amrex::ParticleReal,
                 std::optional<std::string>
              >(),
-             py::kw_only(),
-             py::arg("R"),
-             py::arg("ds") = LinearMap::DEFAULT_ds,
-             py::arg("dx") = LinearMap::DEFAULT_dx,
-             py::arg("dy") = LinearMap::DEFAULT_dy,
-             py::arg("rotation") = LinearMap::DEFAULT_rotation_degree,
-             py::arg("aperture_x") = LinearMap::DEFAULT_aperture_x,
-             py::arg("aperture_y") = LinearMap::DEFAULT_aperture_y,
-             py::arg("name") = py::none(),
+             nb::kw_only(),
+             nb::arg("R"),
+             nb::arg("ds") = LinearMap::DEFAULT_ds,
+             nb::arg("dx") = LinearMap::DEFAULT_dx,
+             nb::arg("dy") = LinearMap::DEFAULT_dy,
+             nb::arg("rotation") = LinearMap::DEFAULT_rotation_degree,
+             nb::arg("aperture_x") = LinearMap::DEFAULT_aperture_x,
+             nb::arg("aperture_y") = LinearMap::DEFAULT_aperture_y,
+             nb::arg("name") = nb::none(),
              "(A user-provided linear map, represented as a 6x6 transport matrix.)"
         )
-        .def_property("R",
+        .def_prop_rw("R",
             [](LinearMap & linearmap) { return linearmap.m_transport_map; },
             [](LinearMap & linearmap, Map6x6 R) { linearmap.m_transport_map = R; },
             "linear map as a 6x6 transport matrix"
         )
-        .def_property("ds",
+        .def_prop_rw("ds",
             [](LinearMap & linearmap) { return linearmap.m_ds; },
             [](LinearMap & linearmap, amrex::ParticleReal ds) { linearmap.m_ds = ds; },
             "segment length in m"
         )
-        .def_property_readonly("nslice",
+        .def_prop_ro("nslice",
             [](LinearMap & linearmap) { return linearmap.nslice(); },
             "one, because we do not support slicing of this element"
         )
-        .def_property_readonly("symplectic", &LinearMap::symplectic,
+        .def_prop_ro("symplectic", &LinearMap::symplectic,
             "Check if the transport map is symplectic.\n\n"
             "A matrix R is symplectic if R^T J R = J, where J is the\n"
             "standard 6x6 skew-symmetric symplectic form (also called Omega)."
@@ -3512,7 +3440,7 @@ void init_elements(py::module& m)
      register_reverse(py_LinearMap);
      register_copy(py_LinearMap);
 
-    py::class_<SpinMap, elements::mixin::Named, elements::mixin::Alignment, py::smart_holder> py_SpinMap(me, "SpinMap");
+    auto py_SpinMap = bind_element<SpinMap, mixin::Named, mixin::Alignment>(me, "SpinMap");
     py_SpinMap
         .def("__repr__",
              [](SpinMap const & spinmap) {
@@ -3529,7 +3457,7 @@ void init_elements(py::module& m)
                 );
             }
         )
-        .def(py::init<
+        .def(nb::init<
                 Vector3,
                 Map3x6,
                 amrex::ParticleReal,
@@ -3538,32 +3466,32 @@ void init_elements(py::module& m)
                 amrex::ParticleReal,
                 std::optional<std::string>
              >(),
-             py::kw_only(),
-             py::arg("v"),
-             py::arg("A"),
-             py::arg("ds") = SpinMap::DEFAULT_ds,
-             py::arg("dx") = SpinMap::DEFAULT_dx,
-             py::arg("dy") = SpinMap::DEFAULT_dy,
-             py::arg("rotation") = SpinMap::DEFAULT_rotation_degree,
-             py::arg("name") = py::none(),
+             nb::kw_only(),
+             nb::arg("v"),
+             nb::arg("A"),
+             nb::arg("ds") = SpinMap::DEFAULT_ds,
+             nb::arg("dx") = SpinMap::DEFAULT_dx,
+             nb::arg("dy") = SpinMap::DEFAULT_dy,
+             nb::arg("rotation") = SpinMap::DEFAULT_rotation_degree,
+             nb::arg("name") = nb::none(),
              "(A user-provided spin map, represented as a 3-vector and a 3x6 coupling matrix.)"
         )
-        .def_property("v",
+        .def_prop_rw("v",
             [](SpinMap & spinmap) { return spinmap.m_spin_rotation_vector; },
             [](SpinMap & spinmap, Vector3 v) { spinmap.m_spin_rotation_vector = v; },
             "design axis-angle generator of spin rotation as a 3x1 vector"
         )
-        .def_property("A",
+        .def_prop_rw("A",
             [](SpinMap & spinmap) { return spinmap.m_spin_orbit_coupling; },
             [](SpinMap & spinmap, Map3x6 A) { spinmap.m_spin_orbit_coupling = A; },
             "spin-orbit coupling generator of rotation as a 3x6 matrix"
         )
-        .def_property("ds",
+        .def_prop_rw("ds",
             [](SpinMap & spinmap) { return spinmap.m_ds; },
             [](SpinMap & spinmap, amrex::ParticleReal ds) { spinmap.m_ds = ds; },
             "segment length in m"
         )
-        .def_property_readonly("nslice",
+        .def_prop_ro("nslice",
             [](SpinMap & spinmap) { return spinmap.nslice(); },
             "one, because we do not support slicing of this element"
         )
@@ -3574,20 +3502,20 @@ void init_elements(py::module& m)
 
 
     // freestanding push function
-    m.def("push", py::overload_cast<ImpactXParticleContainer &, elements::ElementHandle &, int, int>(&push),
-        py::call_guard<py::gil_scoped_release>(),
-        py::arg("pc"), py::arg("element"), py::arg("step")=0, py::arg("period")=0,
+    m.def("push", nb::overload_cast<ImpactXParticleContainer &, elements::ElementHandle &, int, int>(&push),
+        nb::call_guard<nb::gil_scoped_release>(),
+        nb::arg("pc"), nb::arg("element"), nb::arg("step")=0, nb::arg("period")=0,
         "Push a whole particle beam (incl. reference particle) through an element"
     );
-    m.def("push", py::overload_cast<RefPart &, elements::ElementHandle &>(&push),
-        py::arg("ref"), py::arg("element"),
+    m.def("push", nb::overload_cast<RefPart &, elements::ElementHandle &>(&push),
+        nb::arg("ref"), nb::arg("element"),
         "Push the reference particle through an element"
     );
 
     m.def("reverse", [](elements::ElementHandle & el) {
             elements::reverse(el);
         },
-        py::arg("element"),
+        nb::arg("element"),
         "Reverse an element in-place so that pushing particles through\n"
         "it reverses the effect of the original element."
     );

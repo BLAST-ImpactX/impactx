@@ -4,7 +4,6 @@
  * License: BSD-3-Clause-LBNL
  */
 #include "pyImpactX.H"
-#include "LatticeOwners.H"
 
 #include <ImpactX.H>
 #include <diagnostics/FilePrefix.H>
@@ -19,6 +18,8 @@
 #include <AMReX_ParmParse.H>
 #include <AMReX_ParallelDescriptor.H>
 
+#include <nanobind/stl/bind_map.h>
+
 #if defined(AMREX_DEBUG) || defined(DEBUG)
 #   include <cstdio>
 #endif
@@ -29,7 +30,6 @@
 #include <variant>
 
 
-namespace py = pybind11;
 using namespace impactx;
 
 namespace detail
@@ -67,22 +67,56 @@ namespace detail
     }
 }
 
-void init_ImpactX (py::module& m)
+namespace
 {
-    py::class_<ImpactX> impactx(m, "ImpactX", py::dynamic_attr());
+    /** Show the cyclic garbage collector the user-defined hooks, which can refer to the simulation */
+    int traverse_impactx (PyObject * self, visitproc visit, void * arg)
+    {
+        if (int const stop = impactx::python::visit_attributes<ImpactX>(self, visit, arg)) { return stop; }
 
-    using ImpactXHooks = std::unordered_map<std::string, std::function<void(ImpactX *)> >;
-    py::bind_map<ImpactXHooks>(m, "UnorderedMap");
+        // also called for objects that are not constructed yet
+        if (!nb::inst_ready(self)) { return 0; }
+        for (auto const & [name, hook] : nb::inst_ptr<ImpactX>(self)->m_hook)
+        {
+            Py_VISIT(nb::find(hook).ptr());
+        }
+        return 0;
+    }
+
+    /** Break the reference cycles of an unreachable simulation */
+    int clear_impactx (PyObject * self)
+    {
+        impactx::python::clear_attributes<ImpactX>(self);
+        if (nb::inst_ready(self)) { nb::inst_ptr<ImpactX>(self)->m_hook.clear(); }
+        return 0;
+    }
+
+    PyType_Slot impactx_slots[] = {
+        {Py_tp_traverse, reinterpret_cast<void *>(traverse_impactx)},
+        {Py_tp_clear, reinterpret_cast<void *>(clear_impactx)},
+        {0, nullptr}
+    };
+}
+
+void init_ImpactX (nb::module_& m)
+{
+    nb::class_<ImpactX> impactx(
+        m, "ImpactX",
+        nb::dynamic_attr(), nb::is_weak_referenceable(), nb::type_slots(impactx_slots)
+    );
+    impactx::python::register_attributes(impactx);
+
+    nb::bind_map<ImpactXHooks>(m, "UnorderedMap");
 
     impactx
-        .def(py::init<>())
+        .def(nb::init<>())
 
         .def("load_inputs_file",
             [](ImpactX const & /* ix */, std::string const & filename) {
                 amrex::ParmParse::addfile(filename);
             })
 
-        .def_property("n_cell",
+        .def_prop_rw("n_cell",
             [](ImpactX & /* ix */) {
                 std::vector<int> n_cell;
                 amrex::ParmParse const pp_amr("amr");
@@ -105,7 +139,7 @@ void init_ImpactX (py::module& m)
         std::string const bf_str = "blocking_factor_" + dir_str;
         std::string const mgs_str = "max_grid_size_" + dir_str;
         impactx
-            .def_property(bf_str.c_str(),
+            .def_prop_rw(bf_str.c_str(),
                   [bf_str](ImpactX & /* ix */) {
                       amrex::ParmParse pp_amr("amr");
                       std::vector<int> blocking_factor_dir;
@@ -127,7 +161,7 @@ void init_ImpactX (py::module& m)
                   "The all-direction max_grid_size does not overwrite it, "
                   "since per-direction values always take precedence."
             )
-            .def_property(mgs_str.c_str(),
+            .def_prop_rw(mgs_str.c_str(),
                   [mgs_str](ImpactX & /* ix */) {
                       amrex::ParmParse pp_amr("amr");
                       std::vector<int> max_grid_size_dir;
@@ -150,7 +184,7 @@ void init_ImpactX (py::module& m)
     }
 
     impactx
-        .def_property("max_grid_size",
+        .def_prop_rw("max_grid_size",
             [](ImpactX & /* ix */) {
                 amrex::ParmParse pp_amr("amr");
                 std::vector<int> max_grid_size;
@@ -175,7 +209,7 @@ void init_ImpactX (py::module& m)
 
     impactx
         // from amrex::AmrMesh
-        .def_property("max_level",
+        .def_prop_rw("max_level",
             [](ImpactX & /* ix */){
                 int max_level = 0;
                 amrex::ParmParse pp_amr("amr");
@@ -191,12 +225,12 @@ void init_ImpactX (py::module& m)
             },
             "The maximum mesh-refinement level for the simulation."
         )
-        .def_property_readonly("finest_level",
+        .def_prop_ro("finest_level",
             [](ImpactX & ix){ return ix.amr_data->finestLevel(); },
             "The currently finest level of mesh-refinement used. This is always less or equal to max_level."
         )
 
-        .def_property("domain",
+        .def_prop_rw("domain",
             [](ImpactX & /* ix */) {
                 amrex::ParmParse const pp_geometry("geometry");
                 amrex::Vector<amrex::Real> prob_lo;
@@ -222,7 +256,7 @@ void init_ImpactX (py::module& m)
             "The physical extent of the full simulation domain, relative to the reference particle position, in meters."
         )
 
-        .def_property("prob_relative",
+        .def_prop_rw("prob_relative",
               [](ImpactX & /* ix */) {
                   amrex::ParmParse const pp_geometry("geometry");
                   std::vector<amrex::Real> frac;
@@ -236,7 +270,7 @@ void init_ImpactX (py::module& m)
               "The field mesh spans, per direction, multiple times the maximum physical extent of beam particles, as given by this factor."
         )
 
-        .def_property("dynamic_size",
+        .def_prop_rw("dynamic_size",
               [](ImpactX & /* ix */) {
                   amrex::ParmParse const pp_geometry("geometry");
                   bool dynamic_size;
@@ -250,7 +284,7 @@ void init_ImpactX (py::module& m)
               "Use dynamic (``true``) resizing of the field mesh or static sizing (``false``)."
         )
 
-        .def_property("particle_shape",
+        .def_prop_rw("particle_shape",
             [](ImpactX & /* ix */) {
                 return detail::get_or_throw<int>("algo", "particle_shape");
             },
@@ -260,7 +294,7 @@ void init_ImpactX (py::module& m)
             },
             "Whether to calculate space charge effects."
         )
-        .def_property("strang_split",
+        .def_prop_rw("strang_split",
             [](ImpactX & /* ix */) {
                 return detail::get_or_throw<bool>("algo", "strang_split");
             },
@@ -271,7 +305,7 @@ void init_ImpactX (py::module& m)
             "Compose the collective effect kicks and the element transport in a "
             "second-order, time-symmetric Strang split (default: enabled) or to first order."
         )
-        .def_property("sort_intervals",
+        .def_prop_rw("sort_intervals",
             [](ImpactX & /* ix */) {
                 return detail::get_or_throw<int>("algo", "sort_intervals");
             },
@@ -282,7 +316,7 @@ void init_ImpactX (py::module& m)
             "Sort particles before charge deposition every this many slice steps; "
             "do not sort if <= 0 (default: 4 for the CUDA and HIP backends, otherwise -1)."
         )
-        .def_property("sort_particles_for_deposition",
+        .def_prop_rw("sort_particles_for_deposition",
             [](ImpactX & /* ix */) {
                 return detail::get_or_throw<bool>("algo", "sort_particles_for_deposition");
             },
@@ -294,7 +328,7 @@ void init_ImpactX (py::module& m)
             "bins of ``sort_bin_size`` cells (``False``). ``True`` is only available for "
             "CUDA and HIP, where it is the default; otherwise ``False``."
         )
-        .def_property("sort_idx_type",
+        .def_prop_rw("sort_idx_type",
             [](ImpactX & /* ix */) {
                 amrex::ParmParse const pp_algo("algo");
                 std::vector<int> idx_type;
@@ -310,7 +344,7 @@ void init_ImpactX (py::module& m)
             "Grid type per direction used to sort particles for deposition: "
             "0 cell-centered, 1 nodal, 2 in between (default: [0, 0, 0])."
         )
-        .def_property("sort_bin_size",
+        .def_prop_rw("sort_bin_size",
             [](ImpactX & /* ix */) {
                 amrex::ParmParse const pp_algo("algo");
                 std::vector<int> bin_size;
@@ -326,7 +360,7 @@ void init_ImpactX (py::module& m)
             "Size of the sorting bins, in cells per direction, used if "
             "``sort_particles_for_deposition`` is ``False`` (default: [1, 1, 1])."
         )
-        .def_property("csr",
+        .def_prop_rw("csr",
             [](ImpactX & /* ix */) -> std::variant<bool, std::string> {
                 detail::get_or_throw<std::string>("algo", "csr");  // throws if not set yet
                 CSR_Algo const csr = get_csr_algo();
@@ -338,7 +372,7 @@ void init_ImpactX (py::module& m)
                     amrex::ParmParse pp_algo("algo");
                     if (std::get<bool>(csr_v)) {
                         // TODO: boolean True is deprecated, remove some time after
-                        py::warnings::warn(
+                        impactx::python::warn(
                             "sim.csr = True is deprecated, please use sim.csr = \"Ultrarelativistic\"",
                             PyExc_DeprecationWarning,
                             1  // the line that sets the property: a C++ setter has no Python frame
@@ -361,7 +395,7 @@ void init_ImpactX (py::module& m)
             },
             "The model to be used when calculating Coherent Synchrotron Radiation (CSR) effects. Either False, Ultrarelativistic, or SteadyState."
         )
-        .def_property("csr_bins",
+        .def_prop_rw("csr_bins",
             [](ImpactX & /* ix */) {
                 return detail::get_or_throw<int>("algo", "csr_bins");
             },
@@ -376,7 +410,7 @@ void init_ImpactX (py::module& m)
             "Number of longitudinal bins used for CSR calculations, at least 2 (default: 150)."
         )
 
-        .def_property("short_range_wakefields",
+        .def_prop_rw("short_range_wakefields",
             [](ImpactX & /* ix */) {
                 return detail::get_or_throw<bool>("algo", "short_range_wakefields");
             },
@@ -386,7 +420,7 @@ void init_ImpactX (py::module& m)
             },
             "Enable or disable short range structure wakefield calculations (default: disabled)."
         )
-        .def_property("wake_bins",
+        .def_prop_rw("wake_bins",
             [](ImpactX & /* ix */) {
                 return detail::get_or_throw<int>("algo", "wake_bins");
             },
@@ -400,7 +434,7 @@ void init_ImpactX (py::module& m)
             },
             "Number of longitudinal bins used for short range wakefield calculations, at least 2 (default: 150)."
         )
-        .def_property("isr",
+        .def_prop_rw("isr",
             [](ImpactX & /* ix */) {
                 return detail::get_or_throw<bool>("algo", "isr");
             },
@@ -410,7 +444,7 @@ void init_ImpactX (py::module& m)
             },
             "Enable or disable Incoherent Synchrotron Radiation (ISR) calculations (default: disabled)."
         )
-        .def_property("isr_order",
+        .def_prop_rw("isr_order",
             [](ImpactX & /* ix */) {
                 return detail::get_or_throw<int>("algo", "isr_order");
             },
@@ -420,7 +454,7 @@ void init_ImpactX (py::module& m)
             },
             "Number of terms in the Taylor series retained for quantum effects (default: 1)."
         )
-        .def_property("isr_on_ref_part",
+        .def_prop_rw("isr_on_ref_part",
             [](ImpactX & /* ix */) {
                 return detail::get_or_throw<bool>("algo", "isr_on_ref_part");
             },
@@ -430,7 +464,7 @@ void init_ImpactX (py::module& m)
             },
             "Flag to determine whether ISR radiation loss is applied to the reference particle (default: False)."
         )
-        .def_property("spin",
+        .def_prop_rw("spin",
             [](ImpactX & /* ix */) {
                 return detail::get_or_throw<bool>("algo", "spin");
             },
@@ -440,7 +474,7 @@ void init_ImpactX (py::module& m)
             },
             "Enable or disable particle spin tracking (default: disabled)."
         )
-        .def_property("eigenemittances",
+        .def_prop_rw("eigenemittances",
             [](ImpactX & /* ix */) {
                 return detail::get_or_throw<bool>("diag", "eigenemittances");
             },
@@ -450,7 +484,7 @@ void init_ImpactX (py::module& m)
             },
             "Enable or disable eigenemittance diagnostic calculations (default: disabled)."
         )
-        .def_property("space_charge",
+        .def_prop_rw("space_charge",
             [](ImpactX & /* ix */) -> std::variant<bool, std::string> {
                 detail::get_or_throw<std::string>("algo", "space_charge");  // throws if not set yet
                 SpaceChargeAlgo const space_charge = get_space_charge_algo();
@@ -462,7 +496,7 @@ void init_ImpactX (py::module& m)
                     amrex::ParmParse pp_algo("algo");
                     if (std::get<bool>(space_charge_v)) {
                         // TODO: boolean True is deprecated since 25.03, remove some time after
-                        py::warnings::warn(
+                        impactx::python::warn(
                             "sim.space_charge = True is deprecated, please use space_charge = \"3D\"",
                             PyExc_DeprecationWarning,
                             1  // the line that sets the property: a C++ setter has no Python frame
@@ -485,7 +519,7 @@ void init_ImpactX (py::module& m)
             },
             "The model to be used when calculating space charge effects. Either off, 2D, 3D, Gauss3D, Gauss2p5D, or 2p5D."
         )
-        .def_property("space_charge_gauss_nint",
+        .def_prop_rw("space_charge_gauss_nint",
             [](ImpactX & /* ix */) {
                 return detail::get_or_throw<int>("algo.space_charge", "gauss_nint");
             },
@@ -499,7 +533,7 @@ void init_ImpactX (py::module& m)
             },
             "Number of steps for computing the integrals (default: ``101``)."
         )
-        .def_property("space_charge_gauss_charge_z_bins",
+        .def_prop_rw("space_charge_gauss_charge_z_bins",
             [](ImpactX & /* ix */) {
                 return detail::get_or_throw<int>("algo.space_charge", "gauss_charge_z_bins");
             },
@@ -513,7 +547,7 @@ void init_ImpactX (py::module& m)
             },
             "Number of longitudinal bins (grid points) for computing the linear charge density, at least 2 (default: ``129``)."
         )
-        .def_property("space_charge_gauss_taylor_delta",
+        .def_prop_rw("space_charge_gauss_taylor_delta",
             [](ImpactX & /* ix */) {
                 return detail::get_or_throw<amrex::Real>("algo.space_charge", "gauss_taylor_delta");
             },
@@ -529,7 +563,7 @@ void init_ImpactX (py::module& m)
             },
             "Initial region for computing the integrals (default: ``0.01``)."
         )
-        .def_property("space_charge_gauss_long_scale",
+        .def_prop_rw("space_charge_gauss_long_scale",
             [](ImpactX & /* ix */) {
                 return detail::get_or_throw<amrex::Real>("algo.space_charge", "gauss_long_scale");
             },
@@ -545,7 +579,7 @@ void init_ImpactX (py::module& m)
             "If not set, it defaults to ``1.103 * gamma * sigma_z``, estimated in-situ from the current "
             "reduced beam characteristics, which is a typical value when comparing to a 3D model."
         )
-        .def_property("space_charge_num_longitudinal_bins",
+        .def_prop_rw("space_charge_num_longitudinal_bins",
             [](ImpactX & /* ix */) {
                 return detail::get_or_throw<int>("algo.space_charge", "num_longitudinal_bins");
             },
@@ -558,7 +592,7 @@ void init_ImpactX (py::module& m)
             },
             "Number of longitudinal bins (grid points) for 2.5D space charge calculation, at least 2 (default: ``100``)."
         )
-        .def_property("space_charge_apply_longitudinal_kick",
+        .def_prop_rw("space_charge_apply_longitudinal_kick",
              [](ImpactX & /* ix */) {
                  return detail::get_or_throw<bool>("algo.space_charge", "apply_longitudinal_kick");
              },
@@ -568,7 +602,7 @@ void init_ImpactX (py::module& m)
              },
              "Enable or disable longitudinal space charge kick in 2.5D space charge solver (default: enabled).\n"
          )
-        .def_property("poisson_solver",
+        .def_prop_rw("poisson_solver",
             [](ImpactX & /* ix */) {
                 return detail::get_or_throw<std::string>("algo", "poisson_solver");
             },
@@ -582,7 +616,7 @@ void init_ImpactX (py::module& m)
             },
             "The numerical solver to solve the Poisson equation when calculating space charge effects. Either multigrid (default) or fft."
         )
-        .def_property("mlmg_relative_tolerance",
+        .def_prop_rw("mlmg_relative_tolerance",
               [](ImpactX & /* ix */) {
                   return detail::get_or_throw<amrex::Real>("algo", "mlmg_relative_tolerance");
               },
@@ -594,7 +628,7 @@ void init_ImpactX (py::module& m)
               "More specifically, the space-charge fields are computed with an iterative Multi-Level Multi-Grid (MLMG) solver. "
               "This solver can fail to reach the default precision within a reasonable time."
         )
-        .def_property("mlmg_absolute_tolerance",
+        .def_prop_rw("mlmg_absolute_tolerance",
               [](ImpactX & /* ix */) {
                   return detail::get_or_throw<amrex::Real>("algo", "mlmg_absolute_tolerance");
               },
@@ -609,7 +643,7 @@ void init_ImpactX (py::module& m)
               "converged value that it fails to improve that solution sufficiently to reach the "
               "mlmg_relative_tolerance value."
         )
-        .def_property("mlmg_max_iters",
+        .def_prop_rw("mlmg_max_iters",
               [](ImpactX & /* ix */) {
                   return detail::get_or_throw<int>("algo", "mlmg_max_iters");
               },
@@ -621,7 +655,7 @@ void init_ImpactX (py::module& m)
               "In case if MLMG converges but fails to reach the desired self_fields_required_precision, "
               "this parameter may be increased."
         )
-        .def_property("mlmg_verbosity",
+        .def_prop_rw("mlmg_verbosity",
               [](ImpactX & /* ix */) {
                   return detail::get_or_throw<int>("algo", "mlmg_verbosity");
               },
@@ -633,7 +667,7 @@ void init_ImpactX (py::module& m)
               "Currently MLMG solver looks for verbosity levels from 0-5. "
               "A higher number results in more verbose output."
         )
-        .def_property("particle_bc",
+        .def_prop_rw("particle_bc",
             [](ImpactX & /* ix */) -> std::string {
                 return amrex::getEnumNameString(particles::get_particle_boundary_condition());
             },
@@ -653,7 +687,7 @@ void init_ImpactX (py::module& m)
             },
             "Optional methods to apply a longitudinal particle boundary condition."
         )
-        .def_property("diagnostics",
+        .def_prop_rw("diagnostics",
              [](ImpactX & /* ix */) {
                  return detail::get_or_throw<bool>("diag", "enable");
              },
@@ -664,7 +698,7 @@ void init_ImpactX (py::module& m)
              "Enable or disable diagnostics generally (default: enabled).\n"
              "Disabling this is mostly used for benchmarking."
          )
-        .def_property("slice_step_diagnostics",
+        .def_prop_rw("slice_step_diagnostics",
              [](ImpactX & /* ix */) {
                  return detail::get_or_throw<bool>("diag", "slice_step_diagnostics");
              },
@@ -676,7 +710,7 @@ void init_ImpactX (py::module& m)
              "By default, diagnostics is performed at the beginning and end of the simulation.\n"
              "Enabling this flag will write diagnostics every step and slice step."
         )
-        .def_property("diag_file_prefix",
+        .def_prop_rw("diag_file_prefix",
              [](ImpactX & /* ix */) {
                  return diagnostics::FilePrefix();
              },
@@ -686,7 +720,7 @@ void init_ImpactX (py::module& m)
              },
              "Root directory for diagnostic output (default: ``diags``)."
         )
-        .def_property("diag_file_min_digits",
+        .def_prop_rw("diag_file_min_digits",
              [](ImpactX & /* ix */) {
                  return detail::get_or_throw<int>("diag", "file_min_digits");
              },
@@ -697,7 +731,7 @@ void init_ImpactX (py::module& m)
              "The minimum number of digits (default: 6) used for the step\n"
              "number appended to the diagnostic file names."
         )
-        .def_property("particle_lost_diagnostics_backend",
+        .def_prop_rw("particle_lost_diagnostics_backend",
                       [](ImpactX & /* ix */) {
                           return detail::get_or_throw<std::string>("diag", "backend");
                       },
@@ -708,7 +742,7 @@ void init_ImpactX (py::module& m)
                       "Diagnostics for particles lost in apertures.\n\n"
                       "See the ``BeamMonitor`` element for backend values."
         )
-        .def_property("abort_on_warning_threshold",
+        .def_prop_rw("abort_on_warning_threshold",
              [](ImpactX & /* ix */){
                  return detail::get_or_throw<std::string>("impactx", "abort_on_warning_threshold");
              },
@@ -722,7 +756,7 @@ void init_ImpactX (py::module& m)
              "has to abort when a warning is recorded.\n"
              "Valid choices are: ['low', 'medium', 'high']."
         )
-        .def_property("always_warn_immediately",
+        .def_prop_rw("always_warn_immediately",
             [](ImpactX & /* ix */){
                  return detail::get_or_throw<int>("impactx", "always_warn_immediately");
               },
@@ -734,7 +768,7 @@ void init_ImpactX (py::module& m)
             " as soon as it is generated."
         )
         // TODO this is an integer with 0 or 1 - can I just make this a boolean here?
-        .def_property("abort_on_unused_inputs",
+        .def_prop_rw("abort_on_unused_inputs",
             [](ImpactX & /* ix */){
                 return detail::get_or_throw<int>("amrex", "abort_on_unused_inputs");
             },
@@ -748,7 +782,7 @@ void init_ImpactX (py::module& m)
             "if there are unused parameters in the input."
         )
 
-        .def_property("omp_threads",
+        .def_prop_rw("omp_threads",
             [](ImpactX & /* ix */){
                 return detail::get_or_throw<std::string>("amrex", "omp_threads");
             },
@@ -762,7 +796,7 @@ void init_ImpactX (py::module& m)
             "https://amrex-codes.github.io/amrex/docs_html/InputsComputeBackends.html."
         )
 
-        .def_property("verbose",
+        .def_prop_rw("verbose",
             [](ImpactX & /* ix */){
                 return detail::get_or_throw<int>("impactx", "verbose");
             },
@@ -777,7 +811,7 @@ void init_ImpactX (py::module& m)
             "``0`` for silent, higher is more verbose. Default is ``1``."
         )
 
-        .def_property("tiny_profiler",
+        .def_prop_rw("tiny_profiler",
             [](ImpactX & /* ix */){
                 return detail::get_or_throw<bool>("tiny_profiler", "enabled");
             },
@@ -787,7 +821,7 @@ void init_ImpactX (py::module& m)
             },
             "This parameter can be used to disable tiny profiling including CArena memory profiling at runtime."
         )
-        .def_property("memory_profiler",
+        .def_prop_rw("memory_profiler",
             [](ImpactX & /* ix */){
                 return detail::get_or_throw<bool>("tiny_profiler", "memprof_enabled");
             },
@@ -798,7 +832,7 @@ void init_ImpactX (py::module& m)
             "This parameter can be used to disable tiny profiler's memory arena profiling at runtime. "
             "If tiny_profiler.enabled is false, this parameter has no effects."
         )
-        .def_property("tiny_profiler_file",
+        .def_prop_rw("tiny_profiler_file",
             [](ImpactX & /* ix */){
                 return detail::get_or_throw<std::string>("tiny_profiler", "output_file");
             },
@@ -810,7 +844,7 @@ void init_ImpactX (py::module& m)
             "If it's not empty, it specifies the file name for the output. "
             "Note that /dev/null is a special name that mean a null file."
         )
-        .def_readwrite("hook",
+        .def_rw("hook",
             &ImpactX::m_hook,
             "User-defined function hooks that are called, e.g, during tracking."
         )
@@ -874,15 +908,15 @@ void init_ImpactX (py::module& m)
                 ix.amr_data->track_envelope.m_ref = ref;
                 ix.amr_data->track_envelope.m_env = initialization::create_envelope(distr, intensity);
             },
-            py::arg("ref"), py::arg("distr"), py::arg("intensity") = py::none(),
+            nb::arg("ref"), nb::arg("distr"), nb::arg("intensity") = nb::none(),
             "Envelope tracking mode:"
             "Create a 6x6 covariance matrix from a distribution and then initialize "
             "the simulation for envelope tracking relative to a reference particle."
         )
         .def("add_particles", &ImpactX::add_particles,
-             py::arg("bunch_charge"),
-             py::arg("distr"), py::arg("npart"),
-             py::arg("spin_distr") = py::none(),
+             nb::arg("bunch_charge"),
+             nb::arg("distr"), nb::arg("npart"),
+             nb::arg("spin_distr") = nb::none(),
              "Particle tracking mode:"
              "Generate and add n particles to the particle container.\n\n"
              "Will also resize the geometry based on the updated particle\n"
@@ -892,42 +926,42 @@ void init_ImpactX (py::module& m)
 
         .def("evolve",  /** TODO: deprecated API. Only for internal use. Remove after a few releases. */
              [](ImpactX & ix) {
-                py::warnings::warn(
+                impactx::python::warn(
                     "Warning: evolve() is deprecated and will soon be removed. "
                     "Use track_particles() instead.",
                     PyExc_DeprecationWarning,
                     2
                 );
-                py::gil_scoped_release const release;
+                nb::gil_scoped_release const release;
                 ix.evolve();
              },
              "Run the main simulation loop."
         )
         .def("track_particles", &ImpactX::track_particles,
-             py::call_guard<py::gil_scoped_release>(),
+             nb::call_guard<nb::gil_scoped_release>(),
              "Run the particle tracking simulation loop."
         )
         .def("track_envelope", &ImpactX::track_envelope,
-             py::call_guard<py::gil_scoped_release>(),
+             nb::call_guard<nb::gil_scoped_release>(),
              "Run the envelope tracking simulation loop."
         )
         .def("track_reference", &ImpactX::track_reference,
-             py::call_guard<py::gil_scoped_release>(),
+             nb::call_guard<nb::gil_scoped_release>(),
              "Run the reference orbit tracking simulation loop."
         )
 
 
-        .def_property_readonly("tracking_period",
+        .def_prop_ro("tracking_period",
             [](ImpactX & ix) { return ix.m_tracking_state.m_period; },
             "For tracking hooks/callbacks, the period in the lattice (e.g., turn or channel period)"
         )
-        .def_property_readonly("tracking_step",
+        .def_prop_ro("tracking_step",
             [](ImpactX & ix) { return ix.m_tracking_state.m_step; },
             "For tracking hooks/callbacks, a global step of the simulation.\n\n"
             "A state of internal simulation steps, increments also for space charge slice steps in elements.\n"
             "We start in 'step 0' (initial state)."
         )
-        .def_property_readonly("tracking_element",
+        .def_prop_ro("tracking_element",
             [](ImpactX & ix) { return ix.m_tracking_state.m_element; },
             "For tracking hooks/callbacks, the current lattice element."
         )
@@ -938,14 +972,14 @@ void init_ImpactX (py::module& m)
 
         .def("particle_container",
              [](ImpactX & ix) -> ImpactXParticleContainer & {
-                py::warnings::warn(
+                impactx::python::warn(
                     "particle_container() is deprecated. Use sim.beam instead.",
                     PyExc_DeprecationWarning,
                     2
                 );
                 return *ix.amr_data->track_particles.m_particle_container;
              },
-             py::return_value_policy::reference_internal,
+             nb::rv_policy::reference_internal,
              "Access the beam particle container.\n\n"
              "Deprecated: use ``sim.beam``."
         )
@@ -953,13 +987,13 @@ void init_ImpactX (py::module& m)
         // ImpactXParticleContainer by reference.
         // A writable property (with assignment) would be ambiguous:
         // alias (Pythonic) or copy-in (safe) for the simulation-owned particle container.
-        .def_property_readonly("beam",
+        .def_prop_ro("beam",
             [](ImpactX & ix) -> ImpactXParticleContainer & {
                 return *ix.amr_data->track_particles.m_particle_container;
             },
             "Access the beam particle container."
         )
-        .def_property_readonly("envelope",
+        .def_prop_ro("envelope",
             [](ImpactX & ix) -> Envelope & {
                 if (!ix.amr_data->track_envelope.m_env.has_value()) {
                     throw std::runtime_error(
@@ -973,8 +1007,8 @@ void init_ImpactX (py::module& m)
         )
         .def(
             "rho",
-            [](py::object self, int const lev) -> py::object {
-                ImpactX & ix = self.cast<ImpactX &>();
+            [](nb::object self, int const lev) -> nb::typed<nb::object, amrex::MultiFab> {
+                auto & ix = nb::cast<ImpactX &>(self);
                 auto & tp = ix.amr_data->track_particles;
                 auto const space_charge = get_space_charge_algo();
                 // The 2D models solve the x-y projected charge density: return
@@ -984,11 +1018,11 @@ void init_ImpactX (py::module& m)
                     (space_charge == SpaceChargeAlgo::True_2D ||
                      space_charge == SpaceChargeAlgo::True_2p5D)
                     ? tp.m_rho_2d : tp.m_rho;
-                return py::cast(
+                return nb::cast(
                     &rho_per_level.at(lev),
-                    py::return_value_policy::reference_internal, self);
+                    nb::rv_policy::reference_internal, self);
             },
-            py::arg("lev"),
+            nb::arg("lev"),
             "charge density per level.\n\n"
             "For the 2D space-charge models (``2D`` / ``2.5D``) this returns the\n"
             "x-y projected (2D) charge density that is actually solved; for the\n"
@@ -997,8 +1031,8 @@ void init_ImpactX (py::module& m)
         .def(
             "phi",
             [](ImpactX & ix, int const lev) { return &ix.amr_data->track_particles.m_phi.at(lev); },
-            py::arg("lev"),
-            py::return_value_policy::reference_internal,
+            nb::arg("lev"),
+            nb::rv_policy::reference_internal,
             "scalar potential per level"
         )
         .def(
@@ -1006,19 +1040,17 @@ void init_ImpactX (py::module& m)
             [](ImpactX & ix, int lev, std::string const & comp) {
                 return &ix.amr_data->track_particles.m_space_charge_field.at(lev).at(comp);
             },
-            py::arg("lev"), py::arg("comp"),
-            py::return_value_policy::reference_internal,
+            nb::arg("lev"), nb::arg("comp"),
+            nb::rv_policy::reference_internal,
             "space charge force (vector: x,y,z) per level"
         )
-        // A cached view, not a fresh wrapper per access. The lattice keeps the Python
-        // object of each element alive in its instance dictionary, so handing out a
-        // temporary here would drop those the moment it was collected, and an element
-        // would come back as a plain base-class wrapper without its attributes.
-        .def_property("lattice",
-            [](py::object self) -> py::object {
-                if (!py::hasattr(self, "_lattice_view"))
+        // A cached view: a user can derive from the lattice class or set attributes on the view,
+        // and both must still be there on the next access.
+        .def_prop_rw("lattice",
+            [](nb::handle self) -> nb::typed<nb::object, Lattice> {
+                if (!nb::hasattr(self, "_lattice_view"))
                 {
-                    auto & ix = self.cast<ImpactX &>();
+                    auto & ix = nb::cast<ImpactX &>(self);
 
                     // A share, not a pointer: the view is registered against the address
                     // of the lattice, and holding a share keeps the lattice at that
@@ -1028,65 +1060,36 @@ void init_ImpactX (py::module& m)
                     // next.
                     //
                     // Deliberately not `reference_internal`: that is `keep_alive` under
-                    // the hood, and its lifetime edge lives in a pybind-internal list the
+                    // the hood, and its lifetime edge lives in a nanobind-internal list the
                     // cyclic collector cannot see. Storing the view on the simulation
                     // would then form a cycle that never collects, and the simulation --
                     // with its mesh and its open diagnostics -- would leak.
-                    py::object view = py::cast(ix.m_lattice);
+                    nb::object view = nb::cast(ix.m_lattice);
 
                     // The link back to the simulation is weak on purpose. A strong one
                     // would make simulation and view a cycle, and a simulation would then
                     // be destroyed by the collector at an arbitrary later point -- after
                     // AMReX has been finalized, which fails while freeing its MPI
                     // communicator. Weak keeps destruction deterministic.
-                    view.attr("_parent_sim") = py::module_::import("weakref").attr("ref")(self);
+                    view.attr("_parent_sim") = nb::weakref(self);
                     self.attr("_lattice_view") = view;
-
-                    // The destructor must release wrappers before AMReX too. A weak view
-                    // reference remains usable while the simulation wrapper is being
-                    // destroyed, without creating an invisible ownership cycle.
-                    //
-                    // This is called from C++ (finalize, destructor) and holds a Python
-                    // object: hand it over through pybind11's std::function caster, whose
-                    // wrapper takes the GIL when the callback is called, copied and
-                    // destroyed, instead of relying on every caller to hold it.
-                    ix.m_release_lattice_owners = py::cast<std::function<void()>>(
-                        py::cpp_function([weak_view = py::weakref(view)]() {
-                            py::object const live_view = weak_view();
-                            if (!live_view.is_none() && py::hasattr(live_view, "_element_owners"))
-                            {
-                                live_view.attr("_element_owners") = py::list();
-                            }
-                        })
-                    );
                 }
                 return self.attr("_lattice_view");
             },
-            [](py::object self, py::iterable const & elements) {
-                // Materialize the new contents before touching the lattice: assigning a bad
+            [](nb::handle self, nb::iterable const & elements) {
+                // Convert the new contents before touching the lattice: assigning a bad
                 // entry must leave the previous lattice in place, and `sim.lattice =
                 // sim.lattice` must not empty the very sequence it is reading.
-                py::list const wanted(elements);
-                for (auto const & item : wanted)
+                Lattice::storage_type wanted;
+                for (nb::handle const item : elements)
                 {
-                    python::handle_from_python(item);
+                    wanted.push_back(impactx::python::element_from_python(item));
                 }
-
-                py::object view = self.attr("lattice");
-
-                // Hold on to what is being displaced until the new contents are in place.
-                // `clear()` can drop the last reference to an element's Python wrapper and
-                // run its `__del__` there, and a finalizer that reads the lattice would
-                // see it empty -- a state the caller never asked for. Released at the end
-                // of this setter, once the replacement is committed.
-                py::list const displaced(view);
-
-                view.attr("clear")();
-                view.attr("extend")(wanted);
+                nb::cast<ImpactX &>(self).m_lattice->assign(std::move(wanted));
             },
             "Access the accelerator element lattice."
         )
-        .def_property("periods",
+        .def_prop_rw("periods",
               [](ImpactX & /* ix */) {
                   return detail::get_or_throw<int>("lattice", "periods");
               },
@@ -1102,17 +1105,17 @@ void init_ImpactX (py::module& m)
         // from AmrCore->AmrMesh
         .def("Geom",
             [](ImpactX const & ix, int const lev) { return ix.amr_data->Geom(lev); },
-            py::arg("lev")
+            nb::arg("lev")
         )
         .def("DistributionMap",
             [](ImpactX const & ix, int const lev) { return ix.amr_data->DistributionMap(lev); },
-            //py::overload_cast< int >(&ImpactX::DistributionMap, py::const_),
-            py::arg("lev")
+            //nb::overload_cast< int >(&ImpactX::DistributionMap, nb::const_),
+            nb::arg("lev")
         )
         .def("boxArray",
             [](ImpactX const & ix, int const lev) { return ix.amr_data->boxArray(lev); },
-            //py::overload_cast< int >(&ImpactX::boxArray, py::const_),
-            py::arg("lev")
+            //nb::overload_cast< int >(&ImpactX::boxArray, nb::const_),
+            nb::arg("lev")
         )
     ;
 }

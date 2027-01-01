@@ -15,7 +15,7 @@ def register_SoftQuadrupole_extension(cls):
     Parameters
     ----------
     cls : type
-        The pybind11 ``SoftQuadrupole`` class to extend.
+        The bound C++ ``SoftQuadrupole`` class to extend.
     """
     _original_init = cls.__init__
 

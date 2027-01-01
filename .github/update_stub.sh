@@ -14,4 +14,4 @@ set -eu -o pipefail
 # we are in the source directory, .github/
 this_dir=$(cd $(dirname $0) && pwd)
 
-pybind11-stubgen --exit-code -o ${this_dir}/../src/python/ impactx
+python3 ${this_dir}/update_stub.py ${this_dir}/../src/python/ impactx

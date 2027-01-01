@@ -14,13 +14,12 @@
 #include <particles/ImpactXParticleContainer.H>
 #include <initialization/InitDistribution.H>
 
-namespace py = pybind11;
 using namespace impactx;
 
 
-void init_wakeconvolution(py::module &m)
+void init_wakeconvolution(nb::module_ &m)
 {
-    py::module_ md = m.def_submodule("wakeconvolution");
+    nb::module_ md = m.def_submodule("wakeconvolution");
 
     //Use a lambda to wrap the binning functions
     md.def("deposit_charge",

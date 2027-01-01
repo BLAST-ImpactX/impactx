@@ -30,6 +30,9 @@ namespace impactx
      * Structural edits validate their whole input before changing anything, so a rejected
      * edit leaves the lattice as it was rather than half-applied.
      *
+     * Elements that an edit removes are released last, when the lattice is in its new state:
+     * the last share of an element can own a Python object, whose finalizer may use the lattice.
+     *
      * The edits are defined in Lattice.cpp: each instantiates vector operations over the
      * variant of every element type, which would otherwise be compiled again in every file
      * that includes this header.
@@ -114,6 +117,9 @@ namespace impactx
 
         /** Remove all elements */
         void clear ();
+
+        /** Remove all elements and return them, so that the caller decides when to release them */
+        [[nodiscard]] storage_type take ();
 
         [[nodiscard]] size_type size () const noexcept { return m_elements.size(); }
         [[nodiscard]] bool empty () const noexcept { return m_elements.empty(); }

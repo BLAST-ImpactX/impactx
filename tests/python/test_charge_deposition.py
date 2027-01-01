@@ -13,7 +13,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from conftest import basepath
 
-from impactx import Config, ImpactX, amr
+from impactx import Config, ImpactX, amr, flatten_charge_to_2D
 
 
 def test_charge_deposition(save_png=True):
@@ -94,6 +94,34 @@ def test_charge_deposition(save_png=True):
             plt.show()
 
     # finalize simulation
+    sim.finalize()
+
+
+def test_flatten_charge_to_2D():
+    """
+    Integrate the charge density along z
+    """
+    sim = ImpactX()
+
+    sim.n_cell = [16, 24, 32]
+    sim.particle_shape = 2  # B-spline order
+    sim.load_inputs_file(basepath + "/examples/fodo/input_fodo.in")
+    sim.slice_step_diagnostics = False
+
+    sim.init_grids()
+    sim.init_beam_distribution_from_inputs()
+    sim.init_lattice_elements_from_inputs()
+    sim.track_particles()
+    sim.deposit_charge()
+
+    rho_3d = sim.rho(lev=0).sum_unique(comp=0, local=False)
+    rho_2d = flatten_charge_to_2D(sim)
+    assert list(rho_2d) == [0]
+    values = [mf.sum_unique(comp=0, local=False) for mf in rho_2d[0]]
+    print(f"3D sum: {rho_3d}, 2D sums: {values}")
+    assert np.allclose(values, rho_3d, rtol=1e-5, atol=0.0)
+
+    del rho_2d
     sim.finalize()
 
 

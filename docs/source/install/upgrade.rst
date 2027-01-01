@@ -7,8 +7,78 @@ This guide covers the changes that need attention when moving an existing script
 build to a newer ImpactX version: changed behavior, replaced APIs, and raised
 requirements. Newest release first.
 
+27.02
+-----
+
+Python bindings use nanobind
+""""""""""""""""""""""""""""
+
+The Python bindings of ImpactX and pyAMReX are now written with `nanobind <https://nanobind.readthedocs.io>`__ instead of pybind11.
+nanobind converts arguments more strictly:
+
+- Options that are on or off accept only ``True`` and ``False``, and raise a ``TypeError`` for numbers, ``None`` and ``numpy.bool_``.
+- Integer parameters no longer accept ``numpy.float32`` and ``numpy.bool_``.
+- :py:class:`impactx.CoordSystem` is a regular Python ``enum.Enum`` and does not convert to an integer.
+- To remove a hook from ``sim.hook``, use ``del`` instead of assigning ``None``.
+
+**What to check in your scripts:** look for options set to ``0`` or ``1``, and for options set from a NumPy comparison:
+
+.. code-block:: python
+
+   # before
+   sim.space_charge = 0
+   sim.diagnostics = 1
+   monitor = elements.BeamMonitor("monitor", particles=(turns == last)[i])
+   int(CoordSystem.s)
+   sim.hook["before_step"] = None
+
+   # now
+   sim.space_charge = False
+   sim.diagnostics = True
+   monitor = elements.BeamMonitor("monitor", particles=bool((turns == last)[i]))
+   CoordSystem.s.value
+   del sim.hook["before_step"]
+
+**What to check in your builds:**
+
+- The CMake options ``ImpactX_pybind11_*`` are now called ``ImpactX_nanobind_*``.
+- ImpactX needs a version of pyAMReX that also uses nanobind.
+- Your own C++ extension modules that exchange ImpactX or AMReX types with Python need to use nanobind, too.
+
 26.12
 -----
+
+Only the ``ref_particle`` hook of ``Programmable`` changes the reference particle
+"""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""""
+
+Changes that the :py:attr:`~impactx.elements.Programmable.ref_particle` hook makes to its argument now always reach the reference particle of the beam.
+Previously, they were lost if the script kept no variable for :py:attr:`sim.beam.ref <impactx.ParticleContainer.ref>`.
+
+The :py:attr:`~impactx.elements.Programmable.beam_particles` hook now always receives a copy of the reference particle.
+Previously, it could change the reference particle of the beam, once per particle tile instead of once per slice.
+
+**What to check in your scripts:** look for ``beam_particles`` hooks that change ``refpart``, and move these changes to the ``ref_particle`` hook:
+
+.. code-block:: python
+
+   # before
+   def my_beam_push(pti, refpart):
+       refpart.s += pge.ds / pge.nslice
+       ...  # push particles
+
+   pge.beam_particles = my_beam_push
+
+   # now
+   def my_ref_push(refpart):
+       refpart.s += pge.ds / pge.nslice
+
+   def my_beam_push(pti, refpart):
+       ...  # push particles
+
+   pge.ref_particle = my_ref_push
+   pge.beam_particles = my_beam_push
+
+Also remove code that advances ``sim.beam.ref`` after the element to make up for lost changes, because it would now advance twice.
 
 ISR for all particle species
 """"""""""""""""""""""""""""

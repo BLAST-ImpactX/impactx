@@ -6,7 +6,10 @@ Authors: Parthib Roy
 License: BSD-3-Clause-LBNL
 """
 
+from impactx import elements
+
 from ... import ctrl, state
+from ...Input.defaults_helper import InputDefaultsHelper
 from ...Input.lattice.ui import add_lattice_element
 from ...Input.lattice.variable_handler import LatticeVariableHandler
 from ...Input.visualization.lattice import update_lattice_statistics
@@ -99,7 +102,15 @@ def populate_impactx_simulation_file_to_ui(file) -> None:
                 element["name"]
             ]
         }
+        left_out = InputDefaultsHelper.left_out_parameters(
+            getattr(elements, element["name"]).__init__.__doc__
+        )
         for name, value in element["parameters"].items():
+            if name in left_out:
+                raise ValueError(
+                    f"The dashboard does not support the parameter '{name}' of "
+                    f"{element['name']}."
+                )
             # the import gives the source code, e.g., False, for a checkbox
             if parameter_types.get(name) == "bool" and value not in ("True", "False"):
                 raise ValueError(

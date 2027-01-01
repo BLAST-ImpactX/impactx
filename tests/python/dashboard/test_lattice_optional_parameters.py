@@ -145,6 +145,18 @@ def test_beam_monitor_name_still_defaults(dashboard) -> None:
     assert parameters["name"]["parameter_error_message"] == []
 
 
+def test_optional_arrays_are_left_out(dashboard) -> None:
+    """
+    'AppliedField' takes either formulas, which the dashboard can edit, or arrays,
+    which it cannot.
+    """
+    add_lattice_element(dashboard, "AppliedField")
+    parameters = lattice_parameters(dashboard, 0)
+
+    assert parameters["dazdx"]["ui_input"] == "0"
+    assert not {"bx", "by", "bz"} & set(parameters)
+
+
 def test_blank_optional_name_tracks(dashboard) -> None:
     """
     A lattice whose element names are all left blank does not disable the run

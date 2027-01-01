@@ -9,6 +9,8 @@ License: BSD-3-Clause-LBNL
 import os
 import re
 
+import numpy as np
+
 from impactx import Config, elements
 
 from ..element_models import DRIFT_MODEL_CLASSES, tier_of_class, validate_model
@@ -910,7 +912,7 @@ def to_dicts(self) -> list[dict]:
         Elements with matrix parameters (LinearMap, SpinMap) contain
         AMReX SmallMatrix objects that require custom JSON encoding.
         Use :func:`impactx.extensions.ImpactXEncoder` for JSON serialization
-        of such elements.
+        of such elements. The samples of an AppliedField are numpy arrays.
     """
     # simple implementation:
     # return [el.to_dict() for el in self]
@@ -923,7 +925,7 @@ def to_dicts(self) -> list[dict]:
 def _format_value(v):
     """Format a value for Python code generation.
 
-    Converts AMReX SmallMatrix objects to lists.
+    Converts AMReX SmallMatrix objects and numpy arrays to lists.
     Returns a tuple of (formatted_value, matrix_dims) where matrix_dims
     is (rows, cols) from the SmallMatrix type, or None otherwise.
     """
@@ -936,6 +938,8 @@ def _format_value(v):
             return arr.flatten().tolist(), (rows, cols)
         else:
             return arr.T.tolist(), (rows, cols)
+    if isinstance(v, np.ndarray):
+        return v.tolist(), None
     return v, None
 
 

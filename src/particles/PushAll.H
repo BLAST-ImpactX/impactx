@@ -129,7 +129,7 @@ namespace impactx
             // reported per element
             auto const pusher = [&] {
                 BL_PROFILE("impactx::prepare");
-                return elements::make_particle_pusher(element, ref_part);
+                return elements::make_particle_pusher(element, ref_part, spin);
             }();
             push_tiles(pc, pusher, ref_part, spin, omp_parallel);
 

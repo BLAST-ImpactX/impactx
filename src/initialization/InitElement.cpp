@@ -21,7 +21,9 @@
 #include <AMReX_REAL.H>
 
 #include <algorithm>
+#include <cmath>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -540,6 +542,73 @@ element_name) );
             pp_element.getWithParser("rc", rc);
 
             m_lattice.emplace_back( ThinDipole(theta, rc, a["dx"], a["dy"], a["rotation_degree"], b["aperture_x"], b["aperture_y"], element_name) );
+
+        } else if (element_type == "applied_field")
+        {
+            int unit = AppliedField::DEFAULT_unit;
+            std::shared_ptr<SampledField const> samples;
+            std::string openpmd_path;
+            if (pp_element.query("openpmd_path", openpmd_path))
+            {
+                SampledFieldFile file = read_sampled_field(openpmd_path);
+                samples = std::make_shared<SampledField const>(std::move(file.field));
+
+                // the samples define the length and the unit
+                amrex::ParticleReal length = file.length;
+                pp_element.queryAddWithParser("ds", length);
+                AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+                    std::abs(length - file.length) <= 1.0e-5 * file.length,
+                    element_name + ".ds is not the length of the samples in " + openpmd_path);
+                unit = 1;
+            }
+            pp_element.queryAddWithParser("unit", unit);
+            AMREX_ALWAYS_ASSERT_WITH_MESSAGE(
+                !samples || unit == 1,
+                element_name + ".unit must be 1: openPMD files are read in SI units");
+
+            auto const [ds, nslice] = detail::query_ds(pp_element, nslice_default);
+            auto a = detail::query_alignment<AppliedField>(pp_element);
+            auto b = detail::query_aperture<AppliedField>(pp_element);
+
+            amrex::ParticleReal bscale = AppliedField::DEFAULT_bscale;
+            int int_order = AppliedField::DEFAULT_int_order;
+            int mapsteps = AppliedField::DEFAULT_mapsteps;
+            pp_element.queryAddWithParser("bscale", bscale);
+            pp_element.queryAddWithParser("int_order", int_order);
+            pp_element.queryAddWithParser("mapsteps", mapsteps);
+
+            // formulas of (x,y,z): read the whole line, so that spaces do not cut them short
+            auto const formula = [&pp_element](char const * key) {
+                std::string f = "0";
+                pp_element.queryline(key, f);
+                return f;
+            };
+
+            m_lattice.emplace_back(AppliedField(
+                ds,
+                unit,
+                formula("A_x(x,y,z)"),
+                formula("A_y(x,y,z)"),
+                formula("dA_x/dx(x,y,z)"),
+                formula("dA_x/dy(x,y,z)"),
+                formula("dA_x/dz(x,y,z)"),
+                formula("dA_y/dx(x,y,z)"),
+                formula("dA_y/dy(x,y,z)"),
+                formula("dA_y/dz(x,y,z)"),
+                formula("dA_z/dx(x,y,z)"),
+                formula("dA_z/dy(x,y,z)"),
+                samples,
+                bscale,
+                a["dx"],
+                a["dy"],
+                a["rotation_degree"],
+                b["aperture_x"],
+                b["aperture_y"],
+                int_order,
+                mapsteps,
+                nslice,
+                element_name
+            ));
         } else if (element_type == "kicker")
         {
             auto a = detail::query_alignment<Kicker>(pp_element);

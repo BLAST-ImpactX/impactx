@@ -15,6 +15,7 @@
 import os
 from functools import partial
 
+import numpy as np
 import pytest
 
 from impactx import ImpactX, Map6x6, distribution, elements, twiss
@@ -146,6 +147,42 @@ def test_Aperture_periodic(benchmark, sim):
         repeat_y=4.0e-5,
         shift_odd_x=True,
         shape="rectangular",
+    )
+    benchmark.pedantic(el.push, setup=partial(pc_setup, sim), rounds=rounds)
+
+
+@pytest.mark.parametrize("sim", [True, False], indirect=True, ids=["spin", "nospin"])
+def test_AppliedField(benchmark, sim):
+    el = elements.AppliedField(
+        name="quad1",
+        ds=1.0,
+        unit=0,
+        dazdx="-x",
+        dazdy="y",
+        int_order=2,
+        mapsteps=mapsteps,
+        nslice=nslice,
+    )
+    benchmark.pedantic(el.push, setup=partial(pc_setup, sim), rounds=rounds)
+
+
+@pytest.mark.parametrize("sim", [True, False], indirect=True, ids=["spin", "nospin"])
+def test_AppliedField_samples(benchmark, sim):
+    x = np.linspace(-0.01, 0.01, 21)
+    X, Y, _ = np.meshgrid(x, x, np.arange(101), indexing="ij")
+    el = elements.AppliedField(
+        name="quad1",
+        ds=1.0,
+        unit=0,
+        xmin=-0.01,
+        xmax=0.01,
+        ymin=-0.01,
+        ymax=0.01,
+        bx=Y,
+        by=X,
+        int_order=2,
+        mapsteps=mapsteps,
+        nslice=nslice,
     )
     benchmark.pedantic(el.push, setup=partial(pc_setup, sim), rounds=rounds)
 

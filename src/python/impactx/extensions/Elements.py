@@ -12,7 +12,7 @@ The semantics are derived from the dict returned by ``to_dict()``:
 
 - ``__eq__`` compares dict keys and values via ``==`` (with element-wise
   comparison for lists and ``numpy.array_equal`` for AMReX SmallMatrix
-  values). It returns ``NotImplemented`` for foreign operands so Python's
+  and numpy array values). It returns ``NotImplemented`` for foreign operands so Python's
   reflected-equality fallback applies.
 - ``__hash__`` is consistent with ``__eq__``. Hashing reflects the
   element's *current* parameter values; mutating an element after using
@@ -20,13 +20,15 @@ The semantics are derived from the dict returned by ``to_dict()``:
   contract as a hypothetical hashable list.
 - ``isclose(other, *, rtol, atol)`` mirrors ``math.isclose`` /
   ``numpy.isclose`` naming. Floats use ``math.isclose``; lists of floats
-  are compared element-wise; AMReX SmallMatrix values use
+  are compared element-wise; AMReX SmallMatrix and numpy array values use
   ``numpy.allclose``; everything else (ints, strings, ``None``) uses
   ``==``.
 """
 
 import inspect
 import math
+
+import numpy as np
 
 _DEFAULT_RTOL = 1e-12
 _DEFAULT_ATOL = 0.0
@@ -36,6 +38,15 @@ _DEFAULT_ATOL = 0.0
 # they do not currently expose a singular ``to_dict``, but we list them
 # explicitly so the intent is unambiguous.
 _SKIP = frozenset({"KnownElementsList", "FilteredElementsList"})
+
+
+def _as_array(v):
+    """The numpy array of an array-valued ``to_dict()`` value, otherwise ``None``"""
+    if isinstance(v, np.ndarray):  # AppliedField
+        return v
+    if hasattr(v, "to_numpy"):  # AMReX SmallMatrix (LinearMap, SpinMap)
+        return v.to_numpy()
+    return None
 
 
 def _canon(v):
@@ -53,17 +64,20 @@ def _canon(v):
         return ("__nan__",) if math.isnan(v) else v
     if isinstance(v, list):
         return ("list", tuple(_canon(x) for x in v))
-    if hasattr(v, "to_numpy"):  # AMReX SmallMatrix (LinearMap, SpinMap)
-        a = v.to_numpy()
+    a = _as_array(v)
+    if a is not None:
         return ("ndarray", tuple(a.shape), tuple(a.ravel().tolist()))
     return ("repr", repr(v))
 
 
 def _values_equal(a, b):
-    if hasattr(a, "to_numpy") and hasattr(b, "to_numpy"):
-        import numpy as np
-
-        return np.array_equal(a.to_numpy(), b.to_numpy())
+    array_a, array_b = _as_array(a), _as_array(b)
+    if array_a is not None or array_b is not None:
+        return (
+            array_a is not None
+            and array_b is not None
+            and np.array_equal(array_a, array_b)
+        )
     if isinstance(a, list) and isinstance(b, list):
         return len(a) == len(b) and all(_values_equal(x, y) for x, y in zip(a, b))
     return a == b
@@ -82,10 +96,14 @@ def _values_close(a, b, rtol, atol):
         if len(a) != len(b):
             return False
         return all(_scalar_close(x, y, rtol, atol) for x, y in zip(a, b))
-    if hasattr(a, "to_numpy") and hasattr(b, "to_numpy"):
-        import numpy as np
-
-        return np.allclose(a.to_numpy(), b.to_numpy(), rtol=rtol, atol=atol)
+    array_a, array_b = _as_array(a), _as_array(b)
+    if array_a is not None or array_b is not None:
+        return (
+            array_a is not None
+            and array_b is not None
+            and array_a.shape == array_b.shape
+            and np.allclose(array_a, array_b, rtol=rtol, atol=atol)
+        )
     return _scalar_close(a, b, rtol, atol)
 
 
@@ -107,7 +125,7 @@ def _element_eq(self, other):
     Two elements are equal iff they are instances of the same class and
     their ``to_dict()`` outputs match key-for-key. Float values use
     ``==`` (so ``NaN != NaN``); list values are compared element-wise;
-    AMReX SmallMatrix values use ``numpy.array_equal``.
+    AMReX SmallMatrix and numpy array values use ``numpy.array_equal``.
 
     Returns ``NotImplemented`` when ``other`` is not the same element
     type, so Python's reflected-equality fallback applies (e.g., a
@@ -161,8 +179,8 @@ def _element_isclose(
 
     Mirrors ``math.isclose`` / ``numpy.isclose`` naming. Float-valued
     fields are compared via ``math.isclose(rel_tol=rtol, abs_tol=atol)``;
-    lists of floats are compared element-wise; AMReX SmallMatrix values
-    use ``numpy.allclose``. All other value types (ints, strings,
+    lists of floats are compared element-wise; AMReX SmallMatrix and
+    numpy array values use ``numpy.allclose``. All other value types (ints, strings,
     ``None``) fall back to strict ``==``. Mismatched element types and
     foreign operands return ``False`` (unless ``"type"`` is listed in
     ``ignore_attributes`` — see below).

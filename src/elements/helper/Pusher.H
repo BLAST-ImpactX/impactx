@@ -45,6 +45,18 @@ namespace pusher_detail
         )>
     > : std::true_type {};
 
+    template<typename T_GPU, typename = void>
+    struct has_own_spin_pusher : std::false_type {};
+
+    template<typename T_GPU>
+    struct has_own_spin_pusher<
+        T_GPU,
+        std::void_t<decltype(
+            std::declval<std::decay_t<T_GPU> const &>().make_particle_pusher(
+                std::declval<RefPart const &>(), true)
+        )>
+    > : std::true_type {};
+
 } // namespace pusher_detail
 
     /** Can a pusher be prepared for this GPU type?
@@ -103,13 +115,20 @@ namespace pusher_detail
      * Ordinary, resource-free GPU types are their own pusher: the returned value is
      * a prepared copy. The few GPU types that own dynamic array resources return a
      * separate, resource-free pusher instead, via their own @c make_particle_pusher member.
+     * This member can take the argument @p spin as well, if a push of the spin needs a
+     * preparation of its own.
      *
      * @param gpu the canonical element GPU state; not modified
      * @param ref_part the reference particle, already advanced for this slice
+     * @param spin whether the pusher is used for spin tracking
      * @return a prepared, resource-free pusher
      */
     template<typename T_GPU>
-    auto make_particle_pusher (T_GPU const & gpu, RefPart const & ref_part)
+    auto make_particle_pusher (
+        T_GPU const & gpu,
+        RefPart const & ref_part,
+        [[maybe_unused]] bool spin
+    )
     {
         static_assert(
             !mixin::is_host_only_v<T_GPU>,
@@ -117,7 +136,13 @@ namespace pusher_detail
             "host-only state. Use element.gpu()."
         );
 
-        if constexpr (pusher_detail::has_own_pusher<T_GPU>::value)
+        if constexpr (pusher_detail::has_own_spin_pusher<T_GPU>::value)
+        {
+            auto pusher = gpu.make_particle_pusher(ref_part, spin);
+            assert_kernel_copyable<decltype(pusher)>();
+            return pusher;
+        }
+        else if constexpr (pusher_detail::has_own_pusher<T_GPU>::value)
         {
             auto pusher = gpu.make_particle_pusher(ref_part);
             assert_kernel_copyable<decltype(pusher)>();
@@ -135,10 +160,10 @@ namespace pusher_detail
     /** The public element envelope is deliberately not preparable.
      *
      * It carries host-only metadata, which must never reach a kernel. Unwrap it first:
-     * @c make_particle_pusher(element.gpu(), ref_part) .
+     * @c make_particle_pusher(element.gpu(), ref_part, spin) .
      */
     template<typename T_GPU>
-    auto make_particle_pusher (Element<T_GPU> const &, RefPart const &) = delete;
+    auto make_particle_pusher (Element<T_GPU> const &, RefPart const &, bool) = delete;
 
 } // namespace impactx::elements
 

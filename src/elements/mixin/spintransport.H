@@ -62,21 +62,19 @@ namespace impactx::elements::mixin
 
             auto const [sin_half_angle, cos_half_angle] = amrex::Math::sincos(angle*0.5_prt);
             T_Real const w0 = cos_half_angle;
-            T_Real const c_sin_half = -sin_half_angle / angle;
 
-            auto const non_zero_angle = angle!=0_prt;
+            // A zero angle has no axis of rotation. Its sine is zero, too: divide by one instead,
+            // since 0/0 is an invalid operation (amrex.fpe_trap_invalid).
 #ifdef AMREX_USE_SIMD
-            T_Real w1 = 0_prt;
-            amrex::simd::stdx::where(non_zero_angle, w1) = lambdax * c_sin_half;
-            T_Real w2 = 0_prt;
-            amrex::simd::stdx::where(non_zero_angle, w2) = lambday * c_sin_half;
-            T_Real w3 = 0_prt;
-            amrex::simd::stdx::where(non_zero_angle, w3) = lambdaz * c_sin_half;
+            T_Real divisor = angle;
+            amrex::simd::stdx::where(angle == 0_prt, divisor) = 1_prt;
 #else
-            T_Real w1 = non_zero_angle ? lambdax * c_sin_half : 0_prt;
-            T_Real w2 = non_zero_angle ? lambday * c_sin_half : 0_prt;
-            T_Real w3 = non_zero_angle ? lambdaz * c_sin_half : 0_prt;
+            T_Real const divisor = angle == 0_prt ? 1_prt : angle;
 #endif
+            T_Real const c_sin_half = -sin_half_angle / divisor;
+            T_Real const w1 = lambdax * c_sin_half;
+            T_Real const w2 = lambday * c_sin_half;
+            T_Real const w3 = lambdaz * c_sin_half;
 
             // Apply rotation
             T_Real const sxout = (1_prt-2_prt*(w2*w2+w3*w3))*sx + 2_prt*(w1*w2+w0*w3)*sy + 2_prt*(w1*w3-w0*w2)*sz;
